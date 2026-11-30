@@ -17,6 +17,13 @@ Explicit U+0301 accents are protected through the existing rewrite mechanism;
 the shared tokenizer can optionally include combining marks when collecting
 these protection spans, without changing its default boundaries. An existing
 dictionary rewrite takes precedence over an overlapping explicit span.
+When a dictionary replacement is applied, it consumes trailing combining
+marks from its source span. They are not copied onto the replacement:
+`село́` with `село → город` produces pronunciation text `город`, not `город́`.
+An entry's `stressed_vowel` describes the replacement; without that field no
+source accent is transferred. Without a dictionary replacement, explicit
+`село́` remains unchanged in the selective mode. Matching itself is unchanged:
+this correction does not add accent-insensitive lookup for internal marks.
 Hyphenated composites are not truncated into a catalog word. Repeated
 homographs retain offsets into the original normalized source, not the
 backend's intermediate text containing inserted `+` markers.
@@ -45,6 +52,16 @@ No Qwen dependency pin or application profile was changed.
 Selective rendering also preserves explicit `докуме́нты`. A dictionary entry
 forcing vowel 0 in `замок` yields `дверной за́мок`; a dictionary entry selecting
 vowel 2 in `документы` yields `докуме́нты`. These checks have no warnings.
+
+The dictionary-mark corrective was also checked with this unchanged adapter.
+For input `село́`, entries replacing it with `город` (no stress), `город`
+(vowel 1), and `CUSTOM` (no stress) yield effective text `город`, `горо́д`,
+and `CUSTOM`, respectively. The frontend emits no warning. The unchanged
+Qwen adapter adds its existing global `stress_rendering_unavailable` warning
+for entries without a stress ordinal: it treats any dictionary stress-decision
+record, including a null ordinal, as semantic stress. The same warning occurs
+for an unmarked source with an unaccented dictionary replacement. This adapter
+diagnostic is not suppressed by changing frontend metadata in this PR.
 
 Selective routing is not a confidence or grammatical-correctness guarantee.
 In the additional input `Проверь дверной замок. Покажи старый замок и документы.`,
