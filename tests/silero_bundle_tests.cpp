@@ -256,10 +256,33 @@ int main() {
         selective.dictionary = &replacements;
         const auto explicit_override = frontend.process("село́", selective);
         CHECK(explicit_override.normalized_text == "село́");
-        CHECK(explicit_override.pronunciation_text == "CUSTOḾ");
+        CHECK(explicit_override.pronunciation_text == "CUSTOM");
+        CHECK(explicit_override.words[0].surface == "село́");
         CHECK(explicit_override.warnings.empty());
         CHECK(explicit_override.words[0].from_dictionary);
         CHECK(explicit_override.words[0].stressed_vowel == 0);
+        for (const auto mode :
+             {tts_front::StressMode::Automatic, tts_front::StressMode::AutomaticHomographsOnly}) {
+            for (const auto stress :
+                 {std::optional<std::size_t>{}, std::optional<std::size_t>{1}}) {
+                tts_front::PronunciationDictionary marked_dictionary;
+                CHECK(marked_dictionary.add_token("село", "город", stress));
+                auto marked_options = selective;
+                marked_options.stress_mode = mode;
+                marked_options.dictionary = &marked_dictionary;
+                const auto marked_result = frontend.process("село́", marked_options);
+                CHECK(marked_result.original_text == "село́");
+                CHECK(marked_result.normalized_text == "село́");
+                CHECK(marked_result.pronunciation_text == "город");
+                CHECK(marked_result.warnings.empty());
+                CHECK(marked_result.words.size() == 1);
+                CHECK(marked_result.words[0].surface == "село́");
+                CHECK(marked_result.words[0].from_dictionary);
+                CHECK(marked_result.words[0].stressed_vowel == stress);
+                CHECK(marked_result.dictionary_replacements.size() == 1);
+                CHECK(marked_result.dictionary_replacements[0].input == "село́");
+            }
+        }
         tts_front::PronunciationDictionary first_word;
         CHECK(first_word.add_token("замок", "CUSTOM", 0));
         selective.dictionary = &first_word;
