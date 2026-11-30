@@ -272,9 +272,124 @@ bool punctuation_boundaries() {
     return true;
 }
 
+bool typed_scanner_boundaries() {
+    TextFrontend frontend;
+    const auto check_modes = [&](const std::string& input,
+                                 const std::string& russian,
+                                 const std::string& english,
+                                 const std::size_t length,
+                                 const bool mixed,
+                                 const bool auto_russian) {
+        for (const auto mode :
+             {std::string("ru"), std::string("en"), std::string("auto"), std::string("segment")}) {
+            TextFrontendOptions options;
+            options.language = mode == "ru"   ? Language::Russian
+                               : mode == "en" ? Language::English
+                                              : Language::Auto;
+            options.mixed_language_policy = mode == "segment"
+                                                ? MixedLanguagePolicy::SegmentCandidates
+                                                : MixedLanguagePolicy::DominantLanguage;
+            const auto expected = mode == "ru"   ? russian
+                                  : mode == "en" ? english
+                                                 : (auto_russian ? russian : english);
+            CHECK(check_result(frontend.process(input, options),
+                               input,
+                               expected,
+                               7,
+                               length,
+                               mixed && (mode == "auto" || mode == "segment")));
+        }
+        return true;
+    };
+
+    for (const std::string sign : {"+", "-", "−"}) {
+        const auto core = sign + "2e+";
+        CHECK(check_modes("OpenAI:" + core + "; 3",
+                          "OpenAI:" + core + "; три",
+                          "OpenAI:" + core + "; three",
+                          core.size(),
+                          false,
+                          false));
+        for (const std::string dash : {"—", "–"}) {
+            const auto attached_dash = sign + "2" + dash + "текст";
+            CHECK(check_modes("OpenAI:" + attached_dash,
+                              "OpenAI:" + attached_dash,
+                              "OpenAI:" + attached_dash,
+                              sign.size() + 1,
+                              true,
+                              true));
+            const auto noun_dash = sign + "2 задачи" + dash + "текст";
+            CHECK(check_modes("OpenAI:" + noun_dash,
+                              "OpenAI:" + noun_dash,
+                              "OpenAI:" + noun_dash,
+                              (sign + "2 задачи").size(),
+                              true,
+                              true));
+        }
+        const auto hyphenated = sign + "2-foo";
+        CHECK(check_modes("OpenAI:" + hyphenated,
+                          "OpenAI:" + hyphenated,
+                          "OpenAI:" + hyphenated,
+                          hyphenated.size(),
+                          false,
+                          false));
+        const auto marked_dash = sign + "2́ — текст 3 задачи.";
+        CHECK(check_modes("OpenAI:" + marked_dash,
+                          "OpenAI:" + sign + "2́ — текст три задачи.",
+                          "OpenAI:" + sign + "2́ — текст three задачи.",
+                          sign.size() + std::string("2́").size(),
+                          true,
+                          true));
+        const auto marked_attached_dash = sign + "2́—текст 3 задачи.";
+        CHECK(check_modes("OpenAI:" + marked_attached_dash,
+                          "OpenAI:" + sign + "2́—текст три задачи.",
+                          "OpenAI:" + sign + "2́—текст three задачи.",
+                          sign.size() + std::string("2́").size(),
+                          true,
+                          true));
+        const auto grouped = sign + "2 002 003 задачи";
+        CHECK(check_modes("OpenAI:" + grouped + "; 4",
+                          "OpenAI:" + grouped + "; четыре",
+                          "OpenAI:" + grouped + "; four",
+                          grouped.size(),
+                          true,
+                          true));
+        CHECK(check_modes("OpenAI:" + grouped + " 4",
+                          "OpenAI:" + grouped + " четыре",
+                          "OpenAI:" + grouped + " four",
+                          grouped.size(),
+                          true,
+                          true));
+        for (const auto& currency : {sign + "$2 002 003 задачи", "$" + sign + "2 002 003 задачи"})
+            CHECK(check_modes("OpenAI:" + currency + "; 4",
+                              "OpenAI:" + currency + "; четыре",
+                              "OpenAI:" + currency + "; four",
+                              currency.size(),
+                              true,
+                              true));
+    }
+    // Observed unsigned neighbor, not a new signed-colon contract.
+    for (const auto mode : {0, 1, 2, 3}) {
+        TextFrontendOptions options;
+        options.language = mode == 0   ? Language::Russian
+                           : mode == 1 ? Language::English
+                                       : Language::Auto;
+        if (mode == 3)
+            options.mixed_language_policy = MixedLanguagePolicy::SegmentCandidates;
+        const auto result = frontend.process("OpenAI:2; 3", options);
+        const auto expected = mode == 0 ? "OpenAI:2; три" : "OpenAI:2; three";
+        CHECK(result.original_text == "OpenAI:2; 3");
+        CHECK(result.normalized_text == expected);
+        CHECK(result.pronunciation_text == expected);
+        CHECK(result.warnings.empty());
+    }
+    return true;
+}
+
 } // namespace
 
 int main() {
-    return signed_matrix() && boundaries() && punctuation_boundaries() ? EXIT_SUCCESS
-                                                                       : EXIT_FAILURE;
+    return signed_matrix() && boundaries() && punctuation_boundaries() && typed_scanner_boundaries()
+               ? EXIT_SUCCESS
+               : EXIT_FAILURE;
 }

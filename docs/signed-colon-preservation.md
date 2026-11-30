@@ -56,7 +56,7 @@ UTF-8 source bytes, not codepoint positions.
 | Segment `OpenAI:-2 задачи%` | `OpenAI:-два задачи%`, only global ambiguity | source preserved | `A@0:23;U@7:16` |
 | Segment `OpenAI:-2 задачи; 1 книга` | `OpenAI:-два задачи; одна книга` | `OpenAI:-2 задачи; одна книга` | `A@0:36;U@7:15` |
 
-The raw base/current boundary probe records `original_text`, both output fields
+The initial Draft's base/current boundary probe records `original_text`, both output fields
 and ordered codes/spans for 2,688 rows: four prefixes (`OpenAI:`, `OpenAI `,
 `текст:`, `id:`), four signs including unsigned, three plain/grouped/currency
 cores, fourteen tails, and EN/RU/Auto/SegmentCandidates. Exactly 1,182 rows
@@ -71,6 +71,55 @@ specify the preserved bytes, source spans, ordered warnings and independent
 next-token output; their gold strings are not read from the production catalog.
 The existing 720 signed-number observations remain unchanged.
 
+## Audit corrective: typed sentence boundaries
+
+The exact pre-corrective comparison base is rebased `fdef475` (the same
+behavior as reviewed `a8b8735`). Signed-colon admission now consumes the typed
+surface before broad malformed structural analysis. The typed kind propagates
+through scientific/connector tail scans, rather than trying to shorten an
+already overlong structural result. One shared dash classification is used by
+attached, spaced, and combining-mark continuation entry points. Em/en dashes
+before prose stop the candidate; attached ASCII hyphen words retain their
+previous continuation contract.
+
+The following spans apply to RU, EN, Auto and SegmentCandidates unless qualified.
+`U` is the candidate warning; mixed Auto/Segment inputs still have their
+existing leading `A@0:<input byte length>`. Original text remains byte-exact.
+Both output fields match each other in these probes.
+
+| Input | Base U span | Corrected U span | Output observation |
+| --- | --- | --- | --- |
+| `OpenAI:-2; 3` | `7:3` | `7:2` | unchanged: RU reads `три`; EN/Auto/Segment read `three` |
+| `OpenAI:-2! 3` | `7:3` | `7:2` | same independent-number readings |
+| `OpenAI:-2) 3` | `7:3` | `7:2` | same independent-number readings |
+| `OpenAI:-2 — текст` | `7:17` | `7:2` | source preserved in both fields |
+| `Итого:-2; далее 3 задачи.` | `11:14` | `11:2` | unchanged: RU/Auto/Segment read `три`; EN reads `three` |
+| `OpenAI:-2e+; 3` | `7:7` | `7:4` | base preserves `3`; corrected RU reads `три`, EN/Auto/Segment `three` |
+| `OpenAI:-2—текст 3 задачи.` | `7:15` | `7:2` | independent `3` keeps its existing mode-owned reading |
+| `OpenAI:-2 задачи—текст 3 задачи.` | `7:28` | `7:15` | only the immediate noun belongs to the warning |
+| `OpenAI:-2 002 003 задачи; 4` | `7:23` | `7:23` | grouped core preserved; independent `4` is still read |
+| `OpenAI:$+2 002 003 задачи; 4` | RU/EN/Auto `7:11`; Segment `7:7` | `7:24` | Segment previously rewrote `003` to `три`; typed admission now preserves the whole signed core and still reads independent `4` |
+| `OpenAI:-2 задачи%; 4` | `7:15` | `7:15` | `%` before `;` is outside the warning, unchanged |
+| `OpenAI:-2 задачи%` | `7:16` | `7:16` | EOS `%` is included, unchanged |
+
+The direct matrix also varies all three signs, currency/sign orders, one and
+multiple digit groups, combining-mark/ordinary-word neighbors, Latin/Cyrillic
+attached continuations, EOS and independent phrases. Gold expectations are
+constructed from source literals and language-mode expectations, not from
+production scanner results. The final corrective adds malformed-exponent,
+attached-dash and marked-number dash controls. A previous green CI on
+`170beea` did not cover those neighbors and is not evidence for this final head.
+An unsigned neighbor remains an observation, not a new policy: `OpenAI:2; 3`
+has no diagnostic and keeps `2` unchanged, reading `3` as `три` in RU and
+`three` in EN/Auto/SegmentCandidates, exactly as the comparison base.
+
+One explicitly excluded inherited observation remains byte-identical to
+`fdef475`: `OpenAI:-2 002́ 003 задачи; 4` produces
+`OpenAI:-2 002́ три задачи; четыре` with `U@7:8` in RU. This is a combining mark
+inside a grouped core, not the suffix-mark boundary covered by this corrective.
+It is recorded as an unresolved legacy limitation, not a new approved
+full-preservation contract.
+
 ## Ownership and excluded legacy cases
 
 Core scanner prefix admission distinguishes a numeric-led left surface from
@@ -81,8 +130,8 @@ four modes. The inherited partial readings of `12:-2`, `1:+2`, `1:−2 зада�
 and `1.2a:-2 задачи` are explicitly outside this bounded corrective; this PR
 does not claim to solve all colon syntax.
 
-Common admission reuses the existing structural/grouping analysis and shared
-continuation scanner. Technical ownership is established first: one catalog
+Common admission reuses the shared typed numeric/continuation scanner before
+broader malformed structural analysis. Technical ownership is established first: one catalog
 scan builds both the unchanged ordinary technical ranges and admission
 barriers. Numeric-owned generic scientific/hash tails are not opaque barriers;
 actual URL/email/protocol/identifier ranges are. Barriers mask classification
@@ -98,8 +147,8 @@ for every non-scientific start.
 
 ## Stacked dependencies and performance gate
 
-This Draft is rebased onto #99 (`060af62`), which is itself stacked on #97
-(`56325276`). Those independent email matcher correctives preserve their
+This Draft is rebased onto `main@8950219`, after the #97 (`1ce7257`) and
+#99 (`8950219`) merges and green post-merge CI. Those email correctives preserve their
 previous exact ranges. Technical range collection must keep using
 `scan_pattern_ranges()` after the rebase, not reintroduce recursive email
 matching through a direct regex iterator.
