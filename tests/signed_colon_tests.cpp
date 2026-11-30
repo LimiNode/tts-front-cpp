@@ -200,8 +200,81 @@ bool boundaries() {
     return true;
 }
 
+bool punctuation_boundaries() {
+    TextFrontend frontend;
+    struct Case {
+        const char* input;
+        const char* russian;
+        const char* english;
+        std::size_t offset;
+        std::size_t length;
+        bool mixed;
+        bool auto_russian;
+    };
+    const Case cases[] = {
+        {"OpenAI:-2; 3", "OpenAI:-2; три", "OpenAI:-2; three", 7, 2, false, false},
+        {"OpenAI:-2! 3", "OpenAI:-2! три", "OpenAI:-2! three", 7, 2, false, false},
+        {"OpenAI:-2? 3", "OpenAI:-2? три", "OpenAI:-2? three", 7, 2, false, false},
+        {"OpenAI:-2) 3", "OpenAI:-2) три", "OpenAI:-2) three", 7, 2, false, false},
+        {"OpenAI:-2 — текст", "OpenAI:-2 — текст", "OpenAI:-2 — текст", 7, 2, true, true},
+        {"OpenAI:-2 — осталось 3 задачи.",
+         "OpenAI:-2 — осталось три задачи.",
+         "OpenAI:-2 — осталось three задачи.",
+         7,
+         2,
+         true,
+         true},
+        {"Итого:-2; далее 3 задачи.",
+         "Итого:-2; далее три задачи.",
+         "Итого:-2; далее three задачи.",
+         11,
+         2,
+         false,
+         true},
+        {"OpenAI:-2 задачи%; 4",
+         "OpenAI:-2 задачи%; четыре",
+         "OpenAI:-2 задачи%; four",
+         7,
+         15,
+         true,
+         true},
+        {"OpenAI:-2 задачи%", "OpenAI:-2 задачи%", "OpenAI:-2 задачи%", 7, 16, true, true},
+    };
+    for (const auto mode :
+         {std::string("ru"), std::string("en"), std::string("auto"), std::string("segment")}) {
+        TextFrontendOptions options;
+        options.language = mode == "ru"   ? Language::Russian
+                           : mode == "en" ? Language::English
+                                          : Language::Auto;
+        options.mixed_language_policy = mode == "segment" ? MixedLanguagePolicy::SegmentCandidates
+                                                          : MixedLanguagePolicy::DominantLanguage;
+        for (const auto& test : cases) {
+            const auto result = frontend.process(test.input, options);
+            const auto expected = mode == "ru" ? test.russian
+                                  : mode == "en"
+                                      ? test.english
+                                      : (test.auto_russian ? test.russian : test.english);
+            CHECK(result.original_text == test.input);
+            CHECK(result.normalized_text == expected);
+            CHECK(result.pronunciation_text == expected);
+            const auto expected_warning_count =
+                (test.mixed && (mode == "auto" || mode == "segment")) ? 2u : 1u;
+            CHECK(result.warnings.size() == expected_warning_count);
+            if (expected_warning_count == 2)
+                CHECK(result.warnings[0].code == WarningCode::AmbiguousNormalization);
+            const auto& warning = result.warnings.back();
+            CHECK(warning.code == WarningCode::UnresolvedNumber);
+            CHECK(warning.offset == test.offset);
+            CHECK(warning.length == test.length);
+            CHECK(warning.offset + warning.length <= std::string(test.input).size());
+        }
+    }
+    return true;
+}
+
 } // namespace
 
 int main() {
-    return signed_matrix() && boundaries() ? EXIT_SUCCESS : EXIT_FAILURE;
+    return signed_matrix() && boundaries() && punctuation_boundaries() ? EXIT_SUCCESS
+                                                                       : EXIT_FAILURE;
 }

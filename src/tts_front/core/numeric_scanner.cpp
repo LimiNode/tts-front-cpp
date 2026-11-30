@@ -532,6 +532,18 @@ std::size_t scan_spaced_numeric_continuation_impl(const Utf8Document& document,
     const auto value = points[connector].value;
     if (!is_spaced_connector(value, kind))
         return begin;
+    // A signed-colon owner may continue through a spaced dash only when the
+    // dash introduces another numeric component. A dash before prose is
+    // sentence punctuation, not part of the unsupported numeric surface.
+    // Terminal dashes remain available to the typed admission endpoint.
+    if (kind == CandidateSurfaceKind::SignedColon &&
+        (value == '-' || text::is_range_connector(value))) {
+        auto probe = connector + 1;
+        while (probe < points.size() && text::is_horizontal_space(points[probe].value))
+            ++probe;
+        if (probe >= points.size() || !text::is_digit(points[probe].value))
+            return begin;
+    }
     if (kind == CandidateSurfaceKind::Currency && value == '$' &&
         has_dollar_prefix(document, begin))
         return begin;
@@ -627,6 +639,25 @@ AdmissionResult scan_admission_impl(const Utf8Document& document,
     auto end = candidate.end;
     AdmissionResult result{
         kind, candidate.begin, candidate.end, candidate.end, AdmissionOutcome::None};
+    if (kind == CandidateSurfaceKind::SignedColon) {
+        // Preserve a grouped numeric core such as `+2 002` before admitting
+        // lexical or punctuation continuations.  This is the scanner-owned
+        // counterpart of the structural grouping rule; it must not make the
+        // following independent sentence after punctuation part of the owner.
+        auto grouped_begin = end;
+        while (grouped_begin < document.points.size() &&
+               text::is_horizontal_space(document.points[grouped_begin].value))
+            ++grouped_begin;
+        if (grouped_begin < document.points.size() &&
+            text::is_digit(document.points[grouped_begin].value) &&
+            candidate.numeric.digits_end - candidate.numeric.digits_begin <= 3) {
+            const auto grouped = scan_numeric_surface(document, grouped_begin);
+            const auto grouped_count = grouped.digits_end - grouped.digits_begin;
+            if (grouped.valid() && grouped_count >= 3)
+                record_admission_step(
+                    result, end, grouped.continuation_end, AdmissionOutcome::Compound);
+        }
+    }
     if (candidate.numeric.malformed_combining) {
         auto suffix = end;
         while (suffix < document.points.size() &&
@@ -648,6 +679,21 @@ AdmissionResult scan_admission_impl(const Utf8Document& document,
             result.outcome = merge_admission_outcome(result.outcome, suffix.outcome);
             result.end = suffix.end;
             break;
+        }
+        if (kind == CandidateSurfaceKind::SignedColon) {
+            // Decimal/time continuations are admitted before a lexical noun
+            // (for example `-2.5 задачи`). The numeric surface scanner stops
+            // at the intervening space, so attach only that immediate lexical
+            // suffix here; punctuation followed by a new phrase remains a
+            // boundary.
+            const bool already_has_lexical_suffix =
+                end > candidate.begin && (text::is_letter(document.points[end - 1].value) ||
+                                          text::is_combining_mark(document.points[end - 1].value));
+            if (!already_has_lexical_suffix) {
+                const auto lexical = scan_lexical_suffix(document, end);
+                if (lexical.end > lexical.continuation_begin)
+                    record_admission_step(result, end, lexical.end, AdmissionOutcome::Attached);
+            }
         }
         const auto attached = scan_candidate_continuation_impl(document, end, kind, memo);
         const auto spaced = scan_spaced_numeric_continuation_impl(document, end, kind, memo);

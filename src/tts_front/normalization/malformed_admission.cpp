@@ -373,6 +373,20 @@ MappedText protect_numeric_candidates(MappedText text,
         const auto spaced_continuation =
             scan_spaced_numeric_continuation(document, surface.end, CandidateSurfaceKind::Numeric);
         const auto begin = points[index].offset;
+        // Signed-colon candidates use the shared typed endpoint before the
+        // broader malformed-structure analysis. That analysis intentionally
+        // admits punctuation for other numeric forms, but would absorb an
+        // independent sentence (`-2; 3`, `-2 — текст`) here.
+        if (signed_colon_prefix) {
+            const auto full_end =
+                scan_admission(document, candidate_surface, CandidateSurfaceKind::SignedColon).end;
+            const auto span = document.span_from_codepoints(*signed_colon_prefix, full_end);
+            warnings.add(WarningCode::UnresolvedNumber,
+                         "Unsupported signed numeric candidate after colon",
+                         text.source_range(span.byte_begin, span.byte_end));
+            index = full_end;
+            continue;
+        }
         // Parentheses are ordinary sentence punctuation when they enclose a
         // numeric expression.  Treat a closing parenthesis as a boundary only
         // when the candidate was introduced by an opening parenthesis (or by
@@ -410,7 +424,6 @@ MappedText protect_numeric_candidates(MappedText text,
             analysis.malformed_compound = true;
         const bool saw_dot_decimal = scan_structural_surface(
             document, start, parenthesized_prefix, initial_digit_count, analysis);
-        const auto structural_end = analysis.end_index;
         const auto candidate_structure_at = [&](const std::size_t end_index) {
             CandidateStructure structure;
             structure.separators = analysis.separators;
@@ -537,21 +550,6 @@ MappedText protect_numeric_candidates(MappedText text,
             analysis.end_index = std::max(
                 analysis.end_index,
                 scan_admission(document, analysis.end_index, CandidateSurfaceKind::Contextual).end);
-        }
-        if (signed_colon_prefix) {
-            const auto lexical = scan_lexical_suffix(document, structural_end);
-            auto full_candidate = candidate_surface;
-            const auto lexical_end =
-                lexical.end > lexical.continuation_begin ? lexical.end : structural_end;
-            full_candidate.end = std::max({candidate_surface.end, analysis.end_index, lexical_end});
-            const auto full_end =
-                scan_admission(document, full_candidate, CandidateSurfaceKind::SignedColon).end;
-            const auto span = document.span_from_codepoints(*signed_colon_prefix, full_end);
-            warnings.add(WarningCode::UnresolvedNumber,
-                         "Unsupported signed numeric candidate after colon",
-                         text.source_range(span.byte_begin, span.byte_end));
-            index = full_end;
-            continue;
         }
         if ((start.positive_numeric || points[index].value == 0x2212) &&
             analysis.end_index < points.size()) {
