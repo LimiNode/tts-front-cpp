@@ -32,6 +32,28 @@ std::size_t scan_candidate_continuation_impl(const Utf8Document& document,
                                              CandidateSurfaceKind kind,
                                              AdmissionMemo* memo);
 
+NumericSurface scan_numeric_surface_impl(const Utf8Document& document,
+                                         std::size_t begin,
+                                         CandidateSurfaceKind kind);
+
+bool is_phrase_dash(const Utf8Document& document,
+                    std::size_t point,
+                    const CandidateSurfaceKind kind) {
+    if (kind != CandidateSurfaceKind::SignedColon || point >= document.points.size())
+        return false;
+    const auto value = document.points[point].value;
+    const bool sentence_dash = value == 0x2013 || value == 0x2014 ||
+                               ((value == '-' || text::is_range_connector(value)) && point > 0 &&
+                                text::is_horizontal_space(document.points[point - 1].value));
+    if (!sentence_dash)
+        return false;
+    ++point;
+    while (point < document.points.size() &&
+           text::is_horizontal_space(document.points[point].value))
+        ++point;
+    return point == document.points.size() || !text::is_digit(document.points[point].value);
+}
+
 bool is_continuation_connector(const std::uint32_t value, const CandidateSurfaceKind kind) {
     return value == '-' || value == '+' || value == '.' || value == ',' || value == ':' ||
            value == '%' || text::is_range_connector(value) ||
@@ -127,7 +149,7 @@ std::size_t scan_punctuated_continuation(const Utf8Document& document,
         ++next;
     if (next >= points.size())
         return begin;
-    const auto numeric = scan_numeric_surface(document, next);
+    const auto numeric = scan_numeric_surface_impl(document, next, kind);
     if (numeric.valid())
         return numeric.continuation_end;
     const auto lexical = scan_candidate_continuation_impl(document, punctuation, kind, memo);
@@ -161,9 +183,9 @@ NumericSurface scan_numeric_prefix(const Utf8Document& document, std::size_t beg
     return surface;
 }
 
-} // namespace
-
-NumericSurface scan_numeric_surface(const Utf8Document& document, std::size_t begin) {
+NumericSurface scan_numeric_surface_impl(const Utf8Document& document,
+                                         std::size_t begin,
+                                         const CandidateSurfaceKind kind) {
     auto surface = scan_numeric_prefix(document, begin);
     if (!surface.valid())
         return surface;
@@ -186,8 +208,11 @@ NumericSurface scan_numeric_surface(const Utf8Document& document, std::size_t be
                    (text::is_digit(document.points[surface.end].value) ||
                     text::is_letter(document.points[surface.end].value) ||
                     text::is_combining_mark(document.points[surface.end].value) ||
-                    text::is_ascii_punctuation(document.points[surface.end].value) ||
-                    text::is_range_connector(document.points[surface.end].value)))
+                    (kind == CandidateSurfaceKind::SignedColon
+                         ? (is_continuation_connector(document.points[surface.end].value, kind) &&
+                            !is_phrase_dash(document, surface.end, kind))
+                         : (text::is_ascii_punctuation(document.points[surface.end].value) ||
+                            text::is_range_connector(document.points[surface.end].value)))))
                 ++surface.end;
         }
     }
@@ -242,6 +267,12 @@ NumericSurface scan_numeric_surface(const Utf8Document& document, std::size_t be
     return surface;
 }
 
+} // namespace
+
+NumericSurface scan_numeric_surface(const Utf8Document& document, std::size_t begin) {
+    return scan_numeric_surface_impl(document, begin, CandidateSurfaceKind::Numeric);
+}
+
 bool is_numeric_surface_start(const Utf8Document& document, const std::size_t begin) {
     if (begin >= document.points.size())
         return false;
@@ -262,7 +293,7 @@ CandidateSurface scan_candidate_surface_impl(const Utf8Document& document,
     CandidateSurface candidate;
     candidate.kind = kind;
     candidate.begin = begin;
-    candidate.numeric = scan_numeric_surface(document, begin);
+    candidate.numeric = scan_numeric_surface_impl(document, begin, kind);
     candidate.core_end = candidate.numeric.end;
     candidate.end = candidate.numeric.continuation_end;
     if (!candidate.valid())
@@ -284,7 +315,8 @@ CandidateSurface scan_candidate_surface_impl(const Utf8Document& document,
     // Scientific and encoded numeric surfaces may continue through a
     // connector and another numeric token.  Compute that continuation once
     // here so technical and malformed admission share the same boundary.
-    if (candidate.numeric.exponent != ExponentState::None)
+    if (candidate.numeric.exponent != ExponentState::None &&
+        kind != CandidateSurfaceKind::SignedColon)
         candidate.end = scan_numeric_continuation_points(document, candidate.end, false);
     return candidate;
 }
@@ -333,7 +365,7 @@ std::size_t scan_candidate_continuation_impl(const Utf8Document& document,
             break;
         const auto value = points[end].value;
         const bool connector = is_continuation_connector(value, kind);
-        if (!connector)
+        if (!connector || is_phrase_dash(document, end, kind))
             break;
         const bool punctuation_connector = value == '.' || value == ',' || value == ':';
         const bool technical_word_stem =
@@ -379,7 +411,7 @@ std::size_t scan_candidate_continuation_impl(const Utf8Document& document,
                    text::is_horizontal_space(points[spaced_numeric].value))
                 ++spaced_numeric;
             if (spaced_numeric < points.size() && text::is_digit(points[spaced_numeric].value)) {
-                const auto tail = scan_numeric_surface(document, spaced_numeric);
+                const auto tail = scan_numeric_surface_impl(document, spaced_numeric, kind);
                 if (tail.valid())
                     end = tail.continuation_end;
             }
@@ -532,18 +564,8 @@ std::size_t scan_spaced_numeric_continuation_impl(const Utf8Document& document,
     const auto value = points[connector].value;
     if (!is_spaced_connector(value, kind))
         return begin;
-    // A signed-colon owner may continue through a spaced dash only when the
-    // dash introduces another numeric component. A dash before prose is
-    // sentence punctuation, not part of the unsupported numeric surface.
-    // Terminal dashes remain available to the typed admission endpoint.
-    if (kind == CandidateSurfaceKind::SignedColon &&
-        (value == '-' || text::is_range_connector(value))) {
-        auto probe = connector + 1;
-        while (probe < points.size() && text::is_horizontal_space(points[probe].value))
-            ++probe;
-        if (probe >= points.size() || !text::is_digit(points[probe].value))
-            return begin;
-    }
+    if (is_phrase_dash(document, connector, kind))
+        return begin;
     if (kind == CandidateSurfaceKind::Currency && value == '$' &&
         has_dollar_prefix(document, begin))
         return begin;
@@ -566,12 +588,12 @@ std::size_t scan_spaced_numeric_continuation_impl(const Utf8Document& document,
         ++combining_end;
     if (combining_end > numeric_begin) {
         if (combining_end < points.size() && text::is_digit(points[combining_end].value)) {
-            const auto tail = scan_numeric_surface(document, combining_end);
+            const auto tail = scan_numeric_surface_impl(document, combining_end, kind);
             return tail.valid() ? tail.continuation_end : combining_end;
         }
         return combining_end;
     }
-    const auto numeric = scan_numeric_surface(document, numeric_begin);
+    const auto numeric = scan_numeric_surface_impl(document, numeric_begin, kind);
     if (numeric.valid())
         return numeric.continuation_end;
     if (kind != CandidateSurfaceKind::Numeric) {
@@ -644,18 +666,27 @@ AdmissionResult scan_admission_impl(const Utf8Document& document,
         // lexical or punctuation continuations.  This is the scanner-owned
         // counterpart of the structural grouping rule; it must not make the
         // following independent sentence after punctuation part of the owner.
-        auto grouped_begin = end;
-        while (grouped_begin < document.points.size() &&
-               text::is_horizontal_space(document.points[grouped_begin].value))
-            ++grouped_begin;
-        if (grouped_begin < document.points.size() &&
-            text::is_digit(document.points[grouped_begin].value) &&
+        if (candidate.end == candidate.numeric.end &&
             candidate.numeric.digits_end - candidate.numeric.digits_begin <= 3) {
-            const auto grouped = scan_numeric_surface(document, grouped_begin);
-            const auto grouped_count = grouped.digits_end - grouped.digits_begin;
-            if (grouped.valid() && grouped_count >= 3)
+            bool grouped_seen = false;
+            for (;;) {
+                auto grouped_begin = end;
+                while (grouped_begin < document.points.size() &&
+                       text::is_horizontal_space(document.points[grouped_begin].value))
+                    ++grouped_begin;
+                if (grouped_begin == end)
+                    break;
+                const auto grouped = scan_numeric_surface_impl(document, grouped_begin, kind);
+                const auto grouped_count = grouped.digits_end - grouped.digits_begin;
+                if (!grouped.valid() || grouped.sign != NumericSign::None ||
+                    (grouped_count < 3 && !grouped_seen))
+                    break;
+                grouped_seen = true;
                 record_admission_step(
                     result, end, grouped.continuation_end, AdmissionOutcome::Compound);
+                if (grouped.continuation_end != grouped.end)
+                    break;
+            }
         }
     }
     if (candidate.numeric.malformed_combining) {
@@ -664,7 +695,8 @@ AdmissionResult scan_admission_impl(const Utf8Document& document,
                text::is_horizontal_space(document.points[suffix].value))
             ++suffix;
         if (suffix < document.points.size() &&
-            is_spaced_connector(document.points[suffix].value, kind)) {
+            is_spaced_connector(document.points[suffix].value, kind) &&
+            !is_phrase_dash(document, suffix, kind)) {
             const auto outcome =
                 suffix == end ? AdmissionOutcome::Attached : AdmissionOutcome::Spaced;
             record_admission_step(result, end, suffix + 1, outcome);

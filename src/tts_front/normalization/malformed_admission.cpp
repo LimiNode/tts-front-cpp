@@ -354,21 +354,27 @@ MappedText protect_numeric_candidates(MappedText text,
             ++index;
             continue;
         }
-        if (technical_ranges && !is_numeric_surface_start(document, index)) {
+        const auto numeric_start = is_numeric_surface_start(document, index);
+        if (technical_ranges && !numeric_start) {
             ++index;
             continue;
         }
+        const auto signed_colon_prefix =
+            numeric_start ? scan_signed_colon_prefix(document, index, &colon_owner) : std::nullopt;
         const auto start = classify_candidate_start(document, index);
-        if (!start.recognized()) {
+        if (!start.recognized() && !signed_colon_prefix) {
             ++index;
             continue;
         }
-        const auto signed_colon_prefix = scan_signed_colon_prefix(document, index, &colon_owner);
         if (technical_ranges && !signed_colon_prefix) {
             ++index;
             continue;
         }
-        const auto candidate_surface = scan_candidate_surface(document, index);
+        const auto candidate_surface =
+            scan_candidate_surface(document,
+                                   index,
+                                   signed_colon_prefix ? CandidateSurfaceKind::SignedColon
+                                                       : CandidateSurfaceKind::Numeric);
         const auto& surface = candidate_surface.numeric;
         const auto spaced_continuation =
             scan_spaced_numeric_continuation(document, surface.end, CandidateSurfaceKind::Numeric);
