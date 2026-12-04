@@ -124,3 +124,10 @@ warning spans и утечки служебных markers останавлива�
 - Future project-owned third-party dependencies belong in direct submodules at
   `external/<name>`, with one documented entry per dependency in `.gitmodules`.
   Do not create an empty `external/` directory or `.gitmodules` file.
+
+
+## LimiNode Lab
+
+[Сайт лаборатории](https://liminode.github.io/ru/) · [Страница проекта](https://liminode.github.io/ru/projects/tts-front-cpp/) · [Поддержать лабораторию](https://liminode.github.io/ru/support/)
+
+[Исследование Qwen3-TTS](https://liminode.github.io/ru/journal/qwen3-tts-research/)
