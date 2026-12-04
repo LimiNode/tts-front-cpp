@@ -309,19 +309,35 @@ std::size_t scan_nonterminal_ellipsis(const std::vector<CodePoint>& points, std:
     return continuation;
 }
 
-MappedText protect_malformed_numeric_candidates(MappedText text,
-                                                WarningSink& warnings,
-                                                std::vector<ProtectedSpan>& protected_spans,
-                                                const AdmissionRules& rules) {
-    const Utf8Document document(text.text);
+namespace {
+
+MappedText protect_numeric_candidates(MappedText text,
+                                      WarningSink& warnings,
+                                      std::vector<ProtectedSpan>& protected_spans,
+                                      const AdmissionRules& rules,
+                                      const std::vector<SourceRange>* technical_ranges) {
+    Utf8Document document(text.text);
     if (!document.valid)
         return text;
+    if (technical_ranges) {
+        // Opaque classification barriers keep scanner endpoints outside
+        // technical ranges without changing original bytes or source offsets.
+        std::size_t point = 0;
+        for (const auto& range : *technical_ranges) {
+            while (point < document.points.size() && document.points[point].offset < range.offset)
+                ++point;
+            while (point < document.points.size() &&
+                   document.points[point].offset < range.offset + range.length)
+                document.points[point++].value = 0;
+        }
+    }
     const auto& points = document.points;
     std::vector<SourceEdit> edits;
     // Protected spans are emitted as well-formed control-byte markers. Carry
     // one forward state instead of searching backwards through the text for
     // every codepoint; this keeps the candidate admission pass linear.
     bool inside_marker = false;
+    SignedColonOwnerCursor colon_owner;
     for (std::size_t index = 0; index < points.size();) {
         if (points[index].value == 0x01) {
             inside_marker = true;
@@ -338,16 +354,45 @@ MappedText protect_malformed_numeric_candidates(MappedText text,
             ++index;
             continue;
         }
-        const auto start = classify_candidate_start(document, index);
-        if (!start.recognized()) {
+        const auto numeric_start = is_numeric_surface_start(document, index);
+        if (technical_ranges && !numeric_start) {
             ++index;
             continue;
         }
-        const auto candidate_surface = scan_candidate_surface(document, index);
+        const auto signed_colon_prefix =
+            numeric_start ? scan_signed_colon_prefix(document, index, &colon_owner) : std::nullopt;
+        const auto start = classify_candidate_start(document, index);
+        if (!start.recognized() && !signed_colon_prefix) {
+            ++index;
+            continue;
+        }
+        if (technical_ranges && !signed_colon_prefix) {
+            ++index;
+            continue;
+        }
+        const auto candidate_surface =
+            scan_candidate_surface(document,
+                                   index,
+                                   signed_colon_prefix ? CandidateSurfaceKind::SignedColon
+                                                       : CandidateSurfaceKind::Numeric);
         const auto& surface = candidate_surface.numeric;
         const auto spaced_continuation =
             scan_spaced_numeric_continuation(document, surface.end, CandidateSurfaceKind::Numeric);
         const auto begin = points[index].offset;
+        // Signed-colon candidates use the shared typed endpoint before the
+        // broader malformed-structure analysis. That analysis intentionally
+        // admits punctuation for other numeric forms, but would absorb an
+        // independent sentence (`-2; 3`, `-2 — текст`) here.
+        if (signed_colon_prefix) {
+            const auto full_end =
+                scan_admission(document, candidate_surface, CandidateSurfaceKind::SignedColon).end;
+            const auto span = document.span_from_codepoints(*signed_colon_prefix, full_end);
+            warnings.add(WarningCode::UnresolvedNumber,
+                         "Unsupported signed numeric candidate after colon",
+                         text.source_range(span.byte_begin, span.byte_end));
+            index = full_end;
+            continue;
+        }
         // Parentheses are ordinary sentence punctuation when they enclose a
         // numeric expression.  Treat a closing parenthesis as a boundary only
         // when the candidate was introduced by an opening parenthesis (or by
@@ -872,6 +917,22 @@ MappedText protect_malformed_numeric_candidates(MappedText text,
         index = analysis.end_index;
     }
     return apply_source_edits(text, std::move(edits));
+}
+
+} // namespace
+
+MappedText protect_signed_colon_candidates(MappedText text,
+                                           WarningSink& warnings,
+                                           const std::vector<SourceRange>& technical_ranges) {
+    std::vector<ProtectedSpan> unused;
+    return protect_numeric_candidates(std::move(text), warnings, unused, {}, &technical_ranges);
+}
+
+MappedText protect_malformed_numeric_candidates(MappedText text,
+                                                WarningSink& warnings,
+                                                std::vector<ProtectedSpan>& protected_spans,
+                                                const AdmissionRules& rules) {
+    return protect_numeric_candidates(std::move(text), warnings, protected_spans, rules, nullptr);
 }
 
 } // namespace tts_front::detail

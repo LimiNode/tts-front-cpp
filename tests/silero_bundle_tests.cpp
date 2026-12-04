@@ -293,6 +293,35 @@ int main() {
         CHECK(later_homograph.words[0].from_dictionary);
         CHECK(later_homograph.words[2].stressed_vowel);
 
+        {
+            tts_front::PronunciationDictionary integrated_dictionary;
+            CHECK(integrated_dictionary.add_token("село", "город"));
+            auto integrated_options = selective;
+            integrated_options.dictionary = &integrated_dictionary;
+            const std::string prefix = "дверной замок документы. OpenAI:";
+            const std::string candidate = "−2 002́ 003 задачи";
+            const auto source = prefix + candidate + "; село́.";
+            const auto result = frontend.process(source, integrated_options);
+            CHECK(result.original_text == source);
+            CHECK(result.normalized_text == source);
+            CHECK(result.pronunciation_text == prefix + candidate + "; город.");
+            CHECK(result.warnings.size() == 1);
+            CHECK(result.warnings[0].code == tts_front::WarningCode::UnresolvedNumber);
+            CHECK(result.warnings[0].offset == prefix.size());
+            CHECK(result.warnings[0].length == candidate.size());
+            CHECK(result.words.size() >= 3);
+            CHECK(result.words[1].surface == "замок");
+            CHECK(result.words[1].stressed_vowel);
+            CHECK(!result.words[1].from_dictionary);
+            CHECK(result.words[2].surface == "документы");
+            CHECK(!result.words[2].stressed_vowel);
+            CHECK(result.words.back().surface == "село́");
+            CHECK(result.words.back().from_dictionary);
+            CHECK(!result.words.back().stressed_vowel);
+            CHECK(result.dictionary_replacements.size() == 1);
+            CHECK(result.dictionary_replacements[0].input == "село́");
+        }
+
         automatic.silero_bundle_path =
             (std::filesystem::path(asset_root) / "missing-bundle").string();
         automatic.dictionary = nullptr;
