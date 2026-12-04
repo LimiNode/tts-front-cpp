@@ -663,10 +663,15 @@ AdmissionResult scan_admission_impl(const Utf8Document& document,
         kind, candidate.begin, candidate.end, candidate.end, AdmissionOutcome::None};
     if (kind == CandidateSurfaceKind::SignedColon) {
         // Preserve a grouped numeric core such as `+2 002` before admitting
-        // lexical or punctuation continuations.  This is the scanner-owned
-        // counterpart of the structural grouping rule; it must not make the
-        // following independent sentence after punctuation part of the owner.
-        if (candidate.end == candidate.numeric.end &&
+        // lexical or punctuation continuations. Combining marks do not end
+        // grouping; a lexical suffix does, leaving the next number independent.
+        const auto can_group_after = [&](const NumericSurface& numeric) {
+            return std::all_of(
+                document.points.begin() + static_cast<std::ptrdiff_t>(numeric.end),
+                document.points.begin() + static_cast<std::ptrdiff_t>(numeric.continuation_end),
+                [](const Utf8CodePoint& point) { return text::is_combining_mark(point.value); });
+        };
+        if (can_group_after(candidate.numeric) &&
             candidate.numeric.digits_end - candidate.numeric.digits_begin <= 3) {
             bool grouped_seen = false;
             for (;;) {
@@ -684,7 +689,7 @@ AdmissionResult scan_admission_impl(const Utf8Document& document,
                 grouped_seen = true;
                 record_admission_step(
                     result, end, grouped.continuation_end, AdmissionOutcome::Compound);
-                if (grouped.continuation_end != grouped.end)
+                if (!can_group_after(grouped))
                     break;
             }
         }
