@@ -113,12 +113,15 @@ An unsigned neighbor remains an observation, not a new policy: `OpenAI:2; 3`
 has no diagnostic and keeps `2` unchanged, reading `3` as `три` in RU and
 `three` in EN/Auto/SegmentCandidates, exactly as the comparison base.
 
-One explicitly excluded inherited observation remains byte-identical to
-`fdef475`: `OpenAI:-2 002́ 003 задачи; 4` produces
-`OpenAI:-2 002́ три задачи; четыре` with `U@7:8` in RU. This is a combining mark
-inside a grouped core, not the suffix-mark boundary covered by this corrective.
-It is recorded as an unresolved legacy limitation, not a new approved
-full-preservation contract.
+The initial comparison with `fdef475` did not establish provenance against
+main: that commit already contained seven commits of this PR. Independent
+qualification against actual `main@8950219` confirmed the original partial
+rewrite was inherited, but also found a worsened first-group-mark neighbor in
+EN. The grouped admission corrective therefore keeps collecting digit groups
+across bare combining marks, stopping at a lexical suffix instead. The example
+`OpenAI:-2 002́ 003 задачи; 4` now preserves the entire grouped candidate with
+`U@7:25` and independently reads `4`. Exact three-revision observations and the
+corrective are recorded in [the qualification report](signed-colon-grouped-mark-qualification.md).
 
 ## Ownership and excluded legacy cases
 
@@ -187,3 +190,8 @@ starts and malformed suffixes. The same early-admission probe now takes
 
 The final eight-load gate fits 1.96x--2.06x locally, including the new
 malformed-exponent-owner load at 2.00x.
+
+The grouped-mark corrective adds a ninth load with repeated
+`OpenAI:−2 002́ 003 задачи` candidates, validating complete source spans as
+well as timing. The corrected nine-load gate fits 1.97x--2.05x locally; the
+marked-group load fits 2.04x. The ASCII-email gate also remains below its limit.
