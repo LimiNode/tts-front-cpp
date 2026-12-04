@@ -309,6 +309,7 @@ int main() {
             CHECK(result.warnings[0].code == tts_front::WarningCode::UnresolvedNumber);
             CHECK(result.warnings[0].offset == prefix.size());
             CHECK(result.warnings[0].length == candidate.size());
+            CHECK(result.words.size() >= 3);
             CHECK(result.words[1].surface == "замок");
             CHECK(result.words[1].stressed_vowel);
             CHECK(!result.words[1].from_dictionary);
