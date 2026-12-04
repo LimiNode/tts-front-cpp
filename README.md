@@ -2,7 +2,7 @@
 
 TTS-agnostic C++17 text frontend для подготовки текста перед синтезом речи.
 
-Версия 0.2.6 предоставляет детерминированную нормализацию русского и английского текста, подключаемый словарь произношения, semantic stress representation, диагностические предупреждения и opt-in сегментацию числовых кандидатов в смешанном тексте. В executable corpus зафиксированы числа, английские порядковые числительные, grouped/negative values, проценты, десятичные дроби, время, даты/годы, базовые валюты и единицы для RU/EN, а также protected technical spans (`RTX 4090`, `CUDA 13.3`, versions, IPv4, `C++`, `C#`, `HTTP/2`). Библиотека не зависит от Python, PyTorch, Qwen или конкретного TTS runtime.
+Версия 0.2.7 предоставляет детерминированную нормализацию русского и английского текста, подключаемый словарь произношения, semantic stress representation, диагностические предупреждения и opt-in сегментацию числовых кандидатов в смешанном тексте. В executable corpus зафиксированы числа, английские порядковые числительные, grouped/negative values, проценты, десятичные дроби, время, даты/годы, базовые валюты и единицы для RU/EN, а также protected technical spans (`RTX 4090`, `CUDA 13.3`, versions, IPv4, `C++`, `C#`, `HTTP/2`). Библиотека не зависит от Python, PyTorch, Qwen или конкретного TTS runtime.
 
 ## Быстрый старт
 
@@ -33,7 +33,15 @@ technical token. Явный язык и локальный владелец `Seg
 пропущенными хвостовыми полями, но меняет layout публичного `struct`; бинарная
 совместимость (ABI) не гарантируется.
 
-Установка экспортирует пакет `TtsFront::tts_front`; потребитель может использовать `find_package(TtsFront CONFIG REQUIRED)`.
+Установка создаёт CMake-пакет `TtsFront` с target `TtsFront::tts_front`:
+
+```text
+cmake --install .build/debug --prefix .build/install
+```
+
+Потребитель задаёт `CMAKE_PREFIX_PATH` на абсолютный путь к `.build/install`,
+вызывает `find_package(TtsFront 0.2.7 CONFIG REQUIRED)` и подключает
+`target_link_libraries(app PRIVATE TtsFront::tts_front)`.
 
 Automatic context-sensitive Russian stress is available through the optional, parity-verified ONNX/Silero backend when it is built
 and a verified Silero bundle is configured through `TextFrontendOptions::silero_bundle_path` or
@@ -53,7 +61,20 @@ remain authoritative; without the backend, dictionary behavior and
 `DictionaryOnly` policy are unchanged. Model-specific accent rendering remains
 the consumer's responsibility.
 
-Намеренно не поддерживаются в v0.2.6: произвольная семантическая disambiguation дат/чисел, полноценная Unicode NFC normalization и phone/URL spoken rendering. Неоднозначные/неподдержанные случаи сохраняются или сопровождаются warning, а не угадываются молча; leading-zero Russian years сохраняются атомарно с одним `UnresolvedNumber`, включая контекстные формы и неподдержанные диапазоны. Для совместимости смешанных фраз по умолчанию используется `MixedLanguagePolicy::DominantLanguage`; `SegmentCandidates` назначает каждому technical token язык ближайшего надёжного lexical owner в bounded-сегменте, использует fallback при отсутствии owner и сохраняет token при неоднозначности.
+Русское cardinal agreement ограничено [каталогом из 14 существительных](docs/russian-noun-catalog-behavior.md).
+Если исходная словоформа уже согласована с числом, учитывается род:
+`2 задачи → две задачи`, `1 окно → одно окно`, `21 сообщение → двадцать одно сообщение`.
+Это не полноценная морфология: новые исправления неправильных форм,
+падежных конструкций после `до/из/после/за` и цифровых русских ordinal forms
+не входят в контракт. Для них сохраняется прежнее поведение; `7 книга`
+остаётся policy gap, без угадывания смысла.
+
+Намеренно не поддерживаются в v0.2.7: произвольная семантическая disambiguation дат/чисел, полноценная Unicode NFC normalization и phone/URL spoken rendering. Неоднозначные/неподдержанные случаи сохраняются или сопровождаются warning, а не угадываются молча; leading-zero Russian years сохраняются атомарно с одним `UnresolvedNumber`, включая контекстные формы и неподдержанные диапазоны. Для совместимости смешанных фраз по умолчанию используется `MixedLanguagePolicy::DominantLanguage`; `SegmentCandidates` назначает каждому technical token язык ближайшего надёжного lexical owner в bounded-сегменте, использует fallback при отсутствии owner и сохраняет token при неоднозначности.
+
+Знаковый числовой кандидат после нечислового двоеточия сохраняется атомарно:
+например, `OpenAI:−2 задачи` получает полный `UnresolvedNumber`, а независимое
+следующее число после `;` обрабатывается отдельно.
+Границы описаны в [signed-colon policy](docs/signed-colon-preservation.md).
 
 Silero/ONNX является optional-компонентом: verified bundle модели не входит в поставку библиотеки и не скачивается автоматически. Приложение передаёт путь через `TextFrontendOptions::silero_bundle_path` или `TTS_FRONT_SILERO_BUNDLE`.
 
@@ -89,8 +110,9 @@ cmake --build .build/format --target format-check
 расхождения, пересечения `UnresolvedNumber`, рассинхронизация генератора, нарушения UTF-8,
 warning spans и утечки служебных markers останавливают тест.
 
-Текущий working baseline v0.2.6 содержит 751 кейс: `651` correct transformations,
-`100` justified preservations, `0` unnecessary refusals и `0` incorrect/partial results.
+Текущий working baseline v0.2.7 содержит 776 кейсов: `672` correct transformations,
+`104` justified preservations, `0` unnecessary refusals и `0` incorrect/partial results.
+Квалификация и оставшиеся ограничения: [v0.2.7 release checklist](docs/release-v0.2.7.md).
 
 ## Workspace layout
 
