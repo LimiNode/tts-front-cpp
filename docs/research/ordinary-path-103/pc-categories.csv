@@ -1,0 +1,10 @@
+category,samples,fraction
+regex (including inlined regex containers),807,0.7383348581884721
+DLL: ntdll.dll,116,0.10612991765782251
+other C++ library / inlined containers,58,0.053064958828911254
+DLL: libstdc++-6.dll,28,0.025617566331198535
+mapping,26,0.023787740164684355
+UTF-8,21,0.0192131747483989
+other application,20,0.018298261665141813
+DLL: ucrtbase.dll,14,0.012808783165599268
+tokenization,3,0.0027447392497712718

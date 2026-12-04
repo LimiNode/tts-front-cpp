@@ -1,0 +1,44 @@
+﻿{
+    "Samples":  300,
+    "Affinity":  "logical CPU 16",
+    "Rounds":  3,
+    "Workloads":  "CED6FE127433B861B8D1185682F90EC137AEA0D8B07CA7625E2E739D414139E1",
+    "OS":  [
+               {
+                   "Caption":  "Microsoft Windows 11 Pro",
+                   "Version":  "10.0.26100"
+               }
+           ],
+    "Date":  "2026-12-04T08:29:06.3394979Z",
+    "Cpus":  [
+                 {
+                     "Name":  "Intel(R) Xeon(R) CPU E5-2696 v4 @ 2.20GHz",
+                     "NumberOfCores":  22,
+                     "NumberOfLogicalProcessors":  44
+                 },
+                 {
+                     "Name":  "Intel(R) Xeon(R) CPU E5-2696 v4 @ 2.20GHz",
+                     "NumberOfCores":  22,
+                     "NumberOfLogicalProcessors":  44
+                 }
+             ],
+    "Versions":  [
+                     {
+                         "Name":  "v026",
+                         "Source":  ".temp/ordinary-path/v026",
+                         "Sha":  "45c259d6ece497e3033b0e306235fc67976ce49f"
+                     },
+                     {
+                         "Name":  "pre027",
+                         "Source":  ".temp/ordinary-path/pre027",
+                         "Sha":  "8950219c7981e5854a8f5b73218d82985d22ae65"
+                     },
+                     {
+                         "Name":  "v027",
+                         "Source":  ".",
+                         "Sha":  "6e3b100737e36b48761f2ea85eabb7524b7e4d1c"
+                     }
+                 ],
+    "Compiler":  "c++.exe (MinGW-W64 x86_64-ucrt-posix-seh, built by Brecht Sanders, r3) 16.1.0\r\nCopyright (C) 2026 Free Software Foundation, Inc.\r\nThis is free software; see the source for copying conditions.  There is NO\r\nwarranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.\r\n\r\n",
+    "Harness":  "69AAF48145FF636ABB3463736A0E5E1FD485E8A8D836E528CF5889531C732AA4"
+}

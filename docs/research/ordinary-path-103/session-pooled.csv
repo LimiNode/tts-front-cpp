@@ -1,0 +1,4 @@
+model,samples,median_us,p95_us,p99_us
+homosolver,900,1560.4,1913.3,2063.3
+stress,900,25.1,37.8,44.7
+yo,900,23.7,30.6,41.3
