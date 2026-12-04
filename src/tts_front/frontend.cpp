@@ -5,6 +5,7 @@
 #include "tts_front/core/text/codepoint_classification.hpp"
 #include "tts_front/core/tokenization.hpp"
 #include "tts_front/core/utf8.hpp"
+#include "tts_front/core/utf8_document.hpp"
 #include "tts_front/language/english/mixed_candidates.hpp"
 #include "tts_front/language/english/normalizer.hpp"
 #include "tts_front/language/english/technical_pronunciation.hpp"
@@ -231,6 +232,18 @@ TextFrontendResult TextFrontend::process(std::string_view input,
     // Dictionary phrases are matched on complete token sequences, longest first, without rescanning output.
     std::vector<const PronunciationDictionary::Entry*> matched_entries;
     const auto spans = detail::token_spans(text.text);
+    const detail::Utf8Document pronunciation_document(text.text);
+    // A dictionary rewrite owns trailing source marks, never the replacement.
+    const auto dictionary_end = [&](const std::size_t byte_end) {
+        auto point = detail::codepoint_index_at_or_after(pronunciation_document, byte_end);
+        auto end = byte_end;
+        while (point < pronunciation_document.points.size() &&
+               detail::text::is_combining_mark(pronunciation_document.points[point].value)) {
+            const auto& mark = pronunciation_document.points[point++];
+            end = mark.offset + mark.length;
+        }
+        return end;
+    };
     matched_entries.assign(spans.size(), nullptr);
     std::vector<std::string> automatic_replacements(spans.size());
     std::vector<SourcePronunciationRewrite> source_rewrites;
@@ -269,23 +282,23 @@ TextFrontendResult TextFrontend::process(std::string_view input,
             }
             const auto token = text.text.substr(spans[i].begin, spans[i].end - spans[i].begin);
             if (best) {
+                const auto source_end = dictionary_end(spans[best_end - 1].end);
                 for (std::size_t j = i; j < best_end; ++j)
                     matched_entries[j] = best;
                 rendered.append(text.text, cursor, spans[i].begin - cursor);
                 rendered += best->pronunciation;
                 const auto phrase_surface =
-                    text.text.substr(spans[i].begin, spans[best_end - 1].end - spans[i].begin);
+                    text.text.substr(spans[i].begin, source_end - spans[i].begin);
                 result.dictionary_replacements.push_back(
                     {phrase_surface, best->pronunciation, spans[i].begin});
-                source_rewrites.push_back(
-                    {spans[i].begin, spans[best_end - 1].end, best->pronunciation, true});
+                source_rewrites.push_back({spans[i].begin, source_end, best->pronunciation, true});
                 if (options.resolve_stress && options.stress_mode != StressMode::Disabled &&
                     best->stressed_vowel)
                     result.stress_decisions.push_back({phrase_surface,
                                                        best->stressed_vowel,
                                                        true,
                                                        "pronunciation dictionary phrase"});
-                cursor = spans[best_end - 1].end;
+                cursor = source_end;
                 i = best_end;
                 continue;
             }
@@ -294,13 +307,14 @@ TextFrontendResult TextFrontend::process(std::string_view input,
                                     ? options.dictionary->find_token(token)
                                     : nullptr;
             if (entry) {
+                const auto source_end = dictionary_end(spans[i].end);
+                const auto surface = text.text.substr(spans[i].begin, source_end - spans[i].begin);
                 matched_entries[i] = entry;
                 rendered += entry->pronunciation;
-                source_rewrites.push_back(
-                    {spans[i].begin, spans[i].end, entry->pronunciation, true});
-                if (entry->pronunciation != token)
+                source_rewrites.push_back({spans[i].begin, source_end, entry->pronunciation, true});
+                if (entry->pronunciation != surface)
                     result.dictionary_replacements.push_back(
-                        {token, entry->pronunciation, spans[i].begin});
+                        {surface, entry->pronunciation, spans[i].begin});
             } else if (options.expand_initialisms && language == Language::Russian) {
                 if (const auto replacement = detail::russian::safe_initialism(token)) {
                     automatic_replacements[i] = *replacement;
@@ -314,7 +328,7 @@ TextFrontendResult TextFrontend::process(std::string_view input,
             } else {
                 rendered += token;
             }
-            cursor = spans[i].end;
+            cursor = entry ? dictionary_end(spans[i].end) : spans[i].end;
             ++i;
         }
         rendered += text.text.substr(cursor);
@@ -338,10 +352,13 @@ TextFrontendResult TextFrontend::process(std::string_view input,
         if (options.apply_dictionary && options.dictionary)
             dictionary_entry = find_technical_dictionary_entry(*options.dictionary, surface);
         if (dictionary_entry) {
-            source_rewrites.push_back({begin, end, dictionary_entry->pronunciation, true});
-            if (dictionary_entry->pronunciation != surface)
+            const auto source_end = dictionary_end(end);
+            const auto dictionary_surface =
+                result.normalized_text.substr(begin, source_end - begin);
+            source_rewrites.push_back({begin, source_end, dictionary_entry->pronunciation, true});
+            if (dictionary_entry->pronunciation != dictionary_surface)
                 result.dictionary_replacements.push_back(
-                    {std::string(surface), dictionary_entry->pronunciation, begin});
+                    {dictionary_surface, dictionary_entry->pronunciation, begin});
             if (options.resolve_stress && options.stress_mode != StressMode::Disabled &&
                 dictionary_entry->stressed_vowel)
                 result.stress_decisions.push_back({std::string(surface),
@@ -428,9 +445,11 @@ TextFrontendResult TextFrontend::process(std::string_view input,
         for (const auto& rewrite : source_rewrites) {
             if (span.begin < rewrite.begin || span.end > rewrite.end)
                 continue;
-            if (rewrite.dictionary)
+            if (rewrite.dictionary) {
                 word.from_dictionary = true;
-            else
+                word.surface = result.normalized_text.substr(span.begin,
+                                                             dictionary_end(span.end) - span.begin);
+            } else
                 word.from_automatic_rewrite = true;
             if (span.begin == rewrite.begin)
                 word.pronunciation = rewrite.output;
@@ -448,7 +467,8 @@ TextFrontendResult TextFrontend::process(std::string_view input,
                                                    ? "pronunciation dictionary"
                                                    : "no deterministic stress rule"});
     }
-    if (options.resolve_stress && options.stress_mode == StressMode::Automatic) {
+    if (options.resolve_stress && (options.stress_mode == StressMode::Automatic ||
+                                   options.stress_mode == StressMode::AutomaticHomographsOnly)) {
         const auto add_unavailable_warning = [&](std::string message) {
             result.warnings.push_back(
                 {WarningCode::AutomaticStressUnavailable, std::move(message), 0, 0});
@@ -472,6 +492,29 @@ TextFrontendResult TextFrontend::process(std::string_view input,
                 std::vector<ProtectedRewrite> protected_rewrites;
                 for (const auto& rewrite : source_rewrites)
                     protected_rewrites.push_back({rewrite.begin, rewrite.end, rewrite.output});
+                const bool homographs_only =
+                    options.stress_mode == StressMode::AutomaticHomographsOnly;
+                if (homographs_only) {
+                    // Explicit user accents are already authoritative, including ordinary words.
+                    std::size_t rewrite_cursor = 0;
+                    for (const auto span : detail::token_spans(result.normalized_text, true)) {
+                        while (rewrite_cursor < source_rewrites.size() &&
+                               source_rewrites[rewrite_cursor].end <= span.begin)
+                            ++rewrite_cursor;
+                        if (rewrite_cursor < source_rewrites.size() &&
+                            source_rewrites[rewrite_cursor].begin < span.end)
+                            continue;
+                        const auto surface =
+                            result.normalized_text.substr(span.begin, span.end - span.begin);
+                        if (surface.find("\xCC\x81") != std::string::npos)
+                            protected_rewrites.push_back({span.begin, span.end, surface});
+                    }
+                    std::sort(protected_rewrites.begin(),
+                              protected_rewrites.end(),
+                              [](const auto& left, const auto& right) {
+                                  return left.begin < right.begin;
+                              });
+                }
 
                 std::string protected_input;
                 std::size_t cursor = 0;
@@ -484,7 +527,7 @@ TextFrontendResult TextFrontend::process(std::string_view input,
                     result.normalized_text, cursor, result.normalized_text.size() - cursor);
 
                 const auto backend = impl_->backend_for(*bundle_root);
-                const auto semantic = backend->process(protected_input);
+                const auto semantic = backend->process(protected_input, homographs_only);
                 auto automatic_words = result.words;
                 auto automatic_stress_decisions = result.stress_decisions;
                 for (const auto& word : semantic.words) {

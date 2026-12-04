@@ -1535,6 +1535,104 @@ int main() {
     }
 
     PronunciationDictionary dictionary;
+    {
+        // Dictionary replacements consume source combining marks. The marks
+        // must not leak onto an unaccented replacement or become attached to
+        // its final consonant in either deterministic or stress-disabled mode.
+        const std::string marked = "село́̈";
+        for (const auto* replacement : {"город", "CUSTOM"}) {
+            for (const auto stress :
+                 {std::optional<std::size_t>{}, std::optional<std::size_t>{1}}) {
+                PronunciationDictionary replacement_dictionary;
+                CHECK(replacement_dictionary.add_token("село", replacement, stress));
+                for (const auto stress_mode : {StressMode::Disabled,
+                                               StressMode::DictionaryOnly,
+                                               StressMode::Automatic,
+                                               StressMode::AutomaticHomographsOnly}) {
+                    for (const bool resolve_stress : {false, true}) {
+                        TextFrontendOptions options;
+                        options.language = Language::Russian;
+                        options.stress_mode = stress_mode;
+                        options.resolve_stress = resolve_stress;
+                        options.silero_bundle_path = "missing-dictionary-mark-bundle";
+                        options.dictionary = &replacement_dictionary;
+                        const auto result = frontend.process(marked + ", село́", options);
+                        CHECK(result.original_text == marked + ", село́");
+                        CHECK(result.normalized_text == marked + ", село́");
+                        CHECK(result.pronunciation_text ==
+                              std::string(replacement) + ", " + replacement);
+                        const bool automatic =
+                            resolve_stress && (stress_mode == StressMode::Automatic ||
+                                               stress_mode == StressMode::AutomaticHomographsOnly);
+                        CHECK(result.warnings.size() == (automatic ? 1u : 0u));
+                        if (automatic) {
+                            CHECK(result.warnings[0].code ==
+                                  WarningCode::AutomaticStressUnavailable);
+                            CHECK(result.warnings[0].offset == 0 && result.warnings[0].length == 0);
+                        }
+                        CHECK(result.dictionary_replacements.size() == 2);
+                        CHECK(result.dictionary_replacements[0].input == marked);
+                        CHECK(result.dictionary_replacements[0].output == replacement);
+                        CHECK(result.dictionary_replacements[0].offset == 0);
+                        CHECK(result.dictionary_replacements[1].input == "село́");
+                        CHECK(result.dictionary_replacements[1].offset == marked.size() + 2);
+                        CHECK(result.words.size() == 2);
+                        CHECK(result.words[0].surface == marked);
+                        CHECK(result.words[0].source_offset == 0);
+                        CHECK(result.words[0].from_dictionary);
+                        const auto expected_stress =
+                            resolve_stress && stress_mode != StressMode::Disabled ? stress
+                                                                                  : std::nullopt;
+                        CHECK(result.words[0].stressed_vowel == expected_stress);
+                        CHECK(result.words[1].surface == "село́");
+                        CHECK(result.words[1].source_offset == marked.size() + 2);
+                        CHECK(result.words[1].from_dictionary);
+                        CHECK(result.words[1].stressed_vowel == expected_stress);
+                        CHECK(result.pronunciation_text.find('\xCC') == std::string::npos);
+                    }
+                }
+            }
+        }
+        PronunciationDictionary stressed_replacement;
+        CHECK(stressed_replacement.add_token("село", "город", 1));
+        TextFrontendOptions dictionary_only;
+        dictionary_only.language = Language::Russian;
+        dictionary_only.stress_mode = StressMode::DictionaryOnly;
+        dictionary_only.dictionary = &stressed_replacement;
+        const auto stressed = frontend.process("село́", dictionary_only);
+        CHECK(stressed.normalized_text == "село́");
+        CHECK(stressed.pronunciation_text == "город");
+        CHECK(stressed.warnings.empty());
+        CHECK(stressed.words.size() == 1);
+        CHECK(stressed.words[0].surface == "село́");
+        CHECK(stressed.words[0].stressed_vowel == 1);
+        CHECK(stressed.words[0].from_dictionary);
+        CHECK(stressed.stress_decisions.size() == 1);
+        CHECK(stressed.stress_decisions[0].from_dictionary);
+
+        TextFrontendOptions no_dictionary;
+        no_dictionary.language = Language::Russian;
+        no_dictionary.stress_mode = StressMode::Disabled;
+        const auto preserved = frontend.process("село́", no_dictionary);
+        CHECK(preserved.normalized_text == "село́");
+        CHECK(preserved.pronunciation_text == "село́");
+        CHECK(preserved.warnings.empty());
+        CHECK(preserved.words[0].surface == "село");
+
+        PronunciationDictionary phrase_replacement;
+        CHECK(phrase_replacement.add_phrase("это село", "город"));
+        CHECK(phrase_replacement.add_token("HTTP/2", "протокол"));
+        dictionary_only.dictionary = &phrase_replacement;
+        const auto phrase = frontend.process("это село́, HTTP/2́", dictionary_only);
+        CHECK(phrase.original_text == "это село́, HTTP/2́");
+        CHECK(phrase.normalized_text == "это село́, HTTP/2́");
+        CHECK(phrase.pronunciation_text == "город, протокол");
+        CHECK(phrase.dictionary_replacements.size() == 2);
+        CHECK(phrase.dictionary_replacements[0].input == "это село́");
+        CHECK(phrase.dictionary_replacements[1].input == "HTTP/2́");
+        CHECK(phrase.words[1].surface == "село́");
+        CHECK(phrase.words.back().surface == "2́");
+    }
     CHECK(dictionary.add_token("замок", "замок", 1));
     CHECK(dictionary.add_case_insensitive_token("Qwen", "квен"));
     CHECK(dictionary.add_phrase("New York", "Нью-Йорк"));
@@ -1969,6 +2067,34 @@ int main() {
     CHECK(automatic_result.warnings.front().length == 0);
     automatic.resolve_stress = false;
     CHECK(frontend.process("тест", automatic).warnings.empty());
+    {
+        TextFrontendOptions selective;
+        selective.language = Language::Russian;
+        selective.stress_mode = StressMode::AutomaticHomographsOnly;
+        selective.silero_bundle_path = "missing-selective-stress-bundle";
+        PronunciationDictionary overrides;
+        CHECK(overrides.add_token("документы", "документы", 2));
+        selective.dictionary = &overrides;
+        const std::string source = "за́мок документы";
+        const auto result = frontend.process(source, selective);
+        CHECK(result.original_text == source);
+        CHECK(result.normalized_text == source);
+        CHECK(result.pronunciation_text == source);
+        CHECK(result.words.size() == 3);
+        CHECK(!result.words[0].stressed_vowel);
+        CHECK(result.words.back().stressed_vowel == 2);
+        CHECK(result.words.back().from_dictionary);
+        CHECK(result.stress_decisions.size() == 1);
+        CHECK(result.stress_decisions[0].from_dictionary);
+        CHECK(result.warnings.size() == 1);
+        CHECK(result.warnings[0].code == WarningCode::AutomaticStressUnavailable);
+        CHECK(result.warnings[0].offset == 0 && result.warnings[0].length == 0);
+        selective.resolve_stress = false;
+        const auto disabled = frontend.process(source, selective);
+        CHECK(disabled.warnings.empty());
+        CHECK(disabled.stress_decisions.empty());
+        CHECK(!disabled.words.back().stressed_vowel);
+    }
     TextFrontendOptions unsupported;
     unsupported.language = static_cast<Language>(999);
     const auto unsupported_result = frontend.process("test", unsupported);
