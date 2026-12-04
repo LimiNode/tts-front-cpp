@@ -1,3 +1,4 @@
+#include "technical_pattern_reference.hpp"
 #include "tts_front/core/mapped_text.hpp"
 #include "tts_front/core/normalization_support.hpp"
 #include "tts_front/core/numeric_scanner.hpp"
@@ -15,7 +16,7 @@ int main() {
     using namespace tts_front;
     using namespace tts_front::detail;
 
-    const auto check_email_scanner = [](const std::regex& pattern) {
+    const auto check_email_scanner = [](technical::Pattern pattern) {
         for (const auto* prefix : {"", " ", "_", "1", "x", ".", "+", "ж", "́"}) {
             for (const auto* local : {"a",
                                       "a,b",
@@ -44,7 +45,9 @@ int main() {
                     for (const auto* tail : {"", ".", "́", "-", " a@b.cd", "@c.de"}) {
                         const auto input = std::string(prefix) + local + '@' + domain + tail;
                         std::vector<SourceRange> expected;
-                        for (std::sregex_iterator it(input.begin(), input.end(), pattern), end;
+                        for (std::sregex_iterator it(
+                                 input.begin(), input.end(), technical_reference::regex(pattern)),
+                             end;
                              it != end;
                              ++it)
                             expected.push_back({static_cast<std::size_t>(it->position()),
@@ -63,7 +66,7 @@ int main() {
         return true;
     };
     const auto check_long_utf8_email = [] {
-        const auto& pattern = technical::patterns().technical_utf8_email;
+        const auto pattern = technical::Pattern::Utf8Email;
         std::string local;
         for (int index = 0; index < 10000; ++index)
             local += "a,";
@@ -87,7 +90,7 @@ int main() {
                technical::restore(protected_text, protected_spans).text == email;
     };
     const auto check_long_ascii_email = [] {
-        const auto& pattern = technical::patterns().technical_email;
+        const auto pattern = technical::Pattern::Email;
         const std::string local(100000, '7');
         for (const auto& invalid : {local, local + "@localhost"})
             if (!technical::scan_pattern_ranges(invalid, pattern).empty())
@@ -259,10 +262,10 @@ int main() {
                    check(ruble_prefix, 0, ruble_prefix.size()) &&
                    check_protected("https://example.com/2.50") &&
                    check_protected("user2.50@example.com") && check_warning_indexes() &&
-                   check_email_scanner(technical::patterns().technical_utf8_email) &&
-                   check_email_scanner(technical::patterns().technical_email) &&
-                   check_long_utf8_email() && check_long_ascii_email() &&
-                   check_numeric_surface_index() && check_signed_colon_owners()
+                   check_email_scanner(technical::Pattern::Utf8Email) &&
+                   check_email_scanner(technical::Pattern::Email) && check_long_utf8_email() &&
+                   check_long_ascii_email() && check_numeric_surface_index() &&
+                   check_signed_colon_owners()
                ? 0
                : 1;
 }
