@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.2.7
+
+- Added data-driven Russian cardinal agreement for a bounded catalog of 14
+  nouns. Already-agreed source forms select the numeral's gender, including
+  compound numbers; mismatched forms, governors and Russian digital ordinals
+  do not acquire a new repair policy. Existing `ошибка` compatibility remains.
+- Fixed overlapping signed-number edits in `SegmentCandidates`.
+- Replaced recursive UTF-8 email matching and quadratic ASCII email searches
+  with iterative matching that preserves the existing byte grammars. Added
+  GCC 14 Debug/Release gates with the standard 8192 KiB stack and email scaling.
+- Added opt-in `StressMode::AutomaticHomographsOnly`, using Silero's existing
+  homograph routing. `DictionaryOnly` remains the default; `Automatic` is
+  unchanged. Explicit accents and dictionary overrides retain priority; an
+  unavailable backend keeps dictionary behavior and the existing diagnostic.
+- Dictionary replacements consume trailing source combining marks rather than
+  attaching them to replacement text. Replacement `stressed_vowel` metadata,
+  when present, controls its stress; explicit accents without a dictionary
+  replacement remain unchanged.
+- Added atomic preservation of signed numeric/currency candidates after a
+  nonnumeric colon, with one complete `UnresolvedNumber` span. Grouped cores
+  remain atomic across combining marks; independent following phrases/numbers
+  remain outside the candidate. Added scanner scaling and real Silero
+  stress/dictionary/numeric integration regressions.
+- Expanded the separately reviewed working oracle from 751 to 776 cases:
+  `672/104/0/0` (correct transformation / justified preservation / unnecessary
+  refusal / incorrect or partial). Published `v0.2.x` archives are unchanged.
+- Verified text/effective-text stress handling and the real Silero/ORT bundle;
+  this is not an audio-quality or contextual-prediction guarantee. Selective
+  inference optimization, stress metadata clarification and ordinary-path
+  overhead remain separate work (#101–#103); Qwen adapter warning #343 is
+  outside this library. See [release qualification](docs/release-v0.2.7.md).
+
 ## 0.2.6
 
 - Added configurable technical-pronunciation fallback for `Language::Auto`;
