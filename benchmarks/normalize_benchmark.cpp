@@ -478,7 +478,6 @@ bool benchmark_ascii_email_scaling() {
 bool benchmark_signed_colon_scaling() {
     using namespace tts_front::detail;
     constexpr std::array<unsigned int, 4> counts = {1000u, 2000u, 4000u, 8000u};
-    constexpr std::string_view phrase = "OpenAI:−2 задачи";
     constexpr std::size_t numeric_offset = std::string_view("OpenAI:").size();
     bool passed = true;
     for (const auto load : {std::string_view("whitespace"),
@@ -488,9 +487,13 @@ bool benchmark_signed_colon_scaling() {
                             std::string_view("long-numeric-owner"),
                             std::string_view("invalid-exponent-owner"),
                             std::string_view("signed-semicolon"),
-                            std::string_view("signed-slash")}) {
-        const bool signed_candidates = load == "signed-semicolon" || load == "signed-slash";
-        const std::string_view separator = load == "signed-semicolon" ? "; " : " / ";
+                            std::string_view("signed-slash"),
+                            std::string_view("signed-marked-groups")}) {
+        const std::string_view phrase =
+            load == "signed-marked-groups" ? "OpenAI:−2 002́ 003 задачи" : "OpenAI:−2 задачи";
+        const bool signed_candidates =
+            load == "signed-semicolon" || load == "signed-slash" || load == "signed-marked-groups";
+        const std::string_view separator = load == "signed-slash" ? " / " : "; ";
         std::array<std::string, counts.size()> inputs;
         for (std::size_t size = 0; size < counts.size(); ++size) {
             auto& input = inputs[size];

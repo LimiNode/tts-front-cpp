@@ -46,15 +46,22 @@ bool check_result(const TextFrontendResult& result,
                   << offset << ':' << length << '\n';
     CHECK(warning.length == length);
     const detail::Utf8Document document(input);
-    CHECK(document.span_from_bytes(offset, offset + length).byte_begin == offset);
-    CHECK(document.span_from_bytes(offset, offset + length).byte_end == offset + length);
+    CHECK(document.valid);
     for (const auto* value : {&result.normalized_text, &result.pronunciation_text}) {
         CHECK(value->find('\x01') == std::string::npos);
         CHECK(value->find('\x02') == std::string::npos);
     }
     std::set<std::tuple<WarningCode, std::size_t, std::size_t>> keys;
-    for (const auto& diagnostic : result.warnings)
+    for (const auto& diagnostic : result.warnings) {
         CHECK(keys.emplace(diagnostic.code, diagnostic.offset, diagnostic.length).second);
+        CHECK(diagnostic.offset <= input.size());
+        CHECK(diagnostic.length <= input.size() - diagnostic.offset);
+        for (const auto boundary : {diagnostic.offset, diagnostic.offset + diagnostic.length}) {
+            const auto point = detail::codepoint_index_at_or_after(document, boundary);
+            CHECK(boundary == input.size() ||
+                  (point < document.points.size() && document.points[point].offset == boundary));
+        }
+    }
     return true;
 }
 
@@ -386,10 +393,85 @@ bool typed_scanner_boundaries() {
     return true;
 }
 
+bool grouped_mark_boundaries() {
+    TextFrontend frontend;
+    struct Tail {
+        const char* input;
+        const char* candidate;
+        const char* russian;
+        const char* english;
+        bool mixed;
+    };
+    const Tail tails[] = {
+        {" задачи; 4", " задачи", "; четыре", "; four", true},
+        {" задачи! 4", " задачи", "! четыре", "! four", true},
+        {" задачи — «текст» 4", " задачи", " — «текст» четыре", " — «текст» four", true},
+        {" задачи", " задачи", "", "", true},
+        {"; 4", "", "; четыре", "; four", false},
+        {" задачи /4; 5", " задачи /4", "; пять", "; five", true},
+        {" задачи́ слово 4", " задачи́", " слово четыре", " слово four", true},
+        {"x 4", "x", " четыре", " four", false},
+        {"я; 4 задачи", "я", "; четыре задачи", "; four задачи", true},
+    };
+    for (const std::string mode : {"ru", "en", "auto", "segment"}) {
+        TextFrontendOptions options;
+        options.language = mode == "ru"   ? Language::Russian
+                           : mode == "en" ? Language::English
+                                          : Language::Auto;
+        options.mixed_language_policy = mode == "segment" ? MixedLanguagePolicy::SegmentCandidates
+                                                          : MixedLanguagePolicy::DominantLanguage;
+        for (const std::string sign : {"+", "-", "−"}) {
+            for (const auto& prefix : {sign, sign + "$", "$" + sign}) {
+                for (const std::string core : {"2 002 003",
+                                               "2́ 002 003",
+                                               "2 002́ 003",
+                                               "2 002 003́",
+                                               "2́́ 002 003",
+                                               "2 002́́ 003",
+                                               "2 002 003́́",
+                                               "2 002́ 003 004"}) {
+                    for (const auto& tail : tails) {
+                        const auto candidate = prefix + core + tail.candidate;
+                        const auto input = "OpenAI:" + prefix + core + tail.input;
+                        const bool russian = mode == "ru" || (mode != "en" && tail.mixed);
+                        const auto expected =
+                            "OpenAI:" + candidate + (russian ? tail.russian : tail.english);
+                        CHECK(check_result(frontend.process(input, options),
+                                           input,
+                                           expected,
+                                           7,
+                                           candidate.size(),
+                                           tail.mixed && (mode == "auto" || mode == "segment")));
+                    }
+                }
+                // A lexical continuation ends grouping, unlike a bare mark.
+                // The following number is then independent, not another group.
+                for (const std::string suffix : {"x", "я"}) {
+                    const auto candidate = prefix + "2 002́" + suffix;
+                    const auto input = "OpenAI:" + candidate + " 003 задачи; 4";
+                    const auto expected =
+                        "OpenAI:" + candidate +
+                        (mode == "en"                         ? " three задачи; four"
+                         : mode == "segment" && suffix == "x" ? " три задачи; four"
+                                                              : " три задачи; четыре");
+                    CHECK(check_result(frontend.process(input, options),
+                                       input,
+                                       expected,
+                                       7,
+                                       candidate.size(),
+                                       mode == "auto" || mode == "segment"));
+                }
+            }
+        }
+    }
+    return true;
+}
+
 } // namespace
 
 int main() {
-    return signed_matrix() && boundaries() && punctuation_boundaries() && typed_scanner_boundaries()
+    return signed_matrix() && boundaries() && punctuation_boundaries() &&
+                   typed_scanner_boundaries() && grouped_mark_boundaries()
                ? EXIT_SUCCESS
                : EXIT_FAILURE;
 }
