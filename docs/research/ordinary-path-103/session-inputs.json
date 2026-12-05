@@ -1,0 +1,11 @@
+﻿{
+    "OrtVersion":  "1.30.0",
+    "OrtDllSHA256":  "7E39E2BDBBA836D98071EF28620735BA36A47C554CF794585269AECC50FAB0DA",
+    "ClassifierRows":  22,
+    "EmbeddingDimension":  16,
+    "WordPieceIds":  18,
+    "SessionSamplesPerRound":  300,
+    "SessionRounds":  3,
+    "IntraOpThreads":  1,
+    "InterOpThreads":  1
+}

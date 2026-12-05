@@ -1,0 +1,10 @@
+﻿{
+    "File":  ".build/ordinary-sampling/ordinary_latency.exe",
+    "Bytes":  8501017,
+    "SHA256":  "878E5307A99FCC5547231DDCFD0776D054EF49A372B8A20A5C27D624570FDE35",
+    "Samples":  1093,
+    "Calls":  30000,
+    "Operation":  "calls 30000 1 ru_short/ru",
+    "CompilerFlags":  "-O3 -DNDEBUG -std=c++17 -g1",
+    "SamplerSHA256":  "2DC8A7F176B55EAED47C09F170236F6AF9DFEC96514C88644C6F7650B6F7DA9A"
+}
