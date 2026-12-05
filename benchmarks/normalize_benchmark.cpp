@@ -419,10 +419,79 @@ bool benchmark_cardinal_source_scaling() {
     return true;
 }
 
+bool benchmark_technical_scan_scaling() {
+    using namespace tts_front;
+    using namespace tts_front::detail;
+    constexpr std::array<unsigned int, 4> counts = {1000u, 2000u, 4000u, 8000u};
+    const TextFrontend frontend;
+    for (const std::string_view load :
+         {"identifier-scanner", "admission-scanner", "letters", "url", "identifier"}) {
+        const bool scanner = load == "identifier-scanner" || load == "admission-scanner";
+        for (int mode = 0; mode != (scanner ? 1 : 4); ++mode) {
+            TextFrontendOptions options;
+            options.language = mode == 0   ? Language::Russian
+                               : mode == 1 ? Language::English
+                                           : Language::Auto;
+            if (mode == 3)
+                options.mixed_language_policy = MixedLanguagePolicy::SegmentCandidates;
+            std::array<double, counts.size()> timings{};
+            for (std::size_t size = counts.size(); size-- > 0;) {
+                const auto input = (load == "url"          ? "https://example.com/"
+                                    : load == "identifier" ? "a-"
+                                                           : "") +
+                                   std::string(counts[size], 'a');
+                const auto run = [&] {
+                    if (scanner)
+                        return technical::scan_pattern_ranges(
+                                   input,
+                                   load == "identifier-scanner"
+                                       ? technical::Pattern::Identifier
+                                       : technical::Pattern::NumericPercent)
+                            .empty();
+                    const auto output = frontend.process(input, options);
+                    return output.original_text == input && output.normalized_text == input &&
+                           output.pronunciation_text == input && output.warnings.empty() &&
+                           output.automatic_rewrites.empty();
+                };
+                if (!run())
+                    return false;
+                std::array<double, 3> samples{};
+                for (auto& sample : samples) {
+                    const auto start = std::chrono::steady_clock::now();
+                    unsigned int repetitions = 0;
+                    double elapsed = 0;
+                    do {
+                        if (!run())
+                            return false;
+                        ++repetitions;
+                        elapsed =
+                            std::chrono::duration<double>(std::chrono::steady_clock::now() - start)
+                                .count();
+                    } while (elapsed < 0.035);
+                    sample = elapsed / repetitions;
+                }
+                std::sort(samples.begin(), samples.end());
+                timings[size] = samples[1];
+            }
+            double log_slope = 0;
+            for (std::size_t size = 0; size < counts.size(); ++size) {
+                std::cout << load << " mode=" << mode << " bytes=" << counts[size]
+                          << " seconds=" << timings[size] << '\n';
+                log_slope += (static_cast<double>(size) - 1.5) * std::log(timings[size]) / 5.0;
+            }
+            const auto doubling = std::exp(log_slope);
+            std::cout << "technical scan fitted doubling slope: " << doubling << "x\n";
+            if (doubling > 3.25)
+                return false;
+        }
+    }
+    return true;
+}
+
 bool benchmark_ascii_email_scaling() {
     using namespace tts_front::detail;
     constexpr std::array<unsigned int, 4> counts = {1000u, 2000u, 4000u, 8000u};
-    const auto& pattern = technical::patterns().technical_email;
+    const auto pattern = technical::Pattern::Email;
     for (const auto suffix :
          {std::string_view(""), std::string_view("@localhost"), std::string_view("@example.com")}) {
         std::array<double, counts.size()> timings{};
@@ -595,6 +664,8 @@ bool benchmark_signed_colon_scaling() {
 }
 
 int main(int argc, char** argv) {
+    if (argc == 2 && std::string_view(argv[1]) == "--technical-scan-scaling")
+        return benchmark_technical_scan_scaling() ? EXIT_SUCCESS : EXIT_FAILURE;
     if (argc == 2 && std::string_view(argv[1]) == "--ascii-email-scaling")
         return benchmark_ascii_email_scaling() ? EXIT_SUCCESS : EXIT_FAILURE;
     if (argc == 2 && std::string_view(argv[1]) == "--currency-prefix-scaling") {
