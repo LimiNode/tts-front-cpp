@@ -29,6 +29,12 @@ std::optional<SourceRange> scan_combining_suffix(const Utf8Document& document, s
 // independent following number (for example, `+2,50 руб. 3`).
 std::vector<SourceRange> scan_unsupported_currency(const Utf8Document& document);
 
+// Match the numeric core plus one supported measurement suffix without
+// invoking a backtracking regex. The caller owns continuation admission.
+std::vector<SourceRange> scan_admission_measurements(const Utf8Document& document);
+
+std::vector<SourceRange> scan_admission_currencies(const Utf8Document& document);
+
 MappedText protect_combining_suffix_candidates(MappedText text,
                                                WarningSink& warnings,
                                                std::vector<ProtectedSpan>& protected_spans);

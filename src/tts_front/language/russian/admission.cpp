@@ -16,6 +16,20 @@
 namespace tts_front::detail::russian {
 namespace {
 
+std::size_t decimal_number_end(const Utf8Document& document, const NumericSurface& numeric) {
+    auto end = numeric.digits_end;
+    if (end < document.points.size() &&
+        (document.points[end].value == '.' || document.points[end].value == ',')) {
+        const auto fraction = end + 1;
+        if (fraction < document.points.size() && text::is_digit(document.points[fraction].value)) {
+            end = fraction + 1;
+            while (end < document.points.size() && text::is_digit(document.points[end].value))
+                ++end;
+        }
+    }
+    return end;
+}
+
 void classify_surface(std::string_view unit,
                       const Utf8Document& document,
                       const std::size_t unit_begin,
@@ -294,18 +308,115 @@ std::vector<SourceRange> scan_unsupported_currency(const Utf8Document& document)
     std::vector<SourceRange> ranges;
     if (!document.valid)
         return ranges;
-
-    using Iterator = std::regex_iterator<std::string_view::const_iterator>;
-    const auto& pattern = patterns().admission_unsupported_currency;
-    for (Iterator it(document.bytes.begin(), document.bytes.end(), pattern), end; it != end; ++it) {
-        const auto begin = static_cast<std::size_t>(it->position());
-        const auto core_end = begin + static_cast<std::size_t>(it->length());
-        const auto continuation_begin = codepoint_index_at_or_after(document, core_end);
+    const auto skip_space = [&](std::size_t point) {
+        while (point < document.points.size() &&
+               text::is_horizontal_space(document.points[point].value))
+            ++point;
+        return point;
+    };
+    const auto match_literal = [&](std::size_t point, std::string_view literal) {
+        if (point >= document.points.size() ||
+            document.bytes.compare(document.points[point].offset, literal.size(), literal) != 0)
+            return std::size_t{0};
+        return codepoint_index_at_or_after(document,
+                                           document.points[point].offset + literal.size());
+    };
+    const auto ruble_word_end = [&](std::size_t point) {
+        for (const auto word : {std::string_view{"рублей"},
+                                std::string_view{"рубля"},
+                                std::string_view{"рубль"},
+                                std::string_view{"руб"}}) {
+            const auto end = match_literal(point, word);
+            if (end == 0)
+                continue;
+            auto dots = end;
+            while (dots < document.points.size() && document.points[dots].value == '.' &&
+                   dots < end + 3)
+                ++dots;
+            return dots;
+        }
+        return std::size_t{0};
+    };
+    const auto grouped_number_end = [&](const NumericSurface& numeric) {
+        auto end = numeric.digits_begin;
+        std::size_t digits = 0;
+        while (end < document.points.size() && text::is_digit(document.points[end].value) &&
+               digits < 3) {
+            ++end;
+            ++digits;
+        }
+        bool grouped = false;
+        while (digits > 0 && digits <= 3 && end < document.points.size() &&
+               text::is_horizontal_space(document.points[end].value)) {
+            auto next = skip_space(end);
+            const auto group_begin = next;
+            for (std::size_t count = 0; count != 3 && next < document.points.size() &&
+                                        text::is_digit(document.points[next].value);
+                 ++count)
+                ++next;
+            if (next - group_begin != 3)
+                break;
+            grouped = true;
+            end = next;
+            digits = 3;
+        }
+        if (!grouped || end >= document.points.size() || document.points[end].value != ',')
+            return std::size_t{0};
+        ++end;
+        const auto fraction = end;
+        while (end < document.points.size() && text::is_digit(document.points[end].value))
+            ++end;
+        return end > fraction ? end : std::size_t{0};
+    };
+    for (std::size_t point = 0; point < document.points.size(); ++point) {
+        if (!is_numeric_surface_start(document, point))
+            continue;
+        const auto numeric = scan_numeric_surface(document, point);
+        if (!numeric.valid())
+            continue;
+        const auto simple_end = decimal_number_end(document, numeric);
+        const auto grouped_end = grouped_number_end(numeric);
+        std::size_t core_end = 0;
+        const auto simple_fraction_digits =
+            simple_end > numeric.digits_end && document.points[numeric.digits_end].value == ','
+                ? simple_end - numeric.digits_end - 1
+                : 0;
+        auto suffix = skip_space(simple_end);
+        auto ruble_end = suffix < document.points.size() ? ruble_word_end(suffix) : 0;
+        const bool signed_unsupported = numeric.sign == NumericSign::Plus ||
+                                        numeric.sign == NumericSign::UnicodeMinus ||
+                                        simple_fraction_digits >= 3;
+        if (ruble_end != 0 && (signed_unsupported || grouped_end != 0))
+            core_end = ruble_end;
+        else if (grouped_end != 0) {
+            suffix = skip_space(grouped_end);
+            ruble_end = suffix < document.points.size() ? ruble_word_end(suffix) : 0;
+            if (ruble_end != 0)
+                core_end = ruble_end;
+        }
+        if (core_end == 0) {
+            const auto symbol_begin = skip_space(simple_end);
+            const auto symbol_end = match_literal(symbol_begin, "₽");
+            if (symbol_end != 0)
+                core_end = symbol_end;
+            else if (grouped_end != 0) {
+                const auto grouped_symbol_begin = skip_space(grouped_end);
+                core_end = match_literal(grouped_symbol_begin, "₽");
+            }
+        }
+        if (core_end == 0) {
+            point = std::max(simple_end, grouped_end) - 1;
+            continue;
+        }
+        const auto continuation_begin = codepoint_index_at_or_after(
+            document, document.span_from_codepoints(0, core_end).byte_end);
         const auto continuation_end =
             scan_admission(document, continuation_begin, CandidateSurfaceKind::Currency).end;
         const auto finish_point = std::max(continuation_begin, continuation_end);
         const auto finish = document.span_from_codepoints(0, finish_point).byte_end;
+        const auto begin = document.points[point].offset;
         ranges.push_back({begin, finish - begin});
+        point = finish_point - 1;
     }
 
     std::sort(ranges.begin(), ranges.end(), [](const SourceRange& left, const SourceRange& right) {
@@ -323,6 +434,126 @@ std::vector<SourceRange> scan_unsupported_currency(const Utf8Document& document)
         }
     }
     return merged;
+}
+
+std::vector<SourceRange> scan_admission_measurements(const Utf8Document& document) {
+    std::vector<SourceRange> ranges;
+    if (!document.valid)
+        return ranges;
+    for (std::size_t point = 0; point < document.points.size(); ++point) {
+        if (!is_numeric_surface_start(document, point))
+            continue;
+        const auto numeric = scan_numeric_surface(document, point);
+        if (!numeric.valid())
+            continue;
+        const auto core_end = decimal_number_end(document, numeric);
+        const auto suffix = scan_lexical_suffix(document, core_end);
+        if (suffix.end <= suffix.continuation_begin)
+            continue;
+        std::size_t unit_end = 0;
+        for (auto end = suffix.continuation_begin + 1; end <= suffix.end; ++end) {
+            const auto unit_begin = document.points[suffix.continuation_begin].offset;
+            const auto unit_end_byte =
+                document.points[end - 1].offset + document.points[end - 1].length;
+            bool known_stem = false;
+            bool valid_surface = false;
+            classify_surface(document.bytes.substr(unit_begin, unit_end_byte - unit_begin),
+                             document,
+                             suffix.continuation_begin,
+                             known_stem,
+                             valid_surface);
+            const auto unit = document.bytes.substr(unit_begin, unit_end_byte - unit_begin);
+            if (unit == "руб" || unit == "рубль" || unit == "рубля" || unit == "рублей")
+                valid_surface = false;
+            auto after = end;
+            while (after < document.points.size() &&
+                   text::is_combining_mark(document.points[after].value))
+                ++after;
+            if (valid_surface && after > end && after < document.points.size() &&
+                text::is_cyrillic(document.points[after].value))
+                valid_surface = false;
+            if (valid_surface && unit == "м" && numeric.sign != NumericSign::None)
+                valid_surface = false;
+            if (valid_surface && unit == "м" && end < document.points.size() &&
+                (text::is_cyrillic(document.points[end].value) ||
+                 text::is_latin(document.points[end].value) ||
+                 text::is_digit(document.points[end].value) || document.points[end].value == '_'))
+                valid_surface = false;
+            if (valid_surface)
+                unit_end = end;
+        }
+        if (unit_end == 0) {
+            if (numeric.sign != NumericSign::None)
+                point = core_end - 1;
+            continue;
+        }
+        const auto begin = document
+                               .points[numeric.sign == NumericSign::Plus ||
+                                               numeric.sign == NumericSign::UnicodeMinus
+                                           ? numeric.digits_begin
+                                           : point]
+                               .offset;
+        const auto end = document.span_from_codepoints(0, unit_end).byte_end;
+        ranges.push_back({begin, end - begin});
+        point = suffix.end - 1;
+    }
+    return ranges;
+}
+
+std::vector<SourceRange> scan_admission_currencies(const Utf8Document& document) {
+    std::vector<SourceRange> ranges;
+    if (!document.valid)
+        return ranges;
+    const auto skip_space = [&](std::size_t point) {
+        while (point < document.points.size() &&
+               text::is_horizontal_space(document.points[point].value))
+            ++point;
+        return point;
+    };
+    const auto match_literal = [&](std::size_t point, std::string_view literal) {
+        if (point >= document.points.size() ||
+            document.bytes.compare(document.points[point].offset, literal.size(), literal) != 0)
+            return std::size_t{0};
+        return codepoint_index_at_or_after(document,
+                                           document.points[point].offset + literal.size());
+    };
+    for (std::size_t point = 0; point < document.points.size(); ++point) {
+        if (!is_numeric_surface_start(document, point))
+            continue;
+        const auto numeric = scan_numeric_surface(document, point);
+        if (!numeric.valid() || numeric.sign == NumericSign::Plus ||
+            numeric.sign == NumericSign::UnicodeMinus)
+            continue;
+        const auto core_end = decimal_number_end(document, numeric);
+        const auto suffix = skip_space(core_end);
+        std::size_t ruble_end = 0;
+        for (const auto word : {std::string_view{"рублей"},
+                                std::string_view{"рубля"},
+                                std::string_view{"рубль"},
+                                std::string_view{"руб"}}) {
+            const auto end = match_literal(suffix, word);
+            if (end == 0)
+                continue;
+            auto dots = end;
+            while (dots < document.points.size() && document.points[dots].value == '.' &&
+                   dots < end + 3)
+                ++dots;
+            if (dots == document.points.size() ||
+                (!text::is_cyrillic(document.points[dots].value) &&
+                 !text::is_latin(document.points[dots].value) &&
+                 !text::is_digit(document.points[dots].value) &&
+                 document.points[dots].value != '_'))
+                ruble_end = dots;
+            break;
+        }
+        if (ruble_end == 0)
+            continue;
+        const auto begin = document.points[point].offset;
+        const auto end = document.span_from_codepoints(0, ruble_end).byte_end;
+        ranges.push_back({begin, end - begin});
+        point = ruble_end - 1;
+    }
+    return ranges;
 }
 
 } // namespace tts_front::detail::russian
