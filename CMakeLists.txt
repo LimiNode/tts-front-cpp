@@ -227,7 +227,20 @@ if(TTS_FRONT_BUILD_TESTS)
   tts_front_configure_target(tts_front_technical_scanner_tests)
   target_link_libraries(tts_front_technical_scanner_tests PRIVATE TtsFront::tts_front)
   add_test(NAME tts_front_technical_scanner_tests COMMAND tts_front_technical_scanner_tests)
-  foreach(surface letters url identifier invalid_identifier)
+  add_executable(tts_front_russian_typed_prepass_tests tests/russian_typed_prepass_tests.cpp)
+  tts_front_configure_target(tts_front_russian_typed_prepass_tests)
+  target_link_libraries(tts_front_russian_typed_prepass_tests PRIVATE TtsFront::tts_front)
+  add_test(NAME tts_front_russian_typed_prepass_tests
+           COMMAND tts_front_russian_typed_prepass_tests)
+  set_tests_properties(tts_front_russian_typed_prepass_tests PROPERTIES TIMEOUT 30)
+  add_executable(tts_front_russian_admission_parity_tests
+                 tests/russian_admission_parity_tests.cpp)
+  tts_front_configure_target(tts_front_russian_admission_parity_tests)
+  target_link_libraries(tts_front_russian_admission_parity_tests PRIVATE TtsFront::tts_front)
+  add_test(NAME tts_front_russian_admission_parity_tests
+           COMMAND tts_front_russian_admission_parity_tests)
+  set_tests_properties(tts_front_russian_admission_parity_tests PROPERTIES TIMEOUT 30)
+  foreach(surface letters url identifier invalid_identifier mixed_url mixed_identifier)
     foreach(mode ru en auto segment)
       add_test(NAME tts_front_long_${surface}_${mode}
                COMMAND tts_front_technical_scanner_tests ${surface} ${mode})

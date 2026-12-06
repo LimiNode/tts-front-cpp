@@ -3,6 +3,7 @@
 #include "tts_front/core/normalization_support.hpp"
 #include "tts_front/core/numeric_scanner.hpp"
 #include "tts_front/core/utf8_document.hpp"
+#include "tts_front/language/russian/admission.hpp"
 #include "tts_front/normalization/admission.hpp"
 #include "tts_front/normalization/mixed_language.hpp"
 #include "tts_front/technical/admission.hpp"
@@ -488,6 +489,79 @@ bool benchmark_technical_scan_scaling() {
     return true;
 }
 
+bool benchmark_russian_typed_scaling() {
+    using namespace tts_front;
+    using namespace tts_front::detail;
+    using namespace tts_front::detail::russian;
+    constexpr std::array<unsigned int, 4> counts = {500u, 1000u, 2000u, 4000u};
+    const auto sample = [&](const std::string_view load, const unsigned int size) {
+        std::string input;
+        if (load == "groups") {
+            input = "1";
+            for (unsigned int index = 0; index != size; ++index)
+                input += " 001";
+        } else if (load == "marks") {
+            input = "2 кг";
+            for (unsigned int index = 0; index != size; ++index)
+                input += "\xCC\x81";
+        } else {
+            input = "v1." + std::string(size, '1');
+        }
+        const auto run = [&] {
+            if (load == "groups") {
+                const Utf8Document document(input);
+                return scan_unsupported_currency(document).empty();
+            }
+            if (load == "marks") {
+                const Utf8Document document(input);
+                return !scan_admission_measurements(document).empty();
+            }
+            TextFrontendOptions options;
+            options.language = Language::Russian;
+            const auto result = TextFrontend{}.process(input, options);
+            return result.original_text == input && result.normalized_text == input &&
+                   result.pronunciation_text == input && result.warnings.empty();
+        };
+        if (!run())
+            return -1.0;
+        std::array<double, 3> samples{};
+        for (auto& value : samples) {
+            const auto start = std::chrono::steady_clock::now();
+            unsigned int repetitions = 0;
+            double elapsed = 0;
+            do {
+                if (!run())
+                    return -1.0;
+                ++repetitions;
+                elapsed =
+                    std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+            } while (elapsed < 0.035);
+            value = elapsed / repetitions;
+        }
+        std::sort(samples.begin(), samples.end());
+        return samples[1];
+    };
+    for (const auto load :
+         {std::string_view{"groups"}, std::string_view{"marks"}, std::string_view{"version"}}) {
+        std::array<double, counts.size()> timings{};
+        for (std::size_t index = 0; index != counts.size(); ++index) {
+            timings[index] = sample(load, counts[index]);
+            if (timings[index] < 0)
+                return false;
+            std::cout << "russian typed " << load << " bytes=" << counts[index]
+                      << " seconds=" << timings[index] << '\n';
+        }
+        double slope = 0;
+        for (std::size_t index = 0; index != counts.size(); ++index)
+            slope += (static_cast<double>(index) - 1.5) * std::log(timings[index]) / 5.0;
+        const auto doubling = std::exp(slope);
+        std::cout << "russian typed " << load << " fitted doubling slope: " << doubling << "x\n";
+        if (doubling > 3.25)
+            return false;
+    }
+    return true;
+}
+
 bool benchmark_ascii_email_scaling() {
     using namespace tts_front::detail;
     constexpr std::array<unsigned int, 4> counts = {1000u, 2000u, 4000u, 8000u};
@@ -666,6 +740,8 @@ bool benchmark_signed_colon_scaling() {
 int main(int argc, char** argv) {
     if (argc == 2 && std::string_view(argv[1]) == "--technical-scan-scaling")
         return benchmark_technical_scan_scaling() ? EXIT_SUCCESS : EXIT_FAILURE;
+    if (argc == 2 && std::string_view(argv[1]) == "--russian-typed-scaling")
+        return benchmark_russian_typed_scaling() ? EXIT_SUCCESS : EXIT_FAILURE;
     if (argc == 2 && std::string_view(argv[1]) == "--ascii-email-scaling")
         return benchmark_ascii_email_scaling() ? EXIT_SUCCESS : EXIT_FAILURE;
     if (argc == 2 && std::string_view(argv[1]) == "--currency-prefix-scaling") {

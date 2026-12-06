@@ -316,7 +316,25 @@ void protect_typed_continuations(MappedText& text,
         }
     };
 
-    protect_matches(patterns().admission_measurement, CandidateSurfaceKind::Unit);
+    for (const auto& range : scan_admission_measurements(document)) {
+        const auto match_begin = range.offset;
+        const auto core_end = range.offset + range.length;
+        const auto continuation_begin = codepoint_index_at_or_after(document, core_end);
+        const auto continuation_end =
+            scan_admission(document, continuation_begin, CandidateSurfaceKind::Unit).end;
+        if (continuation_end <= continuation_begin)
+            continue;
+        const auto finish_point = std::max(continuation_begin, continuation_end);
+        const auto finish = document.span_from_codepoints(0, finish_point).byte_end;
+        if (overlaps_preserved_range(text, match_begin, finish))
+            continue;
+        add_protected_candidate(
+            text,
+            NumericCandidate{SourceSpan{match_begin, finish}, NumericCandidateKind::Numeric, true},
+            warnings,
+            protected_spans,
+            edits);
+    }
     const auto technical_ranges = technical::scan_protected_ranges(text.text);
     for (const auto& range : scan_unsupported_currency(document)) {
         const auto end = range.offset + range.length;
@@ -340,7 +358,25 @@ void protect_typed_continuations(MappedText& text,
                                 protected_spans,
                                 edits);
     }
-    protect_matches(patterns().admission_currency, CandidateSurfaceKind::Currency);
+    for (const auto& range : scan_admission_currencies(document)) {
+        const auto match_begin = range.offset;
+        const auto core_end = range.offset + range.length;
+        const auto continuation_begin = codepoint_index_at_or_after(document, core_end);
+        const auto continuation_end =
+            scan_admission(document, continuation_begin, CandidateSurfaceKind::Currency).end;
+        if (continuation_end <= continuation_begin)
+            continue;
+        const auto finish_point = std::max(continuation_begin, continuation_end);
+        const auto finish = document.span_from_codepoints(0, finish_point).byte_end;
+        if (overlaps_preserved_range(text, match_begin, finish))
+            continue;
+        add_protected_candidate(
+            text,
+            NumericCandidate{SourceSpan{match_begin, finish}, NumericCandidateKind::Numeric, true},
+            warnings,
+            protected_spans,
+            edits);
+    }
     protect_matches(patterns().year_locative_context, CandidateSurfaceKind::Contextual, 3, true);
     protect_matches(patterns().year_accusative_context, CandidateSurfaceKind::Contextual, 3, true);
 
