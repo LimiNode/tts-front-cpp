@@ -35,6 +35,9 @@ std::vector<SourceRange> scan_admission_measurements(const Utf8Document& documen
 
 std::vector<SourceRange> scan_admission_currencies(const Utf8Document& document);
 
+std::size_t scan_admission_measurement_at(const Utf8Document& document, std::size_t point);
+std::size_t scan_admission_currency_at(const Utf8Document& document, std::size_t point);
+
 MappedText protect_combining_suffix_candidates(MappedText text,
                                                WarningSink& warnings,
                                                std::vector<ProtectedSpan>& protected_spans);

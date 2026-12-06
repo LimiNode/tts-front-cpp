@@ -362,9 +362,6 @@ void protect_typed_continuations(MappedText& text,
         const auto match_begin = range.offset;
         const auto core_end = range.offset + range.length;
         const auto continuation_begin = codepoint_index_at_or_after(document, core_end);
-        if (continuation_begin < document.points.size() &&
-            text::is_combining_mark(document.points[continuation_begin].value))
-            continue;
         const auto continuation_end =
             scan_admission(document, continuation_begin, CandidateSurfaceKind::Currency).end;
         if (continuation_end <= continuation_begin)
