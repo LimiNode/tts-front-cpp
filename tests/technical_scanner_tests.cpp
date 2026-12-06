@@ -141,23 +141,58 @@ bool frontend_long(const std::string& kind, const std::string& mode) {
                        : kind == "version"    ? "v1." + std::string(size, '1')
                        : kind == "identifier" ? "a-" + std::string(size, 'a')
                        : kind == "invalid_identifier" ? std::string(size, 'a') + "+"
-                                                      : std::string(size, 'a');
+                       : kind == "mixed_url"
+                           ? "Проверь result: https://example.com/" + std::string(size, 'a')
+                       : kind == "mixed_identifier" ? "Тест test: a-" + std::string(size, 'a')
+                                                    : std::string(size, 'a');
     TextFrontendOptions options;
-    options.language = mode == "ru"   ? Language::Russian
-                       : mode == "en" ? Language::English
-                                      : Language::Auto;
-    if (mode == "segment")
+    if (mode == "ru")
+        options.language = Language::Russian;
+    else if (mode == "en")
+        options.language = Language::English;
+    else if (mode == "auto")
+        options.language = Language::Auto;
+    else if (mode == "segment") {
+        options.language = Language::Auto;
         options.mixed_language_policy = MixedLanguagePolicy::SegmentCandidates;
+    } else {
+        return false;
+    }
     const auto result = TextFrontend{}.process(input, options);
-    return result.original_text == input && result.normalized_text == input &&
-           result.pronunciation_text == input && result.warnings.empty() &&
-           result.dictionary_replacements.empty() && result.automatic_rewrites.empty();
+    if (result.original_text != input || result.normalized_text != input ||
+        result.pronunciation_text != input || !result.dictionary_replacements.empty() ||
+        !result.automatic_rewrites.empty() || !result.stress_decisions.empty())
+        return false;
+    const bool mixed = kind == "mixed_url" || kind == "mixed_identifier";
+    const bool segmented = mode == "segment";
+    if (!mixed || (mode != "auto" && !segmented))
+        return result.warnings.empty();
+    if (result.warnings.size() != 1 ||
+        result.warnings.front().code != WarningCode::AmbiguousNormalization ||
+        result.warnings.front().offset != 0 || result.warnings.front().length != input.size())
+        return false;
+    const auto expected_message =
+        segmented ? "Mixed Cyrillic/Latin input uses segmented candidate normalization"
+                  : "Mixed Cyrillic/Latin input uses dominant-language normalization";
+    return result.warnings.front().message == expected_message;
 }
 
 } // namespace
 
 int main(int argc, char** argv) {
-    if (argc == 3)
-        return frontend_long(argv[1], argv[2]) ? 0 : 1;
-    return bounded_parity() && long_scanners() ? 0 : 1;
+    if (argc == 1)
+        return bounded_parity() && long_scanners() ? 0 : 1;
+    if (argc != 3)
+        return 2;
+    const auto known_kind = [](const std::string& value) {
+        return value == "letters" || value == "url" || value == "version" ||
+               value == "identifier" || value == "invalid_identifier" || value == "mixed_url" ||
+               value == "mixed_identifier";
+    };
+    const auto known_mode = [](const std::string& value) {
+        return value == "ru" || value == "en" || value == "auto" || value == "segment";
+    };
+    if (!known_kind(argv[1]) || !known_mode(argv[2]))
+        return 2;
+    return frontend_long(argv[1], argv[2]) ? 0 : 1;
 }
