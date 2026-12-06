@@ -10,7 +10,6 @@
 #include <array>
 #include <cctype>
 #include <functional>
-#include <regex>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -24,41 +23,39 @@ using CodePoint = Utf8CodePoint;
 
 namespace {
 
-using TechnicalPatternCatalog = std::array<const std::regex*, 10>;
+using TechnicalPatternCatalog = std::array<Pattern, 10>;
 
 const TechnicalPatternCatalog& technical_pattern_catalog() {
-    const auto& source = technical::patterns();
-    static const TechnicalPatternCatalog catalog = {&source.technical_url,
-                                                    &source.technical_utf8_email,
-                                                    &source.technical_email,
-                                                    &source.technical_ipv4,
-                                                    &source.technical_version,
-                                                    &source.technical_http,
-                                                    &source.technical_gpu,
-                                                    &source.technical_identifier,
-                                                    &source.technical_cpp,
-                                                    &source.technical_csharp};
+    static const TechnicalPatternCatalog catalog = {Pattern::Url,
+                                                    Pattern::Utf8Email,
+                                                    Pattern::Email,
+                                                    Pattern::Ipv4,
+                                                    Pattern::Version,
+                                                    Pattern::Http,
+                                                    Pattern::Gpu,
+                                                    Pattern::Identifier,
+                                                    Pattern::Cpp,
+                                                    Pattern::Csharp};
     return catalog;
 }
 
 } // namespace
 
 MappedText protect(MappedText text, std::vector<ProtectedSpan>& protected_spans) {
-    const auto& patterns = technical::patterns();
-    for (const auto* pattern : technical_pattern_catalog()) {
+    for (const auto pattern : technical_pattern_catalog()) {
         const Utf8Document document(text.text);
         const auto scientific_index = build_numeric_surface_index(document);
         MappedText output;
         output.preserved_ranges = text.preserved_ranges;
         std::size_t cursor = 0;
         std::size_t run_cursor = 0;
-        for (const auto& range : scan_pattern_ranges(text.text, *pattern)) {
+        for (const auto& range : scan_pattern_ranges(text.text, pattern)) {
             const auto begin = range.offset;
             const auto finish = begin + range.length;
             const auto match_point = codepoint_index_at_or_after(document, begin);
             const auto match_end_point = codepoint_index_at_or_after(document, finish);
             const auto value = text.text.substr(begin, range.length);
-            const bool generic_identifier = pattern == &patterns.technical_identifier;
+            const bool generic_identifier = pattern == Pattern::Identifier;
             if (generic_identifier) {
                 auto predecessor = match_point;
                 while (predecessor > 0 &&
@@ -86,7 +83,7 @@ MappedText protect(MappedText text, std::vector<ProtectedSpan>& protected_spans)
             // attached to a numeric candidate.  The language admission pass
             // must see the complete `+1e+x` expression and preserve it
             // atomically instead of leaving only `+1` visible.
-            if (pattern == &patterns.technical_identifier && begin > 0 &&
+            if (pattern == Pattern::Identifier && begin > 0 &&
                 (text.text[begin - 1] >= '0' && text.text[begin - 1] <= '9') && !value.empty() &&
                 (value.front() == 'e' || value.front() == 'E'))
                 continue;
@@ -196,19 +193,14 @@ MappedText protect_numeric_candidates(MappedText text,
         std::size_t cursor = 0;
         const Utf8Document document(text.text);
         const auto scientific_index = build_numeric_surface_index(document);
-        for (std::sregex_iterator it(text.text.begin(),
-                                     text.text.end(),
-                                     technical::patterns().technical_numeric_percent),
-             end;
-             it != end;
-             ++it) {
-            const auto begin = static_cast<std::size_t>(it->position());
+        for (const auto& range : scan_pattern_ranges(text.text, Pattern::NumericPercent)) {
+            const auto begin = range.offset;
             if (begin < cursor)
                 continue;
-            const auto base_finish = begin + static_cast<std::size_t>(it->length());
+            const auto base_finish = begin + range.length;
             if (overlaps_preserved_range(text, begin, base_finish))
                 continue;
-            const auto base = it->str(1);
+            const auto base = std::string_view(text.text).substr(begin, range.length);
             const auto base_point = codepoint_index_at_or_after(document, begin);
             const auto base_end_point = codepoint_index_at_or_after(document, base_finish);
             if (scientific_index.overlaps(base_point, base_end_point))
@@ -511,12 +503,12 @@ std::vector<SourceRange> scan_protected_ranges(const std::string_view text,
     std::vector<SourceRange> ranges;
     const Utf8Document document(admission_barriers ? text : std::string_view{});
     const auto numeric_index = build_numeric_surface_index(document);
-    for (const auto* pattern : technical_pattern_catalog()) {
-        for (const auto& range : scan_pattern_ranges(text, *pattern)) {
+    for (const auto pattern : technical_pattern_catalog()) {
+        for (const auto& range : scan_pattern_ranges(text, pattern)) {
             ranges.push_back(range);
             if (!admission_barriers)
                 continue;
-            if (pattern == &patterns().technical_identifier) {
+            if (pattern == Pattern::Identifier) {
                 const auto value = text.substr(range.offset, range.length);
                 const auto begin = codepoint_index_at_or_after(document, range.offset);
                 const auto finish =
