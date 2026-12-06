@@ -7,7 +7,7 @@ bool unchanged(const std::string& input, tts_front::TextFrontendOptions options)
     const auto result = tts_front::TextFrontend{}.process(input, options);
     return result.original_text == input && result.normalized_text == input &&
            result.pronunciation_text == input && result.dictionary_replacements.empty() &&
-           result.automatic_rewrites.empty();
+           result.automatic_rewrites.empty() && result.warnings.empty();
 }
 
 } // namespace
