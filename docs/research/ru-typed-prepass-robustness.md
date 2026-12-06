@@ -15,9 +15,10 @@ long-input probe reached `scan_unsupported_currency` and `admission_currency`.
 This slice replaces recognition for those three typed-admission families with
 iterative, language-owned functions in `russian/admission.cpp`:
 
-- `scan_admission_measurements()` reuses `NumericSurface`, the existing Russian
-  surface classifier, and shared admission for continuations. It does not infer
-  units from suffixes or copy the catalog into the normalizer.
+- `scan_admission_measurements()` reuses `NumericSurface`, a bounded admission
+  unit catalog matching the old grammar, and shared admission for continuations.
+  It does not infer units from suffixes or copy the broader Russian surface
+  classifier into the normalizer.
 - `scan_unsupported_currency()` now scans numeric/grouped cores and the existing
   Russian ruble/symbol forms without regex backtracking. It keeps unsupported
   currency surfaces atomic and lets shared `scan_admission()` own continuations.
@@ -48,7 +49,7 @@ safe technical paths. This PR does not hide those open defects.
 
 - Existing full `tts_front_tests` currency, combining, sign, grouped-number,
   and lexical-neighbor expectations pass without oracle changes.
-- The complete local Release CTest has **40/40** passing tests, including the
+- The complete local Release CTest has **41/41** passing tests, including the
   quality corpus, immutable archive checks, the new 100k Russian version
   regression, and genuinely mixed Cyrillic/Latin URL and identifier workloads
   in RU, EN, Auto, and SegmentCandidates.
@@ -58,6 +59,11 @@ safe technical paths. This PR does not hide those open defects.
   update is included.
 - Unknown workload and language arguments in the long-input harness now fail
   with exit code 2 instead of silently selecting a fallback case.
+- A dedicated bounded differential compares the old pinned measurement and
+  currency regex ranges with production at-match scanners, including signs,
+  whitespace, punctuation, combining marks, and malformed grouping.
+- A new fitted-growth gate covers grouped-number misses, combining-mark tails,
+  and long Russian versions. All three local slopes are below 2.1x.
 
 ## Open status
 
@@ -69,3 +75,11 @@ timeout-bounded; stack size must not be increased.
 
 F-02 through F-13 remain separate findings. In particular, Silero n-gram
 resource safety and protected-span integrity are not coupled to this change.
+
+## Ownership cleanup
+
+The production `admission_measurement` and `admission_currency` regex members
+are removed. `classify_genitive_surface()` now calls the same bounded at-match
+owners as the typed prepass; only the separate percent regex remains in that
+function. The original regex literals remain only in the independent parity
+test, where they are reference data rather than runtime code.
