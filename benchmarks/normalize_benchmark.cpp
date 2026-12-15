@@ -4,6 +4,7 @@
 #include "tts_front/core/numeric_scanner.hpp"
 #include "tts_front/core/utf8_document.hpp"
 #include "tts_front/language/russian/admission.hpp"
+#include "tts_front/language/russian/mixed_candidates.hpp"
 #include "tts_front/normalization/admission.hpp"
 #include "tts_front/normalization/mixed_language.hpp"
 #include "tts_front/technical/admission.hpp"
@@ -493,34 +494,174 @@ bool benchmark_russian_typed_scaling() {
     using namespace tts_front;
     using namespace tts_front::detail;
     using namespace tts_front::detail::russian;
-    constexpr std::array<unsigned int, 4> counts = {500u, 1000u, 2000u, 4000u};
-    const auto sample = [&](const std::string_view load, const unsigned int size) {
+    constexpr std::array<unsigned int, 5> counts = {500u, 1000u, 2000u, 4000u, 8000u};
+    constexpr std::string_view plain_genitive = "после 2 попыток. ";
+    constexpr std::string_view typed_genitive = "после 2 попыток. после 2 кг. ";
+    constexpr std::string_view spoken_genitive = "после двух попыток. ";
+    constexpr std::string_view mixed = "Report: 2 кгx. ";
+    constexpr auto mixed_number_begin = std::string_view{"Report: "}.size();
+    constexpr std::string_view mixed_candidate = "2 кгx";
+    constexpr std::string_view measurement = "2 кг";
+    constexpr std::string_view exponent_suffix = " 2 кг; 2 руб.; +2 руб.";
+    constexpr std::string_view bounded_exponent = "1e+x; текст. стоп! ";
+    const TextFrontend frontend;
+    const auto repeat = [](const std::string_view block, const unsigned int count) {
         std::string input;
-        if (load == "groups") {
-            input = "1";
-            for (unsigned int index = 0; index != size; ++index)
-                input += " 001";
-        } else if (load == "marks") {
-            input = "2 кг";
-            for (unsigned int index = 0; index != size; ++index)
-                input += "\xCC\x81";
-        } else {
+        input.reserve(block.size() * count);
+        for (unsigned int index = 0; index != count; ++index)
+            input += block;
+        return input;
+    };
+    const auto one_range = [](const std::vector<SourceRange>& ranges,
+                              const std::size_t offset,
+                              const std::size_t length) {
+        return ranges.size() == 1 && ranges.front().offset == offset &&
+               ranges.front().length == length;
+    };
+    const auto sample = [&](const std::string_view load, const unsigned int size) {
+        std::string input, expected;
+        if (load.substr(0, 6) == "groups") {
+            input = "1" + repeat(" 001", size);
+            if (load == "groups-embedded")
+                input += " ₽";
+            else if (load == "groups-valid")
+                input += ",5 ₽";
+            else if (load == "groups-malformed")
+                input += ",1,234 руб.";
+        } else if (load == "marks")
+            input = std::string(measurement) + repeat("\xCC\x81", size);
+        else if (load == "lexical")
+            input = "2 " + std::string(size, 'a') + "; 2 кг";
+        else if (load == "digits")
+            input = std::string(size, '9') + "e+x " + std::string(size, '9') + ",25 кг";
+        else if (load == "exponents")
+            input = repeat("1e+x", size) + std::string(exponent_suffix);
+        else if (load == "exponents-public") {
+            // Separate tails here to exclude the inherited combining-suffix pass's
+            // repeated traversal of a single unbroken exponent chain.
+            input = repeat(bounded_exponent, size);
+            input.pop_back();
+        } else if (load == "genitive")
+            input = repeat(typed_genitive, size);
+        else if (load == "genitive-public") {
+            input = repeat(plain_genitive, size);
+            expected = repeat(spoken_genitive, size);
+            input.pop_back();
+            expected.pop_back();
+        } else if (load == "mixed-malformed" || load == "mixed-public") {
+            input = repeat(mixed, size);
+            input.pop_back();
+        } else
             input = "v1." + std::string(size, '1');
-        }
+
+        const Utf8Document document(input);
         const auto run = [&] {
-            if (load == "groups") {
-                const Utf8Document document(input);
-                return scan_unsupported_currency(document).empty();
+            if (load.substr(0, 6) == "groups") {
+                const auto ranges = scan_unsupported_currency(document);
+                if (load == "groups-embedded") {
+                    constexpr auto tail = std::string_view{"001 ₽"}.size();
+                    return one_range(ranges, input.size() - tail, tail);
+                }
+                if (load == "groups-malformed") {
+                    constexpr auto tail = std::string_view{"1,234 руб."}.size();
+                    return one_range(ranges, input.size() - tail, tail);
+                }
+                if (load == "groups-valid")
+                    return one_range(ranges, 0, input.size());
+                return ranges.empty();
             }
-            if (load == "marks") {
-                const Utf8Document document(input);
-                return !scan_admission_measurements(document).empty();
+            if (load == "marks")
+                return one_range(scan_admission_measurements(document), 0, measurement.size());
+            if (load == "lexical")
+                return one_range(scan_admission_measurements(document),
+                                 input.size() - measurement.size(),
+                                 measurement.size());
+            if (load == "digits") {
+                const std::size_t second = size + 4;
+                return one_range(
+                    scan_admission_measurements(document), second, input.size() - second);
             }
+            if (load == "exponents") {
+                const auto suffix_begin = input.size() - exponent_suffix.size();
+                const auto currencies = scan_admission_currencies(document);
+                constexpr auto currency_size = std::string_view{"2 руб."}.size();
+                return one_range(scan_admission_measurements(document),
+                                 suffix_begin + 1,
+                                 measurement.size()) &&
+                       currencies.size() == 2 &&
+                       currencies[0].offset == suffix_begin + std::string_view{" 2 кг; "}.size() &&
+                       currencies[0].length == currency_size &&
+                       currencies[1].offset == input.size() - currency_size &&
+                       currencies[1].length == currency_size &&
+                       one_range(scan_unsupported_currency(document),
+                                 input.size() - currency_size - 1,
+                                 currency_size + 1);
+            }
+            if (load == "genitive") {
+                std::size_t count = 0;
+                for (std::size_t point = 0; point != document.points.size(); ++point) {
+                    if (document.points[point].value != '2')
+                        continue;
+                    const auto end =
+                        count % 2 == 0 ? 0 : document.points[point].offset + measurement.size();
+                    if (classify_genitive_surface(document, point, false).end != end)
+                        return false;
+                    ++count;
+                }
+                return count == 2 * size;
+            }
+            if (load == "mixed-malformed") {
+                const auto matches = mixed_language_rules().scan_malformed(input);
+                if (matches.size() != size)
+                    return false;
+                for (std::size_t index = 0; index != matches.size(); ++index) {
+                    const auto begin = index * mixed.size() + mixed_number_begin;
+                    if (matches[index].begin != begin ||
+                        matches[index].end != begin + mixed_candidate.size() ||
+                        matches[index].value != mixed_candidate)
+                        return false;
+                }
+                return true;
+            }
+
             TextFrontendOptions options;
-            options.language = Language::Russian;
-            const auto result = TextFrontend{}.process(input, options);
-            return result.original_text == input && result.normalized_text == input &&
-                   result.pronunciation_text == input && result.warnings.empty();
+            options.language = load == "mixed-public" ? Language::Auto : Language::Russian;
+            if (load == "mixed-public")
+                options.mixed_language_policy = MixedLanguagePolicy::SegmentCandidates;
+            const auto result = frontend.process(input, options);
+            const auto& text = load == "genitive-public" ? expected : input;
+            if (result.original_text != input || result.normalized_text != text ||
+                result.pronunciation_text != text)
+                return false;
+            if (load == "exponents-public") {
+                constexpr auto length = std::string_view{"1e+x; текст"}.size();
+                if (result.warnings.size() != size)
+                    return false;
+                for (std::size_t index = 0; index != size; ++index) {
+                    const auto& warning = result.warnings[index];
+                    if (warning.code != WarningCode::UnresolvedNumber ||
+                        warning.offset != index * bounded_exponent.size() ||
+                        warning.length != length ||
+                        warning.message != "Unsupported numeric-like candidate preserved verbatim")
+                        return false;
+                }
+                return true;
+            }
+            if (load != "mixed-public")
+                return result.warnings.empty();
+            if (result.warnings.size() != size + 1 ||
+                result.warnings.front().code != WarningCode::AmbiguousNormalization ||
+                result.warnings.front().offset != 0 ||
+                result.warnings.front().length != input.size())
+                return false;
+            for (std::size_t index = 0; index != size; ++index) {
+                const auto& warning = result.warnings[index + 1];
+                if (warning.code != WarningCode::UnresolvedNumber ||
+                    warning.offset != index * mixed.size() + mixed_number_begin ||
+                    warning.length != mixed_candidate.size())
+                    return false;
+            }
+            return true;
         };
         if (!run())
             return -1.0;
@@ -541,25 +682,45 @@ bool benchmark_russian_typed_scaling() {
         std::sort(samples.begin(), samples.end());
         return samples[1];
     };
-    for (const auto load :
-         {std::string_view{"groups"}, std::string_view{"marks"}, std::string_view{"version"}}) {
+    bool passed = true;
+    for (const std::string_view load : {"groups",
+                                        "groups-embedded",
+                                        "groups-valid",
+                                        "groups-malformed",
+                                        "marks",
+                                        "lexical",
+                                        "digits",
+                                        "exponents",
+                                        "exponents-public",
+                                        "genitive",
+                                        "genitive-public",
+                                        "mixed-malformed",
+                                        "mixed-public",
+                                        "version"}) {
         std::array<double, counts.size()> timings{};
-        for (std::size_t index = 0; index != counts.size(); ++index) {
+        for (std::size_t index = counts.size(); index-- > 0;) {
             timings[index] = sample(load, counts[index]);
-            if (timings[index] < 0)
+            if (timings[index] < 0) {
+                std::cerr << "unexpected Russian typed " << load << " result at size "
+                          << counts[index] << '\n';
                 return false;
-            std::cout << "russian typed " << load << " bytes=" << counts[index]
-                      << " seconds=" << timings[index] << '\n';
+            }
         }
         double slope = 0;
-        for (std::size_t index = 0; index != counts.size(); ++index)
-            slope += (static_cast<double>(index) - 1.5) * std::log(timings[index]) / 5.0;
+        for (std::size_t index = 0; index != counts.size(); ++index) {
+            std::cout << "russian typed " << load << " size=" << counts[index]
+                      << " seconds=" << timings[index] << '\n';
+            // Log-time fit at x=0,1,2,3,4: mean x=2, sum of squared deviations=10.
+            slope += (static_cast<double>(index) - 2.0) * std::log(timings[index]) / 10.0;
+        }
         const auto doubling = std::exp(slope);
         std::cout << "russian typed " << load << " fitted doubling slope: " << doubling << "x\n";
-        if (doubling > 3.25)
-            return false;
+        if (doubling > 3.25) {
+            std::cerr << "Russian typed " << load << " exceeded the allowed doubling slope\n";
+            passed = false;
+        }
     }
-    return true;
+    return passed;
 }
 
 bool benchmark_ascii_email_scaling() {

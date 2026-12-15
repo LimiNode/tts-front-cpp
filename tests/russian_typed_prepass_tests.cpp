@@ -19,13 +19,40 @@ int main() {
     if (!unchanged(version, russian))
         return 1;
 
-    const std::string rub = "\xD1\x80\xD1\x83\xD0\xB1";
-    const auto unsupported = tts_front::TextFrontend{}.process("1 250,50 " + rub + ".", russian);
-    if (unsupported.normalized_text != unsupported.original_text ||
-        unsupported.warnings.size() != 1 ||
-        unsupported.warnings.front().code != tts_front::WarningCode::UnresolvedNumber ||
-        unsupported.warnings.front().offset != 0 ||
-        unsupported.warnings.front().length != unsupported.original_text.size())
-        return 2;
+    constexpr struct {
+        const char* input;
+        const char* expected;
+        std::size_t offset;
+        std::size_t length;
+    } cases[] = {
+        {"1 250,50 руб.", "1 250,50 руб.", 0, 16},
+        {"1 001 ₽", "один 001 ₽", 2, 7},
+        {"1 001 001 ₽", "одна тысяча один 001 ₽", 6, 7},
+        {"1 001,1,234 руб.", "одна тысяча один,1,234 руб.", 6, 13},
+        {"2 кѓа", "2 кѓа", 0, 10},
+        {"+2 кгfoo", "+2 кгfoo", 1, 9},
+    };
+    const auto check = [&](const char* input,
+                           const char* expected,
+                           const std::size_t offset,
+                           const std::size_t length) {
+        const auto result = tts_front::TextFrontend{}.process(input, russian);
+        return result.original_text == input && result.normalized_text == expected &&
+               result.pronunciation_text == expected && result.warnings.size() == 1 &&
+               result.warnings.front().code == tts_front::WarningCode::UnresolvedNumber &&
+               result.warnings.front().offset == offset &&
+               result.warnings.front().length == length &&
+               result.warnings.front().message ==
+                   "Unsupported numeric-like candidate preserved verbatim";
+    };
+    for (const auto cleanup : {false, true}) {
+        russian.cleanup_spacing = cleanup;
+        for (const auto& test : cases)
+            if (!check(test.input, test.expected, test.offset, test.length))
+                return 2;
+    }
+    russian.cleanup_spacing = false;
+    if (!check("2\n₽", "2\n₽", 0, 5))
+        return 3;
     return 0;
 }
