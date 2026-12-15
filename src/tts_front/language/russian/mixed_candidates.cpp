@@ -134,7 +134,7 @@ std::vector<MixedCandidateMatch> scan_malformed_matches(std::string_view text) {
                 scan_candidate_surface(document, point, CandidateSurfaceKind::Contextual);
             if (surface.valid()) {
                 const auto classified_end =
-                    classify_genitive_surface(text, begin, surface.has_combining).end;
+                    classify_genitive_surface(document, point, surface.has_combining).end;
                 const auto continuation_begin = codepoint_index_at_or_after(document, match_end);
                 const auto continuation_end =
                     scan_admission(document, continuation_begin, CandidateSurfaceKind::Contextual)

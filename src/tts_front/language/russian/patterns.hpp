@@ -25,11 +25,6 @@ struct Patterns {
     const std::regex decimal{R"((-?\d+)[,](\d+)([^0-9]|$))"};
     const std::regex measurement{
         R"((-?\d+)(?:,([0-9]+))?\s*(километров|километра|километр|км|килограммов|килограмма|килограмм|кг|сантиметров|сантиметра|сантиметр|см|миллиметров|миллиметра|миллиметр|мм|ГБ|МБ|GB|MB|м)([^А-Яа-яЁёA-Za-z0-9]|$))"};
-    // Plus/Unicode-minus signs, precision beyond kopecks, grouped decimals,
-    // and the ruble symbol have no approved formatter contract. Admit each as
-    // one complete candidate so generic numeric passes cannot rewrite a head.
-    const std::regex admission_unsupported_currency{
-        R"((?:(?:(?:\+|−)\d+(?:[.,][0-9]+)?|-?\d+,[0-9]{3,}|(?:\+|-|−)?\d{1,3}(?:[ \t]\d{3})+,[0-9]+)\s*(?:рублей|рубля|рубль|руб)(?:\.{1,3})?|(?:\+|-|−)?(?:\d{1,3}(?:[ \t]\d{3})+,[0-9]+|[0-9]+(?:[.,][0-9]+)?)\s*₽))"};
     // Capture the numeric head even when a compound suffix follows it.  The
     // admission pass decides whether the complete surface is supported or
     // must be preserved atomically; a lookahead here would hide attached

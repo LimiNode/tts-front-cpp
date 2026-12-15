@@ -10,6 +10,9 @@ namespace tts_front::detail {
 
 NumericSurfaceIndex build_numeric_surface_index(const Utf8Document& document);
 
+// Reads only an optional sign and contiguous digits, without walking a tail.
+NumericSurface scan_numeric_prefix(const Utf8Document& document, std::size_t begin);
+
 CandidateSurface scan_candidate_surface(const Utf8Document& document,
                                         std::size_t begin,
                                         CandidateSurfaceKind kind = CandidateSurfaceKind::Numeric);

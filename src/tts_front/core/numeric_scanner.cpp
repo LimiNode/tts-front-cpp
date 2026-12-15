@@ -156,7 +156,8 @@ std::size_t scan_punctuated_continuation(const Utf8Document& document,
     return lexical > punctuation ? lexical : begin;
 }
 
-// Prefix facts must not walk scientific or lexical continuation tails.
+} // namespace
+
 NumericSurface scan_numeric_prefix(const Utf8Document& document, std::size_t begin) {
     NumericSurface surface;
     surface.digits_begin = begin;
@@ -182,6 +183,8 @@ NumericSurface scan_numeric_prefix(const Utf8Document& document, std::size_t beg
     surface.continuation_end = surface.end;
     return surface;
 }
+
+namespace {
 
 NumericSurface scan_numeric_surface_impl(const Utf8Document& document,
                                          std::size_t begin,
