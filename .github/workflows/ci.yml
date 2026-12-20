@@ -34,6 +34,8 @@ jobs:
         run: ./.build/benchmark/tts_front_benchmark --ascii-email-scaling
       - name: Run technical scanner and public pipeline scaling gate
         run: ./.build/benchmark/tts_front_benchmark --technical-scan-scaling
+      - name: Run Russian typed-admission scaling gate
+        run: ./.build/benchmark/tts_front_benchmark --russian-typed-scaling
       - name: Run signed-colon admission scaling gate
         run: ./.build/benchmark/tts_front_benchmark --signed-colon-scaling
   linux:

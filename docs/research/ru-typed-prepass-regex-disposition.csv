@@ -1,0 +1,5 @@
+"Source","Pattern","Baseline","Current","Owner","Notes"
+"src/tts_front/language/russian/patterns.hpp","admission_measurement","active regex","removed","russian/admission.cpp::scan_admission_measurement_at","Bounded catalog; old regex retained only by parity test"
+"src/tts_front/language/russian/patterns.hpp","admission_currency","active regex","removed","russian/admission.cpp::scan_admission_currency_at","Bounded ruble matcher; old regex retained only by parity test"
+"src/tts_front/language/russian/patterns.hpp","admission_unsupported_currency","active regex","removed","russian/admission.cpp::scan_unsupported_currency","Monotonic grouped-core scan; unsupported spans remain atomic"
+"src/tts_front/language/russian/patterns.hpp","admission_percent","active regex","still reachable","russian/admission.cpp::classify_genitive_surface","Percent remains in the next F-01 slice"

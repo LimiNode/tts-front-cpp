@@ -111,9 +111,7 @@ bool has_genitive_prefix(const MappedText& source, const std::size_t position) {
     return has_contextual_prefix(source, position, {"после", "После", "из", "Из"});
 }
 
-std::size_t unsupported_genitive_end(const MappedText& source,
-                                     const Utf8Document& document,
-                                     const std::size_t begin) {
+std::size_t unsupported_genitive_end(const Utf8Document& document, const std::size_t begin) {
     const auto point = codepoint_index_at_or_after(document, begin);
     if (!document.valid || point >= document.points.size())
         return 0;
@@ -121,12 +119,13 @@ std::size_t unsupported_genitive_end(const MappedText& source,
     if (!candidate.valid())
         return 0;
 
-    const auto combining = scan_combining_suffix(document, point);
+    const auto combining = scan_combining_suffix(
+        document, scan_candidate_surface(document, point, CandidateSurfaceKind::Contextual));
     if (combining)
         return combining->offset + combining->length;
 
     const auto special =
-        russian::classify_genitive_surface(source.text, begin, candidate.has_combining);
+        russian::classify_genitive_surface(document, point, candidate.has_combining);
     const auto special_end = special.end;
     auto end = candidate.end;
     if (special_end > 0)
@@ -168,7 +167,7 @@ MappedText protect_unsupported_genitive_candidates(MappedText text, WarningSink&
         const auto number_begin = static_cast<std::size_t>(it->position(3));
         if (!has_genitive_prefix(text, number_begin))
             continue;
-        const auto unsupported_end = unsupported_genitive_end(text, document, number_begin);
+        const auto unsupported_end = unsupported_genitive_end(document, number_begin);
         if (unsupported_end > number_begin &&
             !overlaps_preserved_range(text, number_begin, unsupported_end))
             warnings.add(WarningCode::UnresolvedNumber,
@@ -237,22 +236,25 @@ void protect_leading_zero_years(MappedText& text,
                                 protected_spans,
                                 edits);
     }
+    std::optional<AdmissionCursor> cursor;
     for (std::size_t point = 0; point < document.points.size(); ++point) {
         if (!is_numeric_surface_start(document, point))
             continue;
 
-        const auto candidate =
-            scan_candidate_surface(document, point, CandidateSurfaceKind::Contextual);
-        if (!candidate.valid() ||
-            candidate.numeric.digits_end - candidate.numeric.digits_begin != 4 ||
-            document.points[candidate.numeric.digits_begin].value != '0')
+        const auto prefix = scan_numeric_prefix(document, point);
+        if (prefix.digits_end - prefix.digits_begin != 4 ||
+            document.points[prefix.digits_begin].value != '0')
             continue;
 
+        if (!cursor)
+            cursor.emplace(document);
+        const auto candidate =
+            scan_candidate_surface(document, point, CandidateSurfaceKind::Contextual, &*cursor);
         auto admission_candidate = candidate;
         admission_candidate.core_end = candidate.numeric.end;
         admission_candidate.end = candidate.numeric.end;
-        const auto admission =
-            scan_admission(document, admission_candidate, CandidateSurfaceKind::Contextual);
+        const auto admission = scan_admission(
+            document, admission_candidate, CandidateSurfaceKind::Contextual, &*cursor);
         const auto end = std::max(candidate.numeric.end, admission.end);
         if (end <= point)
             continue;
@@ -283,6 +285,26 @@ void protect_typed_continuations(MappedText& text,
     if (!document.valid)
         return;
 
+    const auto protect_core = [&](const std::size_t begin,
+                                  const std::size_t core_end,
+                                  const CandidateSurfaceKind kind,
+                                  const bool preserve_core = false,
+                                  AdmissionCursor* cursor = nullptr) {
+        const auto continuation_begin = codepoint_index_at_or_after(document, core_end);
+        const auto continuation_end =
+            scan_admission(document, continuation_begin, kind, cursor).end;
+        if (!preserve_core && continuation_end <= continuation_begin)
+            return;
+        const auto finish = document.span_from_codepoints(0, continuation_end).byte_end;
+        if (overlaps_preserved_range(text, begin, finish))
+            return;
+        add_protected_candidate(
+            text,
+            NumericCandidate{SourceSpan{begin, finish}, NumericCandidateKind::Numeric, true},
+            warnings,
+            protected_spans,
+            edits);
+    };
     const auto protect_matches = [&](const std::regex& pattern,
                                      const CandidateSurfaceKind kind,
                                      const int admission_begin_group = 0,
@@ -298,25 +320,19 @@ void protect_typed_continuations(MappedText& text,
                                                    static_cast<std::size_t>(admission_begin_group)))
                                              : match_begin;
             const auto core_end = match_begin + static_cast<std::size_t>(it->length());
-            const auto continuation_begin = codepoint_index_at_or_after(document, core_end);
-            const auto continuation_end = scan_admission(document, continuation_begin, kind).end;
-            if (!preserve_core && continuation_end <= continuation_begin)
-                continue;
-            const auto finish_point = std::max(continuation_begin, continuation_end);
-            const auto finish = document.span_from_codepoints(0, finish_point).byte_end;
-            if (overlaps_preserved_range(text, admission_begin, finish))
-                continue;
-            add_protected_candidate(text,
-                                    NumericCandidate{SourceSpan{admission_begin, finish},
-                                                     NumericCandidateKind::Numeric,
-                                                     true},
-                                    warnings,
-                                    protected_spans,
-                                    edits);
+            protect_core(admission_begin, core_end, kind, preserve_core);
         }
     };
 
-    protect_matches(patterns().admission_measurement, CandidateSurfaceKind::Unit);
+    const auto protect_typed = [&](const std::vector<SourceRange>& ranges,
+                                   CandidateSurfaceKind kind) {
+        if (ranges.empty())
+            return;
+        AdmissionCursor cursor(document);
+        for (const auto& range : ranges)
+            protect_core(range.offset, range.offset + range.length, kind, false, &cursor);
+    };
+    protect_typed(scan_admission_measurements(document), CandidateSurfaceKind::Unit);
     const auto technical_ranges = technical::scan_protected_ranges(text.text);
     for (const auto& range : scan_unsupported_currency(document)) {
         const auto end = range.offset + range.length;
@@ -340,7 +356,7 @@ void protect_typed_continuations(MappedText& text,
                                 protected_spans,
                                 edits);
     }
-    protect_matches(patterns().admission_currency, CandidateSurfaceKind::Currency);
+    protect_typed(scan_admission_currencies(document), CandidateSurfaceKind::Currency);
     protect_matches(patterns().year_locative_context, CandidateSurfaceKind::Contextual, 3, true);
     protect_matches(patterns().year_accusative_context, CandidateSurfaceKind::Contextual, 3, true);
 
@@ -737,8 +753,7 @@ MappedText normalize(MappedText text, WarningSink& warnings) {
             const auto number_begin = static_cast<std::size_t>(match.position(3));
             if (!has_genitive_prefix(source, number_begin))
                 return match.str();
-            const auto unsupported_end =
-                unsupported_genitive_end(source, genitive_document, number_begin);
+            const auto unsupported_end = unsupported_genitive_end(genitive_document, number_begin);
             if (unsupported_end > number_begin) {
                 warnings.add(WarningCode::UnresolvedNumber,
                              "Unable to inflect a compound numeric surface",
@@ -1007,7 +1022,7 @@ MappedText normalize(MappedText text, WarningSink& warnings) {
             if (has_genitive_prefix(source, number_begin) &&
                 try_parse_long(match[2].str(), parsed) &&
                 (genitive_requires_noun_gender(parsed) ||
-                 unsupported_genitive_end(source, generic_document, number_begin) > number_begin)) {
+                 unsupported_genitive_end(generic_document, number_begin) > number_begin)) {
                 return match[1].str() + match[2].str();
             }
             return match[1].str() +
