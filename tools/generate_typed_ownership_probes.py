@@ -1,0 +1,51 @@
+#!/usr/bin/env python3
+"""Reproduce the two input sets used in the original #110 development report.
+
+Creates ordered hexadecimal UTF-8 input streams for the public-result probe.
+Every row is one input; run the independent public probe in all four modes
+with both cleanup options. See docs/research/typed-candidate-ownership.md.
+The stress property check in that report considered only cleanup=0.
+"""
+import hashlib
+import random
+from itertools import product
+from pathlib import Path
+import sys
+
+
+def extra_inputs():
+    return [''.join(parts) for parts in product(
+        ('', '+', '-', '−'),
+        ('1', '2 001', '2,5', '2 001,25'),
+        ('руб', ' руб.', ' ₽', ' кг', ' GB'),
+        ('', '́', '́ слово', '́a', '́ж', 'x', 'а', '.', ' #4', '/4', ' /4', ' / 4',
+         ' 4', '; 4', ' +2 руб./4', '+2 руб./4', '+2 ₽/4'))]
+
+
+def stress_inputs():
+    prefixes = ('', 'Report ', 'Тест OpenAI ', 'В ', 'Тариф ', 'OpenAI:', 'RTX-4090 — ', '№',
+                '1. ', 'id2:', 'Report: ', 'V2.1.0 — ', '1/', 'https://example.org/a/',
+                'user@host.com ', 'http://x/1?cost=', 'Тариф 4 + ', '1$#x:', 'OpenAI:#',
+                'V1.2 ', 'Тест 5 кг/')
+    signs = ('', '+', '-', '−')
+    tokens = ('2 000 ₽', '2 001 руб./4', '2 001 кг/4', '2,50 руб./2', '1 250,50 руб.', '2 000 ₽ #4',
+              '2 000 ₽́', '2 kg/4 ₽', '2 000 GB/4', '2e+3 руб.', '1$#x:-1', '1e+x2 ₽', '02.01.2020/2',
+              '1 001,1,234 руб.', '2 кѓ', '$2.50/2', '1кг/2 ₽')
+    tails = ('', '; 4', '/4', ' #4', ' 3 кг/сутки', '́ слово', '́a', '́ж', ' и +2 руб./4',
+             ' — 3 кг/сутки', '+2 ₽/4', ' # 4', ' 4', ' 4 001 ₽', ' м', ' / 4', ' — 4', '—4',
+             ', 2 ГБ/день', ' /́x; 3', '/3 ₽', '/1 220 ₽', ' 1 200 ₽', ' — 1 250,50 руб.', 'kg',
+             'a', '/5 ₽#6', ' /3. 4')
+    rng = random.Random(741)
+    return list(dict.fromkeys(''.join(rng.choice(values) for values in (prefixes, signs, tokens, tails))
+                              for _ in range(12500)))
+
+
+if __name__ == '__main__':
+    dest = Path(sys.argv[1])
+    dest.mkdir(parents=True, exist_ok=True)
+    for label, inputs, expected in (('extra', extra_inputs(), 1360), ('stress', stress_inputs(), 10768)):
+        assert len(inputs) == len(set(inputs)) == expected
+        data = b''.join(text.encode().hex().encode() + b'\n' for text in inputs)
+        path = dest / (label + '.hex')
+        path.write_bytes(data)
+        print(path.name, len(inputs), 'inputs,', len(inputs) * 8, 'calls,', hashlib.sha256(data).hexdigest())
