@@ -12,7 +12,7 @@ void SourceRangeIndex::insert(const SourceRange range) {
     auto next = ranges_.lower_bound({range.offset, 0});
     if (next != ranges_.begin()) {
         const auto previous = std::prev(next);
-        if (previous->offset + previous->length >= merged.offset) {
+        if (previous->offset + previous->length > merged.offset) {
             const auto end =
                 std::max(merged.offset + merged.length, previous->offset + previous->length);
             merged.offset = previous->offset;
@@ -20,12 +20,18 @@ void SourceRangeIndex::insert(const SourceRange range) {
             next = ranges_.erase(previous);
         }
     }
-    while (next != ranges_.end() && next->offset <= merged.offset + merged.length) {
+    while (next != ranges_.end() && next->offset < merged.offset + merged.length) {
         const auto end = std::max(merged.offset + merged.length, next->offset + next->length);
         merged.length = end - merged.offset;
         next = ranges_.erase(next);
     }
     ranges_.insert(next, merged);
+}
+
+void SourceRangeIndex::extend_overlaps(const std::vector<SourceRange>& ranges) {
+    for (const auto& range : ranges)
+        if (overlaps(range))
+            insert(range);
 }
 
 bool SourceRangeIndex::overlaps(const SourceRange source) const {

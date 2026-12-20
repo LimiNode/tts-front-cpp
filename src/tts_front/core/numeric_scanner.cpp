@@ -350,6 +350,19 @@ bool is_numeric_surface_start(const Utf8Document& document, const std::size_t be
            (begin == 0 || !text::is_digit(document.points[begin - 1].value));
 }
 
+NumericLeftBoundary numeric_left_boundary(const Utf8Document& document, std::size_t begin) {
+    if (begin == 0)
+        return NumericLeftBoundary::Independent;
+    const auto previous = document.points[begin - 1].value;
+    if (text::is_letter(previous) || previous == '_' || previous == '.' || previous == ',' ||
+        previous == ':')
+        return NumericLeftBoundary::Embedded;
+    if (text::is_digit(previous) || text::is_combining_mark(previous) ||
+        is_continuation_connector(previous, CandidateSurfaceKind::Contextual))
+        return NumericLeftBoundary::Connected;
+    return NumericLeftBoundary::Independent;
+}
+
 namespace {
 
 CandidateSurface scan_candidate_surface_impl(const Utf8Document& document,
@@ -625,6 +638,47 @@ std::size_t scan_currency_numeric_end(const Utf8Document& document, std::size_t 
             ++numeric_begin;
     }
     return numeric_begin;
+}
+
+std::size_t scan_grouped_digits_end(const Utf8Document& document, std::size_t digits_end) {
+    const auto& points = document.points;
+    while (digits_end < points.size() && text::is_horizontal_space(points[digits_end].value)) {
+        auto next = digits_end;
+        while (next < points.size() && text::is_horizontal_space(points[next].value))
+            ++next;
+        const auto start = next;
+        while (next < points.size() && text::is_digit(points[next].value))
+            ++next;
+        if (next - start != 3)
+            break;
+        digits_end = next;
+    }
+    return digits_end;
+}
+
+std::vector<SourceRange> scan_grouped_numeric_ranges(const Utf8Document& document) {
+    std::vector<SourceRange> groups;
+    const auto& points = document.points;
+    for (std::size_t point = 0; point < points.size();) {
+        if (!is_numeric_surface_start(document, point)) {
+            ++point;
+            continue;
+        }
+        const auto begin = point;
+        const auto numeric = scan_numeric_prefix(document, point);
+        point = numeric.digits_end;
+        if (numeric_left_boundary(document, begin) != NumericLeftBoundary::Independent)
+            continue;
+        const auto grouped = scan_grouped_digits_end(document, point);
+        if (grouped == point)
+            continue;
+        // A malformed decimal can have another rejected anchor inside its
+        // fraction. Scan once from the last triple, not from every group.
+        point = scan_currency_numeric_end(document, grouped - 3);
+        const auto span = document.span_from_codepoints(begin, point);
+        groups.push_back({span.byte_begin, span.byte_end - span.byte_begin});
+    }
+    return groups;
 }
 
 namespace {
@@ -925,12 +979,8 @@ bool is_independent_cardinal_candidate_impl(const Utf8Document& document,
     if (lexical.continuation_begin == numeric.end || lexical.end == lexical.continuation_begin)
         return false;
     const auto& points = document.points;
-    if (candidate.begin > 0) {
-        const auto previous = points[candidate.begin - 1].value;
-        if (text::is_lexical_numeric_boundary(previous) ||
-            is_continuation_connector(previous, CandidateSurfaceKind::Contextual))
-            return false;
-    }
+    if (numeric_left_boundary(document, candidate.begin) != NumericLeftBoundary::Independent)
+        return false;
     auto tail = lexical.end;
     while (tail < points.size() && text::is_horizontal_space(points[tail].value))
         ++tail;
