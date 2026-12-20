@@ -1,0 +1,89 @@
+#include "tts_front/core.hpp"
+
+#include <array>
+#include <iostream>
+#include <random>
+#include <string>
+#include <string_view>
+
+namespace {
+
+using namespace tts_front::detail;
+
+bool equal(const CandidateSurface& a, const CandidateSurface& b) {
+    return a.kind == b.kind && a.begin == b.begin && a.core_end == b.core_end && a.end == b.end &&
+           a.has_combining == b.has_combining && a.numeric.digits_begin == b.numeric.digits_begin &&
+           a.numeric.digits_end == b.numeric.digits_end && a.numeric.end == b.numeric.end &&
+           a.numeric.continuation_end == b.numeric.continuation_end &&
+           a.numeric.sign == b.numeric.sign && a.numeric.exponent == b.numeric.exponent &&
+           a.numeric.malformed_combining == b.numeric.malformed_combining;
+}
+
+bool check(const std::string& input) {
+    const Utf8Document document(input);
+    for (const auto kind : {CandidateSurfaceKind::Numeric,
+                            CandidateSurfaceKind::Percent,
+                            CandidateSurfaceKind::Currency,
+                            CandidateSurfaceKind::Unit,
+                            CandidateSurfaceKind::Date,
+                            CandidateSurfaceKind::Contextual,
+                            CandidateSurfaceKind::Technical,
+                            CandidateSurfaceKind::SignedColon}) {
+        NumericScanCursor surfaces(document), continuations(document);
+        for (std::size_t point = 0; point < document.points.size(); ++point) {
+            if (!equal(scan_candidate_surface(document, point, kind),
+                       scan_candidate_surface(document, point, kind, &surfaces)) ||
+                scan_candidate_continuation(document, point, kind) !=
+                    scan_candidate_continuation(document, point, kind, &continuations)) {
+                std::cerr << "cursor parity: kind=" << static_cast<int>(kind) << " point=" << point
+                          << " input=" << input << '\n';
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+} // namespace
+
+int main() {
+    constexpr std::string_view alphabet = "1ex+-.% ";
+    std::size_t count = 1, cases = 0;
+    for (std::size_t length = 0; length <= 5; ++length) {
+        for (std::size_t encoded = 0; encoded < count; ++encoded) {
+            auto digits = encoded;
+            std::string input(length, ' ');
+            for (auto& byte : input) {
+                byte = alphabet[digits % alphabet.size()];
+                digits /= alphabet.size();
+            }
+            if (!check(input))
+                return 1;
+            ++cases;
+        }
+        count *= alphabet.size();
+    }
+    constexpr std::array<std::string_view, 20> chunks = {"1", "12", "e",  "E", "+", "-", "−",
+                                                         ".", ",",  ":",  "#", "$", "%", "/",
+                                                         " ", "\t", "кг", "́",  "x", "—"};
+    std::mt19937 random(108109);
+    for (std::size_t row = 0; row != 5000; ++row) {
+        std::string input;
+        const auto size = 1 + random() % 40;
+        for (std::size_t point = 0; point != size; ++point)
+            input += chunks[random() % chunks.size()];
+        if (!check(input))
+            return 1;
+        ++cases;
+    }
+    for (const auto tail : {"", "́", "́ слово", " кѓ", " кѓа", " /4; 5", ". — конец"}) {
+        std::string input;
+        for (std::size_t point = 0; point != 50; ++point)
+            input += "1e+x1e+2x1x+";
+        if (!check(input + tail))
+            return 1;
+        ++cases;
+    }
+    std::cout << "cursor parity: " << cases << " inputs, eight kinds, every codepoint\n";
+    return 0;
+}
