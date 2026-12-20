@@ -21,6 +21,17 @@ bool equal(const CandidateSurface& a, const CandidateSurface& b) {
 
 bool check(const std::string& input) {
     const Utf8Document document(input);
+    NumericScanCursor tokens(document);
+    for (std::size_t point = 0; point <= document.points.size(); ++point) {
+        for (const bool lexical : {false, true, false}) {
+            if (scan_numeric_continuation_points(document, point, lexical) !=
+                scan_numeric_continuation_points(document, point, lexical, &tokens)) {
+                std::cerr << "numeric continuation parity: lexical=" << lexical
+                          << " point=" << point << " input=" << input << '\n';
+                return false;
+            }
+        }
+    }
     for (const auto kind : {CandidateSurfaceKind::Numeric,
                             CandidateSurfaceKind::Percent,
                             CandidateSurfaceKind::Currency,
@@ -76,7 +87,22 @@ int main() {
             return 1;
         ++cases;
     }
-    for (const auto tail : {"", "́", "́ слово", " кѓ", " кѓа", " /4; 5", ". — конец"}) {
+    for (const auto tail : {"",
+                            "́",
+                            "́ слово",
+                            " кѓ",
+                            " кѓа",
+                            " /4; 5",
+                            ". — конец",
+                            " 1 1 1 1",
+                            " 12кг 34",
+                            " /abć5",
+                            " %123",
+                            " /42. Next 4",
+                            " /",
+                            " %",
+                            " / 1",
+                            " % 2"}) {
         std::string input;
         for (std::size_t point = 0; point != 50; ++point)
             input += "1e+x1e+2x1x+";

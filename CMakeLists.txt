@@ -252,13 +252,17 @@ if(TTS_FRONT_BUILD_TESTS)
   add_executable(tts_front_numeric_chain_tests tests/numeric_chain_tests.cpp)
   tts_front_configure_target(tts_front_numeric_chain_tests)
   target_link_libraries(tts_front_numeric_chain_tests PRIVATE TtsFront::tts_front)
-  foreach(surface plain mixed marked)
+  foreach(surface plain mixed marked numbers slash percent digit_prefix word sentence)
     foreach(mode ru en auto segment)
       add_test(NAME tts_front_numeric_chain_${surface}_${mode}
                COMMAND tts_front_numeric_chain_tests ${surface} ${mode})
       set_tests_properties(tts_front_numeric_chain_${surface}_${mode} PROPERTIES TIMEOUT 30)
     endforeach()
   endforeach()
+  # A single 16k digit run reaches the independent recursive EN measurement
+  # regex. Keep the full RU and scanner checks and digit-leading neighbors in all modes.
+  add_test(NAME tts_front_numeric_chain_digits_ru COMMAND tts_front_numeric_chain_tests digits ru)
+  set_tests_properties(tts_front_numeric_chain_digits_ru PROPERTIES TIMEOUT 30)
   foreach(surface letters url identifier invalid_identifier mixed_url mixed_identifier)
     foreach(mode ru en auto segment)
       add_test(NAME tts_front_long_${surface}_${mode}
