@@ -124,6 +124,7 @@ std::vector<MixedCandidateMatch> scan_candidate_matches(std::string_view text) {
 std::vector<MixedCandidateMatch> scan_malformed_matches(std::string_view text) {
     std::vector<MixedCandidateMatch> matches;
     const Utf8Document document(text);
+    AdmissionCursor cursor(document);
     using Iterator = std::regex_iterator<std::string_view::const_iterator>;
     for (Iterator it(text.begin(), text.end(), malformed_pattern()), end; it != end; ++it) {
         const auto begin = static_cast<std::size_t>(it->position(1));
@@ -131,13 +132,14 @@ std::vector<MixedCandidateMatch> scan_malformed_matches(std::string_view text) {
         if (document.valid) {
             const auto point = codepoint_index_at_or_after(document, begin);
             const auto surface =
-                scan_candidate_surface(document, point, CandidateSurfaceKind::Contextual);
+                scan_candidate_surface(document, point, CandidateSurfaceKind::Contextual, &cursor);
             if (surface.valid()) {
                 const auto classified_end =
                     classify_genitive_surface(document, point, surface.has_combining).end;
                 const auto continuation_begin = codepoint_index_at_or_after(document, match_end);
                 const auto continuation_end =
-                    scan_admission(document, continuation_begin, CandidateSurfaceKind::Contextual)
+                    scan_admission(
+                        document, continuation_begin, CandidateSurfaceKind::Contextual, &cursor)
                         .end;
                 if (continuation_end > continuation_begin)
                     match_end = std::max(match_end, classified_end);
@@ -156,7 +158,9 @@ std::vector<MixedCandidateMatch> scan_malformed_matches(std::string_view text) {
         for (std::size_t point = 0; point < document.points.size(); ++point) {
             if (!is_numeric_surface_start(document, point))
                 continue;
-            const auto range = scan_combining_suffix(document, point);
+            const auto candidate =
+                scan_candidate_surface(document, point, CandidateSurfaceKind::Contextual, &cursor);
+            const auto range = scan_combining_suffix(document, candidate, false, &cursor);
             if (!range)
                 continue;
             const auto range_end = range->offset + range->length;

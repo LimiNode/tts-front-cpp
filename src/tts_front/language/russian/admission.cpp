@@ -105,25 +105,24 @@ CandidateValidity classify_candidate(std::string_view candidate,
                                      CandidateSurfaceClass::Unknown};
 }
 
-} // namespace
-
-std::optional<SourceRange> scan_combining_suffix(const Utf8Document& document,
-                                                 const std::size_t begin) {
-    const auto surface = scan_candidate_surface(document, begin, CandidateSurfaceKind::Contextual);
-    if (!surface.valid())
-        return std::nullopt;
-
-    const auto numeric_end = scan_candidate_continuation(
-        document, surface.numeric.end, CandidateSurfaceKind::Contextual);
+std::optional<SourceRange> known_combining_suffix(const Utf8Document& document,
+                                                  const CandidateSurface& surface,
+                                                  const std::size_t numeric_end,
+                                                  const bool numeric_combining,
+                                                  NumericScanCursor* cursor) {
     const auto suffix = scan_lexical_suffix(document, numeric_end);
-    const auto numeric_combining =
-        std::any_of(document.points.begin() + static_cast<std::ptrdiff_t>(surface.numeric.end),
-                    document.points.begin() + static_cast<std::ptrdiff_t>(numeric_end),
-                    [](const auto& point) { return text::is_combining_mark(point.value); });
-    const auto suffix_combining = std::find_if(
-        document.points.begin() + static_cast<std::ptrdiff_t>(suffix.continuation_begin),
-        document.points.begin() + static_cast<std::ptrdiff_t>(suffix.end),
-        [](const auto& point) { return text::is_combining_mark(point.value); });
+    auto suffix_combining = document.points.begin() + static_cast<std::ptrdiff_t>(suffix.end);
+    if (cursor) {
+        const auto mark = std::lower_bound(
+            cursor->combining.begin(), cursor->combining.end(), suffix.continuation_begin);
+        if (mark != cursor->combining.end() && *mark < suffix.end)
+            suffix_combining = document.points.begin() + static_cast<std::ptrdiff_t>(*mark);
+    } else {
+        suffix_combining = std::find_if(
+            document.points.begin() + static_cast<std::ptrdiff_t>(suffix.continuation_begin),
+            suffix_combining,
+            [](const auto& point) { return text::is_combining_mark(point.value); });
+    }
     if (!numeric_combining &&
         (suffix.end <= suffix.continuation_begin ||
          suffix_combining == document.points.begin() + static_cast<std::ptrdiff_t>(suffix.end)))
@@ -164,10 +163,42 @@ std::optional<SourceRange> scan_combining_suffix(const Utf8Document& document,
     auto admitted = surface;
     admitted.end = suffix_end;
     const auto full_end = scan_admission(document, admitted, CandidateSurfaceKind::Contextual).end;
-    const auto range_begin = document.points[begin].offset;
+    const auto range_begin = document.points[surface.begin].offset;
     const auto range_end =
         document.points[full_end - 1].offset + document.points[full_end - 1].length;
     return SourceRange{range_begin, range_end - range_begin};
+}
+
+} // namespace
+
+std::optional<SourceRange> scan_combining_suffix(const Utf8Document& document,
+                                                 const CandidateSurface& surface,
+                                                 const bool include_numeric_continuations,
+                                                 NumericScanCursor* cursor) {
+    if (!surface.valid())
+        return std::nullopt;
+    const auto numeric_end = scan_candidate_continuation(
+        document, surface.numeric.end, CandidateSurfaceKind::Contextual, cursor);
+    const auto numeric_combining =
+        cursor ? cursor->has_combining(surface.numeric.end, numeric_end)
+               : std::any_of(
+                     document.points.begin() + static_cast<std::ptrdiff_t>(surface.numeric.end),
+                     document.points.begin() + static_cast<std::ptrdiff_t>(numeric_end),
+                     [](const auto& point) { return text::is_combining_mark(point.value); });
+    const auto range =
+        known_combining_suffix(document, surface, numeric_end, numeric_combining, cursor);
+    if (range || !include_numeric_continuations || !numeric_combining)
+        return range;
+
+    // The full RU prepass also preserves a marked numeric continuation
+    // without a recognized unit. Mixed and genitive discovery do not.
+    auto extended = surface;
+    extended.end = std::max(extended.end, numeric_end);
+    const auto end = scan_admission(document, extended, CandidateSurfaceKind::Contextual).end;
+    if (end <= surface.end)
+        return std::nullopt;
+    const auto span = document.span_from_codepoints(surface.begin, end);
+    return SourceRange{span.byte_begin, span.byte_end - span.byte_begin};
 }
 
 MappedText protect_combining_suffix_candidates(MappedText text,
@@ -178,39 +209,18 @@ MappedText protect_combining_suffix_candidates(MappedText text,
         return text;
 
     std::vector<SourceEdit> edits;
+    NumericScanCursor cursor(document);
     for (std::size_t point = 0; point < document.points.size(); ++point) {
         if (!is_numeric_surface_start(document, point))
             continue;
 
-        const auto range = scan_combining_suffix(document, point);
         const auto candidate =
-            scan_candidate_surface(document, point, CandidateSurfaceKind::Contextual);
-        const auto numeric_end = candidate.valid()
-                                     ? scan_candidate_continuation(document,
-                                                                   candidate.numeric.end,
-                                                                   CandidateSurfaceKind::Contextual)
-                                     : point;
-        auto admission_candidate = candidate;
-        admission_candidate.end = std::max(admission_candidate.end, numeric_end);
-        const auto admission_end =
-            admission_candidate.valid()
-                ? scan_admission(document, admission_candidate, CandidateSurfaceKind::Contextual)
-                      .end
-                : point;
-        const auto numeric_combining =
-            candidate.valid() &&
-            std::any_of(document.points.begin() +
-                            static_cast<std::ptrdiff_t>(candidate.numeric.end),
-                        document.points.begin() + static_cast<std::ptrdiff_t>(numeric_end),
-                        [](const auto& value) { return text::is_combining_mark(value.value); });
-        if (!range && (!numeric_combining || admission_end <= candidate.end))
+            scan_candidate_surface(document, point, CandidateSurfaceKind::Contextual, &cursor);
+        const auto range = scan_combining_suffix(document, candidate, true, &cursor);
+        if (!range)
             continue;
 
-        const auto candidate_range =
-            range ? *range
-                  : SourceRange{document.points[point].offset,
-                                document.span_from_codepoints(point, admission_end).byte_end -
-                                    document.points[point].offset};
+        const auto candidate_range = *range;
         if (overlaps_preserved_range(
                 text, candidate_range.offset, candidate_range.offset + candidate_range.length))
             continue;
@@ -507,11 +517,16 @@ std::vector<SourceRange> scan_unsupported_currency_cores(const Utf8Document& doc
 
 std::vector<SourceRange> scan_unsupported_currency(const Utf8Document& document) {
     std::vector<SourceRange> ranges;
-    for (const auto& core : scan_unsupported_currency_cores(document)) {
+    const auto cores = scan_unsupported_currency_cores(document);
+    if (cores.empty())
+        return ranges;
+    AdmissionCursor cursor(document);
+    for (const auto& core : cores) {
         const auto continuation_begin =
             codepoint_index_at_or_after(document, core.offset + core.length);
         const auto end =
-            scan_admission(document, continuation_begin, CandidateSurfaceKind::Currency).end;
+            scan_admission(document, continuation_begin, CandidateSurfaceKind::Currency, &cursor)
+                .end;
         const auto finish = document.span_from_codepoints(0, end).byte_end;
         if (!ranges.empty() && core.offset < ranges.back().offset + ranges.back().length)
             ranges.back().length = std::max(ranges.back().offset + ranges.back().length, finish) -
