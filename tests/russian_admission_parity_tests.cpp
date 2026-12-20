@@ -11,6 +11,7 @@
 
 namespace {
 
+using tts_front::detail::AdmissionCursor;
 using tts_front::detail::CandidateSurfaceKind;
 using tts_front::detail::SourceRange;
 using tts_front::detail::Utf8Document;
@@ -146,12 +147,46 @@ struct Checks {
                  static_cast<std::size_t>(expected_kind),
                  static_cast<std::size_t>(genitive.kind));
     }
+
+    void nested(const std::string& input) {
+        using namespace tts_front::detail;
+        const Utf8Document document(input);
+        for (const auto kind : {CandidateSurfaceKind::Currency,
+                                CandidateSurfaceKind::Unit,
+                                CandidateSurfaceKind::Contextual}) {
+            AdmissionCursor typed(document), surfaces(document);
+            for (std::size_t point = 0; point <= document.points.size(); ++point) {
+                const auto compare = [&](const AdmissionResult& a, const AdmissionResult& b) {
+                    if ((a.kind != b.kind || a.begin != b.begin || a.base_end != b.base_end ||
+                         a.end != b.end || a.outcome != b.outcome) &&
+                        failures++ < 24)
+                        std::cerr << "admission parity at " << point << " in " << input << '\n';
+                };
+                compare(scan_admission(document, point, kind),
+                        scan_admission(document, point, kind, &typed));
+                if (!is_numeric_surface_start(document, point))
+                    continue;
+                const auto candidate = scan_candidate_surface(document, point, kind);
+                compare(scan_admission(document, candidate, kind),
+                        scan_admission(document, candidate, kind, &surfaces));
+            }
+        }
+    }
 };
 
 } // namespace
 
 int main() {
     Checks checks;
+    for (const auto* first : {"+1руб", "−1₽", "+1 234,5 руб.", "1кг", "$1", "$-1", "0001"})
+        for (const auto* connector : {"+", "/", " / ", " #", " % ", " $", "./", "; "})
+            for (const auto* last : {"2 руб./4", "2₽́", "2кг / 3кг", "3,4 $5", "2кѓ слово"})
+                checks.nested(std::string(first) + connector + last + "; 5");
+    const std::string nested = "+1руб+2 руб./4";
+    const Utf8Document document(nested);
+    checks.ranges(
+        "nested core", nested, {{0, 8}, {8, 10}}, scan_unsupported_currency_cores(document));
+    checks.ranges("nested expansion", nested, {{0, 20}}, scan_unsupported_currency(document));
     constexpr std::string_view prefix = "OpenAI: после ";
     for (const auto* unit :
          {"километров", "километра",   "километр",   "км",          "килограммов", "килограмма",
