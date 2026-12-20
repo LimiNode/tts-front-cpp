@@ -200,15 +200,10 @@ bool try_parse_context_year(const std::string& token, long long& year) {
            try_parse_long(token, year) && year >= 1000 && year <= 9999;
 }
 
-void protect_leading_zero_years(MappedText& text,
-                                WarningSink& warnings,
-                                std::vector<ProtectedSpan>& protected_spans) {
-    const Utf8Document document(text.text);
-    if (!document.valid)
-        return;
-
-    const auto technical_ranges = technical::scan_protected_ranges(text.text);
-    std::vector<SourceEdit> edits;
+void collect_leading_zero_years(const MappedText& text,
+                                const Utf8Document& document,
+                                const std::vector<SourceRange>& technical_ranges,
+                                SourceRangeIndex& rejected) {
     for (std::sregex_iterator it(text.text.begin(), text.text.end(), patterns().year_range_context),
          end;
          it != end;
@@ -228,13 +223,7 @@ void protect_leading_zero_years(MappedText& text,
             continue;
         if (overlaps_preserved_range(text, range_begin, match_end))
             continue;
-        add_protected_candidate(text,
-                                NumericCandidate{SourceSpan{range_begin, match_end},
-                                                 NumericCandidateKind::Numeric,
-                                                 true},
-                                warnings,
-                                protected_spans,
-                                edits);
+        rejected.insert({range_begin, match_end - range_begin});
     }
     std::optional<AdmissionCursor> cursor;
     for (std::size_t point = 0; point < document.points.size(); ++point) {
@@ -267,24 +256,15 @@ void protect_leading_zero_years(MappedText& text,
             continue;
         if (overlaps_preserved_range(text, begin, byte_end))
             continue;
-        add_protected_candidate(
-            text,
-            NumericCandidate{SourceSpan{begin, byte_end}, NumericCandidateKind::Numeric, true},
-            warnings,
-            protected_spans,
-            edits);
+        rejected.insert({begin, byte_end - begin});
     }
-    text = apply_source_edits(text, std::move(edits));
 }
 
-void protect_typed_continuations(MappedText& text,
+void collect_typed_continuations(const MappedText& text,
+                                 const Utf8Document& document,
+                                 const std::vector<SourceRange>& technical_ranges,
                                  WarningSink& warnings,
-                                 std::vector<ProtectedSpan>& protected_spans,
-                                 std::vector<SourceEdit>& edits) {
-    const Utf8Document document(text.text);
-    if (!document.valid)
-        return;
-
+                                 SourceRangeIndex& rejected) {
     const auto protect_core = [&](const std::size_t begin,
                                   const std::size_t core_end,
                                   const CandidateSurfaceKind kind,
@@ -296,14 +276,7 @@ void protect_typed_continuations(MappedText& text,
         if (!preserve_core && continuation_end <= continuation_begin)
             return;
         const auto finish = document.span_from_codepoints(0, continuation_end).byte_end;
-        if (overlaps_preserved_range(text, begin, finish))
-            return;
-        add_protected_candidate(
-            text,
-            NumericCandidate{SourceSpan{begin, finish}, NumericCandidateKind::Numeric, true},
-            warnings,
-            protected_spans,
-            edits);
+        rejected.insert({begin, finish - begin});
     };
     const auto protect_matches = [&](const std::regex& pattern,
                                      const CandidateSurfaceKind kind,
@@ -333,29 +306,6 @@ void protect_typed_continuations(MappedText& text,
             protect_core(range.offset, range.offset + range.length, kind, false, &cursor);
     };
     protect_typed(scan_admission_measurements(document), CandidateSurfaceKind::Unit);
-    const auto technical_ranges = technical::scan_protected_ranges(text.text);
-    for (const auto& range : scan_unsupported_currency(document)) {
-        const auto end = range.offset + range.length;
-        const auto technical_overlap =
-            std::any_of(technical_ranges.begin(),
-                        technical_ranges.end(),
-                        [&](const SourceRange& technical_range) {
-                            return range.offset < technical_range.offset + technical_range.length &&
-                                   technical_range.offset < end;
-                        });
-        if (technical_overlap) {
-            warnings.preserve(text.source_range(range.offset, end));
-            continue;
-        }
-        if (overlaps_preserved_range(text, range.offset, end))
-            continue;
-        const auto span = document.span_from_bytes(range.offset, end);
-        add_protected_candidate(text,
-                                NumericCandidate{span, NumericCandidateKind::Currency, true},
-                                warnings,
-                                protected_spans,
-                                edits);
-    }
     protect_typed(scan_admission_currencies(document), CandidateSurfaceKind::Currency);
     protect_matches(patterns().year_locative_context, CandidateSurfaceKind::Contextual, 3, true);
     protect_matches(patterns().year_accusative_context, CandidateSurfaceKind::Contextual, 3, true);
@@ -368,6 +318,22 @@ void protect_typed_continuations(MappedText& text,
     protect_matches(
         patterns().year_accusative_attached, CandidateSurfaceKind::Contextual, 3, true, true);
     protect_matches(patterns().year_range_context, CandidateSurfaceKind::Contextual, 3, true, true);
+
+    auto technical = technical_ranges.begin();
+    for (const auto& range : scan_unsupported_currency(document)) {
+        const auto end = range.offset + range.length;
+        while (technical != technical_ranges.end() &&
+               technical->offset + technical->length <= range.offset)
+            ++technical;
+        // A technical token alone must not produce a currency warning. If a
+        // rejected typed surface already owns the same continuation, preserve
+        // the complete compound instead of shielding part of it from admission.
+        if (technical != technical_ranges.end() && technical->offset <= range.offset &&
+            !rejected.overlaps(range))
+            warnings.preserve(text.source_range(range.offset, end));
+        else
+            rejected.insert(range);
+    }
 }
 
 enum class NounGender { Masculine, Feminine, Neuter };
@@ -604,14 +570,15 @@ std::optional<std::string> bounded_noun_number(const std::string_view token,
     return value == 0 ? number_for_token(token, value) : noun_number(value, entry->gender);
 }
 
-MappedText normalize(MappedText text, WarningSink& warnings) {
-    std::vector<ProtectedSpan> protected_spans;
+void collect_typed_rejections(const MappedText& text,
+                              TypedCandidates& candidates,
+                              WarningSink& warnings,
+                              const std::vector<SourceRange>& technical_ranges) {
+    const auto& document = candidates.document;
     // Admit dotted dates before the generic numeric and technical passes.  A
     // supported date core followed by a connector or lexical tail is one
     // unsupported candidate and must not be split before date formatting.
     if (std::regex_search(text.text, russian::patterns().date)) {
-        const Utf8Document document(text.text);
-        std::vector<SourceEdit> date_edits;
         for (std::sregex_iterator it(text.text.begin(), text.text.end(), russian::patterns().date),
              end;
              it != end;
@@ -640,20 +607,15 @@ MappedText normalize(MappedText text, WarningSink& warnings) {
             const auto finish = has_continuation
                                     ? document.span_from_codepoints(0, continuation_end).byte_end
                                     : match_end;
-            add_protected_candidate(text,
-                                    NumericCandidate{SourceSpan{admission_begin, finish},
-                                                     NumericCandidateKind::Numeric,
-                                                     true},
-                                    warnings,
-                                    protected_spans,
-                                    date_edits);
+            candidates.rejected.insert({admission_begin, finish - admission_begin});
         }
-        text = apply_source_edits(text, std::move(date_edits));
     }
-    protect_leading_zero_years(text, warnings, protected_spans);
-    std::vector<SourceEdit> typed_edits;
-    protect_typed_continuations(text, warnings, protected_spans, typed_edits);
-    text = apply_source_edits(text, std::move(typed_edits));
+    collect_leading_zero_years(text, document, technical_ranges, candidates.rejected);
+    collect_typed_continuations(text, document, technical_ranges, warnings, candidates.rejected);
+}
+
+MappedText
+normalize(MappedText text, WarningSink& warnings, std::vector<ProtectedSpan> protected_spans) {
     text = protect_combining_suffix_candidates(std::move(text), warnings, protected_spans);
     text = protect_unsupported_genitive_candidates(std::move(text), warnings);
     text = technical::protect_numeric_candidates(std::move(text), warnings, protected_spans);

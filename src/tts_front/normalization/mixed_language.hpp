@@ -67,14 +67,14 @@ std::optional<Language> detect_local_language(std::size_t begin,
                                               std::size_t end,
                                               const LocalLanguageOwnerIndex& owner_index);
 
-/// Normalize explicitly marked foreign-language number/unit candidates while
+/// Propose rewrites for explicitly marked foreign-language number/unit candidates while
 /// leaving the surrounding sentence in its dominant language.
-MappedText normalize_mixed_candidates(MappedText text,
-                                      WarningSink& warnings,
-                                      const MixedLanguageRules& dominant,
-                                      const MixedLanguageRules& foreign,
-                                      Language dominant_language,
-                                      bool enable_local_ownership,
-                                      const TechnicalRangeIndex& technical_index);
+void collect_mixed_candidates(const MappedText& text,
+                              TypedCandidates& candidates,
+                              const MixedLanguageRules& dominant,
+                              const MixedLanguageRules& foreign,
+                              Language dominant_language,
+                              bool enable_local_ownership,
+                              const TechnicalRangeIndex& technical_index);
 
 } // namespace tts_front::detail
