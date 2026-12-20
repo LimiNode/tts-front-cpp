@@ -20,12 +20,18 @@ NumericSurface scan_numeric_prefix(const Utf8Document& document, std::size_t beg
 struct NumericScanCursor {
     explicit NumericScanCursor(const Utf8Document& document);
     bool has_combining(std::size_t begin, std::size_t end) const;
+    void check(const Utf8Document& document) const;
     void check(const Utf8Document& document, CandidateSurfaceKind kind);
 
     static constexpr auto uncomputed = std::numeric_limits<std::size_t>::max();
     std::size_t invalid_begin = 0;
     std::size_t invalid_end = 0;
-    std::optional<NumericSurfaceRange> lexical_suffix;
+    // Lazy, independent tables: adjacent exponent starts need not query
+    // the same suffix in succession, and the grammars stop at different points.
+    std::vector<std::size_t> lexical_ends;
+    std::vector<std::size_t> connector_ends;
+    std::vector<std::size_t> numeric_ends;
+    std::vector<std::size_t> numeric_lexical_ends;
     std::vector<std::size_t> continuations;
     std::vector<std::size_t> combining;
 
@@ -142,6 +148,7 @@ CardinalSourceIndex build_cardinal_source_index(const MappedText& text);
 
 std::size_t scan_numeric_continuation_points(const Utf8Document& document,
                                              std::size_t start,
-                                             bool consume_lexical_suffix);
+                                             bool consume_lexical_suffix,
+                                             NumericScanCursor* cursor = nullptr);
 
 } // namespace tts_front::detail

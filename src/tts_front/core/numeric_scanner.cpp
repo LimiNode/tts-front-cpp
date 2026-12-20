@@ -179,11 +179,15 @@ bool NumericScanCursor::has_combining(const std::size_t begin, const std::size_t
     return mark != combining.end() && *mark < end;
 }
 
-void NumericScanCursor::check(const Utf8Document& document, const CandidateSurfaceKind kind) {
+void NumericScanCursor::check(const Utf8Document& document) const {
     assert(source == &document);
+    (void)document;
+}
+
+void NumericScanCursor::check(const Utf8Document& document, const CandidateSurfaceKind kind) {
+    check(document);
     assert(!surface_kind || *surface_kind == kind);
     surface_kind = kind;
-    (void)document;
 }
 
 NumericSurface scan_numeric_prefix(const Utf8Document& document, std::size_t begin) {
@@ -213,6 +217,37 @@ NumericSurface scan_numeric_prefix(const Utf8Document& document, std::size_t beg
 }
 
 namespace {
+
+template <typename Scan>
+std::size_t scan_endpoint(const Utf8Document& document,
+                          const std::size_t begin,
+                          std::vector<std::size_t>* ends,
+                          Scan scan) {
+    if (!ends || begin >= document.points.size())
+        return scan(begin);
+    if (ends->empty())
+        ends->resize(document.points.size(), NumericScanCursor::uncomputed);
+    auto& end = (*ends)[begin];
+    if (end == NumericScanCursor::uncomputed)
+        end = scan(begin);
+    return end;
+}
+
+template <typename Accept>
+std::size_t scan_run(const Utf8Document& document,
+                     std::size_t begin,
+                     std::vector<std::size_t>* ends,
+                     Accept accepts) {
+    const auto& points = document.points;
+    if (begin >= points.size() || !accepts(points[begin].value))
+        return begin;
+    return scan_endpoint(document, begin, ends, [&](std::size_t end) {
+        ++end;
+        while (end < points.size() && accepts(points[end].value))
+            ++end;
+        return end;
+    });
+}
 
 NumericSurface scan_numeric_surface_impl(const Utf8Document& document,
                                          std::size_t begin,
@@ -284,12 +319,14 @@ NumericSurface scan_numeric_surface_impl(const Utf8Document& document,
     else if (suffix_begin < document.points.size() &&
              (document.points[suffix_begin].value == '/' ||
               document.points[suffix_begin].value == '%')) {
-        auto connector_end = suffix_begin + 1;
-        while (connector_end < document.points.size() &&
-               (text::is_letter(document.points[connector_end].value) ||
-                text::is_combining_mark(document.points[connector_end].value) ||
-                text::is_digit(document.points[connector_end].value)))
-            ++connector_end;
+        const auto connector_end = scan_run(document,
+                                            suffix_begin + 1,
+                                            cursor ? &cursor->connector_ends : nullptr,
+                                            [](std::uint32_t value) {
+                                                return text::is_letter(value) ||
+                                                       text::is_combining_mark(value) ||
+                                                       text::is_digit(value);
+                                            });
         if (connector_end > suffix_begin + 1)
             surface.continuation_end = connector_end;
     }
@@ -344,7 +381,7 @@ CandidateSurface scan_candidate_surface_impl(const Utf8Document& document,
     // here so technical and malformed admission share the same boundary.
     if (candidate.numeric.exponent != ExponentState::None &&
         kind != CandidateSurfaceKind::SignedColon)
-        candidate.end = scan_numeric_continuation_points(document, candidate.end, false);
+        candidate.end = scan_numeric_continuation_points(document, candidate.end, false, cursor);
     return candidate;
 }
 
@@ -497,19 +534,16 @@ std::size_t scan_candidate_continuation_impl(const Utf8Document& document,
 NumericSurfaceRange scan_lexical_suffix(const Utf8Document& document,
                                         const std::size_t begin,
                                         NumericScanCursor* cursor) {
-    if (cursor && cursor->lexical_suffix && cursor->lexical_suffix->surface_begin == begin)
-        return *cursor->lexical_suffix;
-    NumericSurfaceRange result{begin, begin, begin};
-    while (result.continuation_begin < document.points.size() &&
-           text::is_horizontal_space(document.points[result.continuation_begin].value))
-        ++result.continuation_begin;
-    result.end = result.continuation_begin;
-    while (result.end < document.points.size() &&
-           (text::is_letter(document.points[result.end].value) ||
-            text::is_combining_mark(document.points[result.end].value)))
-        ++result.end;
     if (cursor)
-        cursor->lexical_suffix = result;
+        cursor->check(document);
+    NumericSurfaceRange result{begin, begin, begin};
+    // Whitespace and lexical runs are disjoint, so a non-empty run's first
+    // codepoint identifies its grammar even when queries are interleaved.
+    auto* const ends = cursor ? &cursor->lexical_ends : nullptr;
+    result.continuation_begin = scan_run(document, begin, ends, text::is_horizontal_space);
+    result.end = scan_run(document, result.continuation_begin, ends, [](std::uint32_t value) {
+        return text::is_letter(value) || text::is_combining_mark(value);
+    });
     return result;
 }
 
@@ -1023,9 +1057,10 @@ NumericSurfaceIndex build_numeric_surface_index(const Utf8Document& document) {
     return index;
 }
 
-std::size_t scan_numeric_continuation_points(const Utf8Document& document,
-                                             std::size_t start,
-                                             bool consume_lexical_suffix) {
+namespace {
+
+std::size_t
+scan_numeric_tokens(const Utf8Document& document, std::size_t start, bool consume_lexical_suffix) {
     const auto& points = document.points;
     std::size_t continuation_end = start;
     while (continuation_end < points.size()) {
@@ -1083,6 +1118,21 @@ std::size_t scan_numeric_continuation_points(const Utf8Document& document,
         continuation_end = token_end;
     }
     return continuation_end;
+}
+
+} // namespace
+
+std::size_t scan_numeric_continuation_points(const Utf8Document& document,
+                                             std::size_t start,
+                                             bool consume_lexical_suffix,
+                                             NumericScanCursor* cursor) {
+    if (!cursor)
+        return scan_numeric_tokens(document, start, consume_lexical_suffix);
+    cursor->check(document);
+    auto& ends = consume_lexical_suffix ? cursor->numeric_lexical_ends : cursor->numeric_ends;
+    return scan_endpoint(document, start, &ends, [&](std::size_t begin) {
+        return scan_numeric_tokens(document, begin, consume_lexical_suffix);
+    });
 }
 
 } // namespace tts_front::detail
