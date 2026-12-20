@@ -103,9 +103,10 @@ std::size_t scan_currency_numeric_end(const Utf8Document& document, std::size_t 
 // Continue a digit run across horizontal whitespace and exact triples.
 std::size_t scan_grouped_digits_end(const Utf8Document& document, std::size_t digits_end);
 
-// Ordered, disjoint byte ranges. Grouping establishes ownership without
-// deciding whether a language can format the complete number.
-std::vector<SourceRange> scan_grouped_numeric_ranges(const Utf8Document& document);
+// Ordered, disjoint byte ranges. Recognized owners end one scan and start
+// another; a number after an owner can still start a complete group.
+std::vector<SourceRange> scan_grouped_numeric_ranges(const Utf8Document& document,
+                                                     const SourceRangeIndex& barriers);
 
 // Extends a numeric candidate across a connector separated from the next
 // numeric token by horizontal whitespace.  This is deliberately limited to

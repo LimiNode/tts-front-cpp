@@ -619,35 +619,41 @@ std::optional<std::size_t> scan_signed_colon_prefix(const Utf8Document& document
     return prefix;
 }
 
-std::size_t scan_currency_numeric_end(const Utf8Document& document, std::size_t numeric_begin) {
+namespace {
+
+std::size_t scan_currency_numeric_end(const Utf8Document& document,
+                                      std::size_t numeric_begin,
+                                      const std::size_t limit) {
     const auto& points = document.points;
-    if (numeric_begin < points.size() &&
+    if (numeric_begin < limit &&
         (points[numeric_begin].value == '+' || points[numeric_begin].value == '-' ||
          points[numeric_begin].value == 0x2212))
         ++numeric_begin;
     const auto digits_begin = numeric_begin;
-    while (numeric_begin < points.size() && text::is_digit(points[numeric_begin].value))
+    while (numeric_begin < limit && text::is_digit(points[numeric_begin].value))
         ++numeric_begin;
     if (numeric_begin == digits_begin)
         return digits_begin;
-    while (numeric_begin + 1 < points.size() &&
+    while (numeric_begin + 1 < limit &&
            (points[numeric_begin].value == ',' || points[numeric_begin].value == '.') &&
            text::is_digit(points[numeric_begin + 1].value)) {
         ++numeric_begin;
-        while (numeric_begin < points.size() && text::is_digit(points[numeric_begin].value))
+        while (numeric_begin < limit && text::is_digit(points[numeric_begin].value))
             ++numeric_begin;
     }
     return numeric_begin;
 }
 
-std::size_t scan_grouped_digits_end(const Utf8Document& document, std::size_t digits_end) {
+std::size_t scan_grouped_digits_end(const Utf8Document& document,
+                                    std::size_t digits_end,
+                                    const std::size_t limit) {
     const auto& points = document.points;
-    while (digits_end < points.size() && text::is_horizontal_space(points[digits_end].value)) {
+    while (digits_end < limit && text::is_horizontal_space(points[digits_end].value)) {
         auto next = digits_end;
-        while (next < points.size() && text::is_horizontal_space(points[next].value))
+        while (next < limit && text::is_horizontal_space(points[next].value))
             ++next;
         const auto start = next;
-        while (next < points.size() && text::is_digit(points[next].value))
+        while (next < limit && text::is_digit(points[next].value))
             ++next;
         if (next - start != 3)
             break;
@@ -656,28 +662,117 @@ std::size_t scan_grouped_digits_end(const Utf8Document& document, std::size_t di
     return digits_end;
 }
 
-std::vector<SourceRange> scan_grouped_numeric_ranges(const Utf8Document& document) {
-    std::vector<SourceRange> groups;
+bool grouped_number_start(const Utf8Document& document,
+                          const std::size_t begin,
+                          const std::size_t segment_begin) {
+    if (begin == segment_begin ||
+        numeric_left_boundary(document, begin) == NumericLeftBoundary::Independent)
+        return true;
     const auto& points = document.points;
-    for (std::size_t point = 0; point < points.size();) {
+    const auto previous = points[begin - 1].value;
+    // At a lexical separator a sign belongs to the group. After a digit
+    // the same punctuation can belong to a decimal, version or clock.
+    if (previous != '.' && previous != ',' && previous != ':')
+        return false;
+    if (begin - segment_begin == 1)
+        return true;
+    const auto left = points[begin - 2].value;
+    return !text::is_digit(left) && !text::is_numeric_separator(left) &&
+           !text::is_currency_symbol(left);
+}
+
+std::size_t scan_grouped_component(const Utf8Document& document,
+                                   const NumericSurface& numeric,
+                                   const std::size_t limit) {
+    if (numeric.digits_end > limit || numeric.digits_end - numeric.digits_begin > 3)
+        return numeric.digits_end;
+    const auto grouped = scan_grouped_digits_end(document, numeric.digits_end, limit);
+    // Include a malformed decimal tail on the last triple, which can
+    // contain the only anchor that caused the entire group to be rejected.
+    return grouped == numeric.digits_end ? grouped
+                                         : scan_currency_numeric_end(document, grouped - 3, limit);
+}
+
+std::size_t scan_grouped_range_tail(const Utf8Document& document,
+                                    const std::size_t group_end,
+                                    const std::size_t limit) {
+    const auto& points = document.points;
+    auto connector = group_end;
+    while (connector < limit && text::is_horizontal_space(points[connector].value))
+        ++connector;
+    if (connector == limit)
+        return group_end;
+    const auto value = points[connector].value;
+    if (value != '-' && !text::is_range_connector(value))
+        return group_end;
+    auto next = connector + 1;
+    while (next < limit && text::is_horizontal_space(points[next].value))
+        ++next;
+    // A minus attached only to the number on its right can be that
+    // number's own sign, rather than a range connector.
+    if (connector != group_end && next == connector + 1 && (value == '-' || value == 0x2212))
+        return group_end;
+    if (next == limit)
+        return group_end;
+    const auto numeric = scan_numeric_prefix(document, next);
+    if (!numeric.valid())
+        return group_end;
+    const auto finish = scan_grouped_component(document, numeric, limit);
+    return finish > numeric.digits_end ? finish : group_end;
+}
+
+void append_grouped_ranges(const Utf8Document& document,
+                           const std::size_t begin,
+                           const std::size_t limit,
+                           std::vector<SourceRange>& groups) {
+    for (auto point = begin; point < limit;) {
         if (!is_numeric_surface_start(document, point)) {
             ++point;
             continue;
         }
-        const auto begin = point;
+        const auto start = point;
         const auto numeric = scan_numeric_prefix(document, point);
         point = numeric.digits_end;
-        if (numeric_left_boundary(document, begin) != NumericLeftBoundary::Independent)
+        if (!grouped_number_start(document, start, begin))
             continue;
-        const auto grouped = scan_grouped_digits_end(document, point);
+        const auto grouped = scan_grouped_component(document, numeric, limit);
         if (grouped == point)
             continue;
-        // A malformed decimal can have another rejected anchor inside its
-        // fraction. Scan once from the last triple, not from every group.
-        point = scan_currency_numeric_end(document, grouped - 3);
-        const auto span = document.span_from_codepoints(begin, point);
+        point = grouped;
+        // Record complete grouped operands as one surface when connected
+        // by a dash. No language interpretation is implied for the range.
+        for (auto end = scan_grouped_range_tail(document, point, limit); end > point;
+             end = scan_grouped_range_tail(document, point, limit))
+            point = end;
+        const auto span = document.span_from_codepoints(start, point);
         groups.push_back({span.byte_begin, span.byte_end - span.byte_begin});
     }
+}
+
+} // namespace
+
+std::size_t scan_currency_numeric_end(const Utf8Document& document, std::size_t numeric_begin) {
+    return scan_currency_numeric_end(document, numeric_begin, document.points.size());
+}
+
+std::size_t scan_grouped_digits_end(const Utf8Document& document, std::size_t digits_end) {
+    return scan_grouped_digits_end(document, digits_end, document.points.size());
+}
+
+std::vector<SourceRange> scan_grouped_numeric_ranges(const Utf8Document& document,
+                                                     const SourceRangeIndex& barriers) {
+    std::vector<SourceRange> groups;
+    const auto& points = document.points;
+    std::size_t point = 0;
+    for (const auto& barrier : barriers) {
+        const auto begin = point;
+        while (point < points.size() && points[point].offset < barrier.offset)
+            ++point;
+        append_grouped_ranges(document, begin, point, groups);
+        while (point < points.size() && points[point].offset < barrier.offset + barrier.length)
+            ++point;
+    }
+    append_grouped_ranges(document, point, points.size(), groups);
     return groups;
 }
 

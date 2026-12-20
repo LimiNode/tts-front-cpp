@@ -113,6 +113,8 @@ void collect_typed_rejections(const MappedText& text, TypedCandidates& candidate
     const auto& document = candidates.document;
     auto& rejected = candidates.rejected;
     const auto calendar = collect_calendar_ranges(text, candidates);
+    for (const auto& range : calendar)
+        candidates.grouping_barriers.insert(range);
     const auto protect_matches = [&](const std::regex& pattern,
                                      const CandidateSurfaceKind kind,
                                      const int core_end_group) {

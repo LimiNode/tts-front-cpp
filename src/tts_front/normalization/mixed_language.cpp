@@ -398,17 +398,24 @@ std::optional<Language> detect_local_language(std::size_t begin,
     return left->language;
 }
 
-void collect_mixed_candidates(const MappedText& text,
+void collect_mixed_rejections(const MappedText& text,
                               TypedCandidates& candidates,
                               const MixedLanguageRules& dominant,
                               const MixedLanguageRules& foreign,
-                              Language dominant_language,
-                              bool enable_local_ownership,
                               const TechnicalRangeIndex& technical_index) {
     std::vector<SourceRange> technical_tails;
     collect_malformed_candidates(text, candidates, dominant, technical_index, technical_tails);
     collect_malformed_candidates(text, candidates, foreign, technical_index, technical_tails);
     candidates.rejected.extend_overlaps(technical_tails);
+}
+
+void collect_mixed_replacements(const MappedText& text,
+                                TypedCandidates& candidates,
+                                const MixedLanguageRules& dominant,
+                                const MixedLanguageRules& foreign,
+                                Language dominant_language,
+                                bool enable_local_ownership,
+                                const TechnicalRangeIndex& technical_index) {
     candidates.rejected.extend_overlaps(candidates.groups);
     if (enable_local_ownership)
         collect_local_number_candidates(

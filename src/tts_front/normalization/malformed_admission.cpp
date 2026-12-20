@@ -315,7 +315,8 @@ MappedText protect_numeric_candidates(MappedText text,
                                       WarningSink& warnings,
                                       std::vector<ProtectedSpan>& protected_spans,
                                       const AdmissionRules& rules,
-                                      const std::vector<SourceRange>* technical_ranges) {
+                                      const std::vector<SourceRange>* technical_ranges,
+                                      SourceRangeIndex* signed_colon_ranges = nullptr) {
     Utf8Document document(text.text);
     if (!document.valid)
         return text;
@@ -387,6 +388,8 @@ MappedText protect_numeric_candidates(MappedText text,
             const auto full_end =
                 scan_admission(document, candidate_surface, CandidateSurfaceKind::SignedColon).end;
             const auto span = document.span_from_codepoints(*signed_colon_prefix, full_end);
+            if (signed_colon_ranges)
+                signed_colon_ranges->insert({span.byte_begin, span.byte_end - span.byte_begin});
             warnings.add(WarningCode::UnresolvedNumber,
                          "Unsupported signed numeric candidate after colon",
                          text.source_range(span.byte_begin, span.byte_end));
@@ -923,9 +926,11 @@ MappedText protect_numeric_candidates(MappedText text,
 
 MappedText protect_signed_colon_candidates(MappedText text,
                                            WarningSink& warnings,
-                                           const std::vector<SourceRange>& technical_ranges) {
+                                           const std::vector<SourceRange>& technical_ranges,
+                                           SourceRangeIndex* admitted_ranges) {
     std::vector<ProtectedSpan> unused;
-    return protect_numeric_candidates(std::move(text), warnings, unused, {}, &technical_ranges);
+    return protect_numeric_candidates(
+        std::move(text), warnings, unused, {}, &technical_ranges, admitted_ranges);
 }
 
 MappedText protect_malformed_numeric_candidates(MappedText text,

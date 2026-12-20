@@ -19,8 +19,14 @@ namespace tts_front::detail {
 
 using CodePoint = Utf8CodePoint;
 
-TypedCandidates::TypedCandidates(std::string_view input)
-    : document(input), groups(scan_grouped_numeric_ranges(document)) {}
+TypedCandidates::TypedCandidates(std::string_view input, SourceRangeIndex barriers)
+    : document(input), grouping_barriers(std::move(barriers)) {}
+
+void TypedCandidates::build_groups(const std::vector<SourceRange>& technical_barriers) {
+    for (const auto& range : technical_barriers)
+        grouping_barriers.insert(range);
+    groups = scan_grouped_numeric_ranges(document, grouping_barriers);
+}
 
 void TypedCandidates::reject_mixed(SourceRange range, MixedRejection reason) {
     mixed_reasons.emplace(range.offset, reason);

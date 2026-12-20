@@ -185,30 +185,35 @@ TextFrontendResult TextFrontend::process(std::string_view input,
     if (options.normalize) {
         if (!technical_index)
             technical_index = detail::build_technical_range_index(text.text);
-        text = detail::protect_signed_colon_candidates(
-            std::move(text), warning_sink, technical_index->admission_barriers);
+        detail::SourceRangeIndex signed_colon_ranges;
+        text = detail::protect_signed_colon_candidates(std::move(text),
+                                                       warning_sink,
+                                                       technical_index->admission_barriers,
+                                                       &signed_colon_ranges);
         std::vector<detail::ProtectedSpan> protected_spans;
         {
-            detail::TypedCandidates candidates(text.text);
-            if (options.language == Language::Auto &&
+            detail::TypedCandidates candidates(text.text, std::move(signed_colon_ranges));
+            const bool segmented =
+                options.language == Language::Auto &&
                 options.mixed_language_policy == MixedLanguagePolicy::SegmentCandidates &&
-                has_cyrillic) {
-                const auto& ru = detail::russian::mixed_language_rules();
-                const auto& en = detail::english::mixed_language_rules();
-                const bool russian = language == Language::Russian;
-                detail::collect_mixed_candidates(text,
-                                                 candidates,
-                                                 russian ? ru : en,
-                                                 russian ? en : ru,
-                                                 language,
-                                                 has_latin,
-                                                 *technical_index);
-            }
-            if (language == Language::Russian)
+                has_cyrillic;
+            const bool russian = language == Language::Russian;
+            const auto& ru = detail::russian::mixed_language_rules();
+            const auto& en = detail::english::mixed_language_rules();
+            const auto& dominant = russian ? ru : en;
+            const auto& foreign = russian ? en : ru;
+            if (segmented)
+                detail::collect_mixed_rejections(
+                    text, candidates, dominant, foreign, *technical_index);
+            if (russian)
                 detail::russian::collect_typed_rejections(
                     text, candidates, warning_sink, technical_index->ranges);
             else
                 detail::english::collect_typed_rejections(text, candidates);
+            candidates.build_groups(technical_index->admission_barriers);
+            if (segmented)
+                detail::collect_mixed_replacements(
+                    text, candidates, dominant, foreign, language, has_latin, *technical_index);
             candidates.apply(text, warning_sink, protected_spans);
         }
         if (language == Language::Russian)

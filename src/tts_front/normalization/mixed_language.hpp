@@ -67,14 +67,20 @@ std::optional<Language> detect_local_language(std::size_t begin,
                                               std::size_t end,
                                               const LocalLanguageOwnerIndex& owner_index);
 
-/// Propose rewrites for explicitly marked foreign-language number/unit candidates while
-/// leaving the surrounding sentence in its dominant language.
-void collect_mixed_candidates(const MappedText& text,
+/// Discover malformed candidates on the original text, before group expansion.
+void collect_mixed_rejections(const MappedText& text,
                               TypedCandidates& candidates,
                               const MixedLanguageRules& dominant,
                               const MixedLanguageRules& foreign,
-                              Language dominant_language,
-                              bool enable_local_ownership,
                               const TechnicalRangeIndex& technical_index);
+
+/// Plan local/foreign rewrites using the groups bounded by prior owners.
+void collect_mixed_replacements(const MappedText& text,
+                                TypedCandidates& candidates,
+                                const MixedLanguageRules& dominant,
+                                const MixedLanguageRules& foreign,
+                                Language dominant_language,
+                                bool enable_local_ownership,
+                                const TechnicalRangeIndex& technical_index);
 
 } // namespace tts_front::detail
