@@ -119,7 +119,8 @@ std::size_t unsupported_genitive_end(const Utf8Document& document, const std::si
     if (!candidate.valid())
         return 0;
 
-    const auto combining = scan_combining_suffix(document, point);
+    const auto combining = scan_combining_suffix(
+        document, scan_candidate_surface(document, point, CandidateSurfaceKind::Contextual));
     if (combining)
         return combining->offset + combining->length;
 
@@ -235,12 +236,13 @@ void protect_leading_zero_years(MappedText& text,
                                 protected_spans,
                                 edits);
     }
+    NumericScanCursor cursor(document);
     for (std::size_t point = 0; point < document.points.size(); ++point) {
         if (!is_numeric_surface_start(document, point))
             continue;
 
         const auto candidate =
-            scan_candidate_surface(document, point, CandidateSurfaceKind::Contextual);
+            scan_candidate_surface(document, point, CandidateSurfaceKind::Contextual, &cursor);
         if (!candidate.valid() ||
             candidate.numeric.digits_end - candidate.numeric.digits_begin != 4 ||
             document.points[candidate.numeric.digits_begin].value != '0')
@@ -467,6 +469,7 @@ void normalize_bounded_nouns(MappedText& text,
     const auto cardinal_sources =
         build_cardinal_source_index(technical::restore(text, protected_spans));
     std::vector<SourceEdit> edits;
+    NumericScanCursor cursor(document);
     for (std::size_t point = 0; point < document.points.size(); ++point) {
         if (!is_numeric_surface_start(document, point))
             continue;
@@ -477,7 +480,7 @@ void normalize_bounded_nouns(MappedText& text,
             continue;
 
         const auto candidate =
-            scan_candidate_surface(document, point, CandidateSurfaceKind::Contextual);
+            scan_candidate_surface(document, point, CandidateSurfaceKind::Contextual, &cursor);
         if (!candidate.valid() || candidate.numeric.exponent != ExponentState::None)
             continue;
         const auto candidate_point = point;

@@ -24,7 +24,10 @@ GenitiveSurfaceAdmission classify_genitive_surface(const Utf8Document& document,
 
 // Language-owned boundary for decomposed known suffix surfaces such as `м́`.
 // The returned range is a complete source byte span, including continuations.
-std::optional<SourceRange> scan_combining_suffix(const Utf8Document& document, std::size_t begin);
+std::optional<SourceRange> scan_combining_suffix(const Utf8Document& document,
+                                                 const CandidateSurface& surface,
+                                                 bool include_numeric_continuations = false,
+                                                 NumericScanCursor* cursor = nullptr);
 
 // Scan unsupported Russian currency surfaces once for all language paths.
 // The returned spans include typed continuations, but stop before an

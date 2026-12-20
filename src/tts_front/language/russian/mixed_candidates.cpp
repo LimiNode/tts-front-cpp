@@ -153,10 +153,13 @@ std::vector<MixedCandidateMatch> scan_malformed_matches(std::string_view text) {
     // numeric start once so signs and dot/comma decimals receive the same
     // short-unit boundary as integer candidates.
     if (document.valid) {
+        NumericScanCursor cursor(document);
         for (std::size_t point = 0; point < document.points.size(); ++point) {
             if (!is_numeric_surface_start(document, point))
                 continue;
-            const auto range = scan_combining_suffix(document, point);
+            const auto candidate =
+                scan_candidate_surface(document, point, CandidateSurfaceKind::Contextual, &cursor);
+            const auto range = scan_combining_suffix(document, candidate, false, &cursor);
             if (!range)
                 continue;
             const auto range_end = range->offset + range->length;

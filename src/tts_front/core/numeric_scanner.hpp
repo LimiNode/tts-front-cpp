@@ -13,15 +13,32 @@ NumericSurfaceIndex build_numeric_surface_index(const Utf8Document& document);
 // Reads only an optional sign and contiguous digits, without walking a tail.
 NumericSurface scan_numeric_prefix(const Utf8Document& document, std::size_t begin);
 
+// Reuse suffix endpoints for overlapping queries in one immutable document and
+// surface kind. Nested numeric starts are still classified independently.
+struct NumericScanCursor {
+    explicit NumericScanCursor(const Utf8Document& document);
+    bool has_combining(std::size_t begin, std::size_t end) const;
+
+    std::size_t invalid_begin = 0;
+    std::size_t invalid_end = 0;
+    std::optional<NumericSurfaceRange> lexical_suffix;
+    std::vector<std::size_t> continuations;
+    std::vector<std::size_t> combining;
+};
+
 CandidateSurface scan_candidate_surface(const Utf8Document& document,
                                         std::size_t begin,
-                                        CandidateSurfaceKind kind = CandidateSurfaceKind::Numeric);
+                                        CandidateSurfaceKind kind = CandidateSurfaceKind::Numeric,
+                                        NumericScanCursor* cursor = nullptr);
 
 std::size_t scan_candidate_continuation(const Utf8Document& document,
                                         std::size_t begin,
-                                        CandidateSurfaceKind kind);
+                                        CandidateSurfaceKind kind,
+                                        NumericScanCursor* cursor = nullptr);
 
-NumericSurfaceRange scan_lexical_suffix(const Utf8Document& document, std::size_t begin);
+NumericSurfaceRange scan_lexical_suffix(const Utf8Document& document,
+                                        std::size_t begin,
+                                        NumericScanCursor* cursor = nullptr);
 
 // Returns the codepoint at the beginning of a currency prefix associated with
 // the numeric surface at `numeric_begin`, or `numeric_begin` when none exists.

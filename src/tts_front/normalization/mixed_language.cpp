@@ -102,6 +102,7 @@ void collect_local_number_candidates(const MappedText& input,
     };
     std::size_t technical_cursor = 0;
     std::size_t typed_cursor = 0;
+    NumericScanCursor cursor(document);
     for (std::size_t point = 0; point < document.points.size(); ++point) {
         if (!is_numeric_surface_start(document, point))
             continue;
@@ -111,7 +112,7 @@ void collect_local_number_candidates(const MappedText& input,
              document.points[point - 1].value == ',' || document.points[point - 1].value == ':'))
             continue;
         const auto candidate =
-            scan_candidate_surface(document, point, CandidateSurfaceKind::Contextual);
+            scan_candidate_surface(document, point, CandidateSurfaceKind::Contextual, &cursor);
         if (!candidate.valid() || candidate.numeric.exponent != ExponentState::None ||
             candidate.numeric.end != candidate.numeric.digits_end)
             continue;
