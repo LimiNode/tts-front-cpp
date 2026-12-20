@@ -1,20 +1,31 @@
+#include "tts_front/core/numeric_scanner.hpp"
+
 #include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
 #include <iostream>
 #include <string>
+#include <string_view>
 #include <tts_front.hpp>
 
 namespace {
 
-double sample(std::size_t count, const std::string& kind, const std::string& mode) {
-    const std::string prefix = kind == "plain" ? "" : "Уже́ English ";
+double sample(std::size_t count, std::string_view kind, std::string_view mode) {
+    const std::string prefix = kind == "mixed" || kind == "marked" ? "Уже́ English " : "";
     std::string input(prefix);
     for (std::size_t i = 0; i != count; ++i)
-        input += "1e+x";
+        input += kind == "interleaved" ? "1e+x1e+2x" : "1e+x";
     if (kind == "marked")
         input += " кѓ";
+    else if (kind == "numbers") {
+        for (std::size_t i = 0; i != count; ++i)
+            input += " 1";
+    } else if (kind == "slash" || kind == "percent" || kind == "digits") {
+        input += kind == "percent" ? " %" : " /";
+        input.append(count, kind == "digits" ? '1' : 'x');
+    } else if (kind == "word" || kind == "interleaved")
+        input += " " + std::string(count, 'x');
     tts_front::TextFrontendOptions options;
     options.language = mode == "ru"   ? tts_front::Language::Russian
                        : mode == "en" ? tts_front::Language::English
@@ -23,6 +34,24 @@ double sample(std::size_t count, const std::string& kind, const std::string& mod
         options.mixed_language_policy = tts_front::MixedLanguagePolicy::SegmentCandidates;
     const tts_front::TextFrontend frontend;
     const auto run = [&] {
+        if (mode == "scanner") {
+            using namespace tts_front::detail;
+            const Utf8Document document(input);
+            NumericScanCursor cursor(document);
+            std::size_t invalid = 0;
+            for (std::size_t i = 0; i < document.points.size(); ++i) {
+                if (!is_numeric_surface_start(document, i))
+                    continue;
+                const auto candidate =
+                    scan_candidate_surface(document, i, CandidateSurfaceKind::Contextual, &cursor);
+                if (candidate.numeric.exponent == ExponentState::InvalidContinuation) {
+                    if (candidate.end != document.points.size())
+                        return false;
+                    ++invalid;
+                }
+            }
+            return invalid == count;
+        }
         const auto result = frontend.process(input, options);
         const bool mixed = !prefix.empty() && (mode == "auto" || mode == "segment");
         if (result.original_text != input || result.normalized_text != input ||
@@ -62,17 +91,29 @@ double sample(std::size_t count, const std::string& kind, const std::string& mod
 int main(int argc, char** argv) {
     if (argc != 1 && argc != 3)
         return 2;
-    if (argc == 3 && ((std::string(argv[1]) != "plain" && std::string(argv[1]) != "mixed" &&
-                       std::string(argv[1]) != "marked") ||
-                      (std::string(argv[2]) != "ru" && std::string(argv[2]) != "en" &&
-                       std::string(argv[2]) != "auto" && std::string(argv[2]) != "segment")))
-        return 2;
     constexpr std::array<std::size_t, 5> counts = {1000, 2000, 4000, 8000, 16000};
     bool passed = true;
-    for (const auto* kind : {"plain", "mixed", "marked"}) {
-        for (const auto* mode : {"ru", "en", "auto", "segment"}) {
-            if (argc == 3 && (std::string(argv[1]) != kind || std::string(argv[2]) != mode))
+    bool selected = false;
+    for (const std::string_view kind : {"plain",
+                                        "mixed",
+                                        "marked",
+                                        "numbers",
+                                        "slash",
+                                        "percent",
+                                        "digits",
+                                        "word",
+                                        "interleaved"}) {
+        for (const std::string_view mode : {"ru", "en", "auto", "segment", "scanner"}) {
+            if (mode == "scanner" && kind != "numbers" && kind != "slash" && kind != "percent" &&
+                kind != "digits" && kind != "interleaved")
                 continue;
+            if (mode != "scanner" && kind == "interleaved")
+                continue;
+            if (kind == "digits" && mode != "scanner" && mode != "ru")
+                continue; // Long unbroken EN digit runs are a separate regex-stack finding.
+            if (argc == 3 && (kind != argv[1] || mode != argv[2]))
+                continue;
+            selected = true;
             std::array<double, counts.size()> times{};
             for (std::size_t i = counts.size(); i-- > 0;) {
                 times[i] = sample(counts[i], kind, mode);
@@ -93,5 +134,7 @@ int main(int argc, char** argv) {
                 passed = false;
         }
     }
+    if (!selected)
+        return 2;
     return passed ? 0 : 1;
 }
