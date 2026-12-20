@@ -110,7 +110,7 @@ std::optional<SourceRange> known_combining_suffix(const Utf8Document& document,
                                                   const std::size_t numeric_end,
                                                   const bool numeric_combining,
                                                   NumericScanCursor* cursor) {
-    const auto suffix = scan_lexical_suffix(document, numeric_end);
+    const auto suffix = scan_lexical_suffix(document, numeric_end, cursor);
     auto suffix_combining = document.points.begin() + static_cast<std::ptrdiff_t>(suffix.end);
     if (cursor) {
         const auto mark = std::lower_bound(

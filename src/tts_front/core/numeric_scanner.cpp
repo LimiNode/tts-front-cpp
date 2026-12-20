@@ -16,7 +16,8 @@ std::size_t scan_candidate_continuation_impl(const Utf8Document& document,
 
 NumericSurface scan_numeric_surface_impl(const Utf8Document& document,
                                          std::size_t begin,
-                                         CandidateSurfaceKind kind);
+                                         CandidateSurfaceKind kind,
+                                         NumericScanCursor* cursor = nullptr);
 
 bool is_phrase_dash(const Utf8Document& document,
                     std::size_t point,
@@ -178,11 +179,15 @@ bool NumericScanCursor::has_combining(const std::size_t begin, const std::size_t
     return mark != combining.end() && *mark < end;
 }
 
-void NumericScanCursor::check(const Utf8Document& document, const CandidateSurfaceKind kind) {
+void NumericScanCursor::check(const Utf8Document& document) const {
     assert(source == &document);
+    (void)document;
+}
+
+void NumericScanCursor::check(const Utf8Document& document, const CandidateSurfaceKind kind) {
+    check(document);
     assert(!surface_kind || *surface_kind == kind);
     surface_kind = kind;
-    (void)document;
 }
 
 NumericSurface scan_numeric_prefix(const Utf8Document& document, std::size_t begin) {
@@ -213,9 +218,41 @@ NumericSurface scan_numeric_prefix(const Utf8Document& document, std::size_t beg
 
 namespace {
 
+template <typename Scan>
+std::size_t scan_endpoint(const Utf8Document& document,
+                          const std::size_t begin,
+                          std::vector<std::size_t>* ends,
+                          Scan scan) {
+    if (!ends || begin >= document.points.size())
+        return scan(begin);
+    if (ends->empty())
+        ends->resize(document.points.size(), NumericScanCursor::uncomputed);
+    auto& end = (*ends)[begin];
+    if (end == NumericScanCursor::uncomputed)
+        end = scan(begin);
+    return end;
+}
+
+template <typename Accept>
+std::size_t scan_run(const Utf8Document& document,
+                     std::size_t begin,
+                     std::vector<std::size_t>* ends,
+                     Accept accepts) {
+    const auto& points = document.points;
+    if (begin >= points.size() || !accepts(points[begin].value))
+        return begin;
+    return scan_endpoint(document, begin, ends, [&](std::size_t end) {
+        ++end;
+        while (end < points.size() && accepts(points[end].value))
+            ++end;
+        return end;
+    });
+}
+
 NumericSurface scan_numeric_surface_impl(const Utf8Document& document,
                                          std::size_t begin,
-                                         const CandidateSurfaceKind kind) {
+                                         const CandidateSurfaceKind kind,
+                                         NumericScanCursor* cursor) {
     auto surface = scan_numeric_prefix(document, begin);
     if (!surface.valid())
         return surface;
@@ -234,6 +271,8 @@ NumericSurface scan_numeric_surface_impl(const Utf8Document& document,
             surface.exponent = ExponentState::Complete;
         } else if (surface.end < document.points.size()) {
             surface.exponent = ExponentState::InvalidContinuation;
+            if (cursor && cursor->invalid_begin <= surface.end && surface.end < cursor->invalid_end)
+                surface.end = cursor->invalid_end;
             while (surface.end < document.points.size() &&
                    (text::is_digit(document.points[surface.end].value) ||
                     text::is_letter(document.points[surface.end].value) ||
@@ -244,6 +283,10 @@ NumericSurface scan_numeric_surface_impl(const Utf8Document& document,
                          : (text::is_ascii_punctuation(document.points[surface.end].value) ||
                             text::is_range_connector(document.points[surface.end].value)))))
                 ++surface.end;
+            if (cursor) {
+                cursor->invalid_begin = exponent_begin;
+                cursor->invalid_end = surface.end;
+            }
         }
     }
     surface.continuation_end = surface.end;
@@ -268,29 +311,22 @@ NumericSurface scan_numeric_surface_impl(const Utf8Document& document,
         if (suffix_end > surface.end + 1)
             surface.continuation_end = suffix_end;
     }
-    auto suffix_begin = surface.continuation_end;
-    if (suffix_begin < document.points.size() &&
-        text::is_horizontal_space(document.points[suffix_begin].value)) {
-        while (suffix_begin < document.points.size() &&
-               text::is_horizontal_space(document.points[suffix_begin].value))
-            ++suffix_begin;
-    }
-    auto suffix_end = suffix_begin;
-    while (suffix_end < document.points.size() &&
-           (text::is_letter(document.points[suffix_end].value) ||
-            text::is_combining_mark(document.points[suffix_end].value)))
-        ++suffix_end;
+    const auto suffix = scan_lexical_suffix(document, surface.continuation_end, cursor);
+    const auto suffix_begin = suffix.continuation_begin;
+    const auto suffix_end = suffix.end;
     if (suffix_end > suffix_begin)
         surface.continuation_end = suffix_end;
     else if (suffix_begin < document.points.size() &&
              (document.points[suffix_begin].value == '/' ||
               document.points[suffix_begin].value == '%')) {
-        auto connector_end = suffix_begin + 1;
-        while (connector_end < document.points.size() &&
-               (text::is_letter(document.points[connector_end].value) ||
-                text::is_combining_mark(document.points[connector_end].value) ||
-                text::is_digit(document.points[connector_end].value)))
-            ++connector_end;
+        const auto connector_end = scan_run(document,
+                                            suffix_begin + 1,
+                                            cursor ? &cursor->connector_ends : nullptr,
+                                            [](std::uint32_t value) {
+                                                return text::is_letter(value) ||
+                                                       text::is_combining_mark(value) ||
+                                                       text::is_digit(value);
+                                            });
         if (connector_end > suffix_begin + 1)
             surface.continuation_end = connector_end;
     }
@@ -319,11 +355,11 @@ namespace {
 CandidateSurface scan_candidate_surface_impl(const Utf8Document& document,
                                              std::size_t begin,
                                              CandidateSurfaceKind kind,
-                                             NumericScanCursor* memo) {
+                                             NumericScanCursor* cursor) {
     CandidateSurface candidate;
     candidate.kind = kind;
     candidate.begin = begin;
-    candidate.numeric = scan_numeric_surface_impl(document, begin, kind);
+    candidate.numeric = scan_numeric_surface_impl(document, begin, kind, cursor);
     candidate.core_end = candidate.numeric.end;
     candidate.end = candidate.numeric.continuation_end;
     if (!candidate.valid())
@@ -331,9 +367,9 @@ CandidateSurface scan_candidate_surface_impl(const Utf8Document& document,
 
     const auto combining_probe =
         std::max(candidate.end,
-                 scan_candidate_continuation_impl(document, candidate.numeric.end, kind, memo));
-    if (memo) {
-        candidate.has_combining = memo->has_combining(candidate.numeric.end, combining_probe);
+                 scan_candidate_continuation_impl(document, candidate.numeric.end, kind, cursor));
+    if (cursor) {
+        candidate.has_combining = cursor->has_combining(candidate.numeric.end, combining_probe);
     } else {
         candidate.has_combining = std::any_of(
             document.points.begin() + static_cast<std::ptrdiff_t>(candidate.numeric.end),
@@ -345,7 +381,7 @@ CandidateSurface scan_candidate_surface_impl(const Utf8Document& document,
     // here so technical and malformed admission share the same boundary.
     if (candidate.numeric.exponent != ExponentState::None &&
         kind != CandidateSurfaceKind::SignedColon)
-        candidate.end = scan_numeric_continuation_points(document, candidate.end, false);
+        candidate.end = scan_numeric_continuation_points(document, candidate.end, false, cursor);
     return candidate;
 }
 
@@ -495,16 +531,19 @@ std::size_t scan_candidate_continuation_impl(const Utf8Document& document,
 
 } // namespace
 
-NumericSurfaceRange scan_lexical_suffix(const Utf8Document& document, const std::size_t begin) {
+NumericSurfaceRange scan_lexical_suffix(const Utf8Document& document,
+                                        const std::size_t begin,
+                                        NumericScanCursor* cursor) {
+    if (cursor)
+        cursor->check(document);
     NumericSurfaceRange result{begin, begin, begin};
-    while (result.continuation_begin < document.points.size() &&
-           text::is_horizontal_space(document.points[result.continuation_begin].value))
-        ++result.continuation_begin;
-    result.end = result.continuation_begin;
-    while (result.end < document.points.size() &&
-           (text::is_letter(document.points[result.end].value) ||
-            text::is_combining_mark(document.points[result.end].value)))
-        ++result.end;
+    // Whitespace and lexical runs are disjoint, so a non-empty run's first
+    // codepoint identifies its grammar even when queries are interleaved.
+    auto* const ends = cursor ? &cursor->lexical_ends : nullptr;
+    result.continuation_begin = scan_run(document, begin, ends, text::is_horizontal_space);
+    result.end = scan_run(document, result.continuation_begin, ends, [](std::uint32_t value) {
+        return text::is_letter(value) || text::is_combining_mark(value);
+    });
     return result;
 }
 
@@ -999,6 +1038,7 @@ CardinalSourceIndex build_cardinal_source_index(const MappedText& text) {
 NumericSurfaceIndex build_numeric_surface_index(const Utf8Document& document) {
     NumericSurfaceIndex index;
     const auto& points = document.points;
+    std::optional<NumericScanCursor> cursor;
     for (std::size_t point = 0; point < points.size(); ++point) {
         if (!is_numeric_surface_start(document, point))
             continue;
@@ -1007,17 +1047,20 @@ NumericSurfaceIndex build_numeric_surface_index(const Utf8Document& document) {
             point = std::max(point, numeric.end == 0 ? point : numeric.end - 1);
             continue;
         }
+        if (!cursor)
+            cursor.emplace(document);
         const auto candidate =
-            scan_candidate_surface(document, point, CandidateSurfaceKind::Technical);
+            scan_candidate_surface(document, point, CandidateSurfaceKind::Technical, &*cursor);
         index.ranges.push_back({point, point + 1, candidate.end});
         point = std::max(point, candidate.end - 1);
     }
     return index;
 }
 
-std::size_t scan_numeric_continuation_points(const Utf8Document& document,
-                                             std::size_t start,
-                                             bool consume_lexical_suffix) {
+namespace {
+
+std::size_t
+scan_numeric_tokens(const Utf8Document& document, std::size_t start, bool consume_lexical_suffix) {
     const auto& points = document.points;
     std::size_t continuation_end = start;
     while (continuation_end < points.size()) {
@@ -1075,6 +1118,21 @@ std::size_t scan_numeric_continuation_points(const Utf8Document& document,
         continuation_end = token_end;
     }
     return continuation_end;
+}
+
+} // namespace
+
+std::size_t scan_numeric_continuation_points(const Utf8Document& document,
+                                             std::size_t start,
+                                             bool consume_lexical_suffix,
+                                             NumericScanCursor* cursor) {
+    if (!cursor)
+        return scan_numeric_tokens(document, start, consume_lexical_suffix);
+    cursor->check(document);
+    auto& ends = consume_lexical_suffix ? cursor->numeric_lexical_ends : cursor->numeric_ends;
+    return scan_endpoint(document, start, &ends, [&](std::size_t begin) {
+        return scan_numeric_tokens(document, begin, consume_lexical_suffix);
+    });
 }
 
 } // namespace tts_front::detail

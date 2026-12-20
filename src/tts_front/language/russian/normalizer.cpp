@@ -479,6 +479,7 @@ void normalize_bounded_nouns(MappedText& text,
     const auto cardinal_sources =
         build_cardinal_source_index(technical::restore(text, protected_spans));
     std::vector<SourceEdit> edits;
+    NumericScanCursor cursor(document);
     for (std::size_t point = 0; point < document.points.size(); ++point) {
         if (!is_numeric_surface_start(document, point))
             continue;
@@ -489,7 +490,7 @@ void normalize_bounded_nouns(MappedText& text,
             continue;
 
         const auto candidate =
-            scan_candidate_surface(document, point, CandidateSurfaceKind::Contextual);
+            scan_candidate_surface(document, point, CandidateSurfaceKind::Contextual, &cursor);
         if (!candidate.valid() || candidate.numeric.exponent != ExponentState::None)
             continue;
         const auto candidate_point = point;

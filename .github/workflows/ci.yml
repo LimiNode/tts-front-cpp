@@ -36,6 +36,10 @@ jobs:
         run: ./.build/benchmark/tts_front_benchmark --technical-scan-scaling
       - name: Run Russian typed-admission scaling gate
         run: ./.build/benchmark/tts_front_benchmark --russian-typed-scaling
+      - name: Build full-pipeline numeric suffix gate
+        run: cmake --build .build/benchmark --target tts_front_numeric_suffix_benchmark --parallel
+      - name: Run full-pipeline numeric suffix scaling gate
+        run: ./.build/benchmark/tts_front_numeric_suffix_benchmark
       - name: Run signed-colon admission scaling gate
         run: ./.build/benchmark/tts_front_benchmark --signed-colon-scaling
   linux:
