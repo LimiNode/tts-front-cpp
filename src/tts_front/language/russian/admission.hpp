@@ -2,6 +2,7 @@
 
 #include "tts_front/core/candidate_types.hpp"
 #include "tts_front/core/normalization_support.hpp"
+#include "tts_front/core/numeric_scanner.hpp"
 #include "tts_front/normalization/admission.hpp"
 
 #include <optional>

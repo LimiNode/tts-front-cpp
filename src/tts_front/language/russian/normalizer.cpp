@@ -236,23 +236,25 @@ void protect_leading_zero_years(MappedText& text,
                                 protected_spans,
                                 edits);
     }
-    NumericScanCursor cursor(document);
+    std::optional<AdmissionCursor> cursor;
     for (std::size_t point = 0; point < document.points.size(); ++point) {
         if (!is_numeric_surface_start(document, point))
             continue;
 
-        const auto candidate =
-            scan_candidate_surface(document, point, CandidateSurfaceKind::Contextual, &cursor);
-        if (!candidate.valid() ||
-            candidate.numeric.digits_end - candidate.numeric.digits_begin != 4 ||
-            document.points[candidate.numeric.digits_begin].value != '0')
+        const auto prefix = scan_numeric_prefix(document, point);
+        if (prefix.digits_end - prefix.digits_begin != 4 ||
+            document.points[prefix.digits_begin].value != '0')
             continue;
 
+        if (!cursor)
+            cursor.emplace(document);
+        const auto candidate =
+            scan_candidate_surface(document, point, CandidateSurfaceKind::Contextual, &*cursor);
         auto admission_candidate = candidate;
         admission_candidate.core_end = candidate.numeric.end;
         admission_candidate.end = candidate.numeric.end;
-        const auto admission =
-            scan_admission(document, admission_candidate, CandidateSurfaceKind::Contextual);
+        const auto admission = scan_admission(
+            document, admission_candidate, CandidateSurfaceKind::Contextual, &*cursor);
         const auto end = std::max(candidate.numeric.end, admission.end);
         if (end <= point)
             continue;
@@ -286,9 +288,11 @@ void protect_typed_continuations(MappedText& text,
     const auto protect_core = [&](const std::size_t begin,
                                   const std::size_t core_end,
                                   const CandidateSurfaceKind kind,
-                                  const bool preserve_core = false) {
+                                  const bool preserve_core = false,
+                                  AdmissionCursor* cursor = nullptr) {
         const auto continuation_begin = codepoint_index_at_or_after(document, core_end);
-        const auto continuation_end = scan_admission(document, continuation_begin, kind).end;
+        const auto continuation_end =
+            scan_admission(document, continuation_begin, kind, cursor).end;
         if (!preserve_core && continuation_end <= continuation_begin)
             return;
         const auto finish = document.span_from_codepoints(0, continuation_end).byte_end;
@@ -320,8 +324,15 @@ void protect_typed_continuations(MappedText& text,
         }
     };
 
-    for (const auto& range : scan_admission_measurements(document))
-        protect_core(range.offset, range.offset + range.length, CandidateSurfaceKind::Unit);
+    const auto protect_typed = [&](const std::vector<SourceRange>& ranges,
+                                   CandidateSurfaceKind kind) {
+        if (ranges.empty())
+            return;
+        AdmissionCursor cursor(document);
+        for (const auto& range : ranges)
+            protect_core(range.offset, range.offset + range.length, kind, false, &cursor);
+    };
+    protect_typed(scan_admission_measurements(document), CandidateSurfaceKind::Unit);
     const auto technical_ranges = technical::scan_protected_ranges(text.text);
     for (const auto& range : scan_unsupported_currency(document)) {
         const auto end = range.offset + range.length;
@@ -345,8 +356,7 @@ void protect_typed_continuations(MappedText& text,
                                 protected_spans,
                                 edits);
     }
-    for (const auto& range : scan_admission_currencies(document))
-        protect_core(range.offset, range.offset + range.length, CandidateSurfaceKind::Currency);
+    protect_typed(scan_admission_currencies(document), CandidateSurfaceKind::Currency);
     protect_matches(patterns().year_locative_context, CandidateSurfaceKind::Contextual, 3, true);
     protect_matches(patterns().year_accusative_context, CandidateSurfaceKind::Contextual, 3, true);
 

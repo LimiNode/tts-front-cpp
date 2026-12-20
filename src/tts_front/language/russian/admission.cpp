@@ -517,11 +517,16 @@ std::vector<SourceRange> scan_unsupported_currency_cores(const Utf8Document& doc
 
 std::vector<SourceRange> scan_unsupported_currency(const Utf8Document& document) {
     std::vector<SourceRange> ranges;
-    for (const auto& core : scan_unsupported_currency_cores(document)) {
+    const auto cores = scan_unsupported_currency_cores(document);
+    if (cores.empty())
+        return ranges;
+    AdmissionCursor cursor(document);
+    for (const auto& core : cores) {
         const auto continuation_begin =
             codepoint_index_at_or_after(document, core.offset + core.length);
         const auto end =
-            scan_admission(document, continuation_begin, CandidateSurfaceKind::Currency).end;
+            scan_admission(document, continuation_begin, CandidateSurfaceKind::Currency, &cursor)
+                .end;
         const auto finish = document.span_from_codepoints(0, end).byte_end;
         if (!ranges.empty() && core.offset < ranges.back().offset + ranges.back().length)
             ranges.back().length = std::max(ranges.back().offset + ranges.back().length, finish) -

@@ -4,7 +4,9 @@
 #include "tts_front/core/mapped_text.hpp"
 #include "tts_front/core/utf8_document.hpp"
 
+#include <limits>
 #include <optional>
+#include <utility>
 
 namespace tts_front::detail {
 
@@ -13,17 +15,39 @@ NumericSurfaceIndex build_numeric_surface_index(const Utf8Document& document);
 // Reads only an optional sign and contiguous digits, without walking a tail.
 NumericSurface scan_numeric_prefix(const Utf8Document& document, std::size_t begin);
 
-// Reuse suffix endpoints for overlapping queries in one immutable document and
-// surface kind. Nested numeric starts are still classified independently.
+// One immutable document and surface kind per pass. The candidate and
+// language-core admission grammars must not share their final tail outcomes.
 struct NumericScanCursor {
     explicit NumericScanCursor(const Utf8Document& document);
     bool has_combining(std::size_t begin, std::size_t end) const;
+    void check(const Utf8Document& document, CandidateSurfaceKind kind);
 
+    static constexpr auto uncomputed = std::numeric_limits<std::size_t>::max();
     std::size_t invalid_begin = 0;
     std::size_t invalid_end = 0;
     std::optional<NumericSurfaceRange> lexical_suffix;
     std::vector<std::size_t> continuations;
     std::vector<std::size_t> combining;
+
+  private:
+    const Utf8Document* source;
+    std::optional<CandidateSurfaceKind> surface_kind;
+};
+
+struct AdmissionCursor : NumericScanCursor {
+    using NumericScanCursor::NumericScanCursor;
+    enum class Grammar { LanguageCore, Candidate };
+    struct Tail {
+        std::size_t end = uncomputed;
+        AdmissionOutcome outcome = AdmissionOutcome::None;
+    };
+    bool reuse_tail(AdmissionResult& result, Grammar grammar);
+    void finish_tail(std::size_t point);
+    std::vector<std::pair<std::size_t, AdmissionOutcome>> path;
+
+  private:
+    std::optional<Grammar> grammar;
+    std::vector<Tail> tails;
 };
 
 CandidateSurface scan_candidate_surface(const Utf8Document& document,
@@ -82,13 +106,16 @@ std::size_t scan_spaced_numeric_continuation(const Utf8Document& document,
 // numeric tokens and records which continuation class extended the core.
 AdmissionResult scan_admission(const Utf8Document& document,
                                const CandidateSurface& candidate,
-                               CandidateSurfaceKind kind);
+                               CandidateSurfaceKind kind,
+                               AdmissionCursor* cursor = nullptr);
 
 // Returns the admission result for a language-owned typed core. The matcher
 // supplies the first codepoint after the core; the shared scanner owns all
 // attached/spaced continuation rules and reports the typed outcome.
-AdmissionResult
-scan_admission(const Utf8Document& document, std::size_t begin, CandidateSurfaceKind kind);
+AdmissionResult scan_admission(const Utf8Document& document,
+                               std::size_t begin,
+                               CandidateSurfaceKind kind,
+                               AdmissionCursor* cursor = nullptr);
 
 // Returns whether `begin` is the first codepoint of a signed or unsigned
 // numeric surface. Language and mixed-mode passes use this admission endpoint

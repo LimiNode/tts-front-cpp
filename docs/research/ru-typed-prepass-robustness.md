@@ -97,6 +97,41 @@ This is bounded evidence, not a proof of equivalence for all input.
 | R108-07, R108-08 | Keep exact text and empty warnings on long protected version, with a 30-second CTest timeout. | Dedicated long-input test, plus genuinely mixed technical controls in four modes. |
 | C05 | Restore legacy ASCII whitespace before the currency suffix; grouping still requires one space or tab per group. | Independent ranges, public results in both cleanup modes, and direct `2\n₽` preservation with warning `0:5` when cleanup is disabled. |
 
+## Currency-chain corrective (review of 7c0afcc)
+
+Discovery was linear, but each raw core could expand the same long tail again.
+The neutral scanner now shares attached endpoints and completed admission
+outcomes within one document, kind and grammar. It separates typed-core tails
+from candidate-surface tails and never reuses a plain continuation outcome
+when the original dollar prefix changes the stopping rule. Debug checks guard
+these lifetimes. No nested start is skipped: in `+1руб+2 руб./4` raw ranges
+`0:8` and `8:10` yield `0:20`. The second core reaches beyond the first.
+The year pass asks the existing prefix scanner whether it needs a full surface.
+Mixed discovery and combining admission share surfaces and mark positions;
+otherwise a preserved chain would be visited again in the Russian pass.
+
+Run `tts_front_benchmark --russian-typed-scaling` on a Release build with
+benchmarks enabled. GCC 14.2 Windows, 500–8,000 repetitions, median of three
+samples, fitted growth per doubling, unchanged 3.25× limit:
+
+| Workload | 7c0afcc | Corrective | Corrective at 8,000 |
+| --- | ---: | ---: | ---: |
+| Raw `+1руб` | 2.10× | 2.41× | 2.51 ms |
+| Expanded | 4.01× | 2.11× | 3.25 ms |
+| Public RU | 3.62× | 2.03× | 81.4 ms |
+| Public SegmentCandidates | — | 1.98× | 363 ms |
+| Public RU `1кг/…/1кг` | — | 2.04× | — |
+
+All 19 workloads passed. In addition to the prior parity suite, 280
+connector/amount pairs compare cached and uncached admission at every
+codepoint (unit, currency and contextual kinds). Debug and Release CTest
+passed 41/41 each. The 22,888-call comparison still has the digest above.
+The #109 public harness at `c89be25` (39,560 calls), the independent review
+matrix (66,640), growing tails (384) and signed neighbors (10,880) were
+byte-identical to both reviewed builds. These are compatibility checks,
+not approval of partial grouped-currency reading or overlapping warnings;
+those ownership changes belong to a separate behavior PR.
+
 ## Open status
 
 F-01 remains **STILL_OPEN**. The next language-owned slice must address the

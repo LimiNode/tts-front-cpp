@@ -2,24 +2,12 @@
 #include "tts_front/core/text/codepoint_classification.hpp"
 
 #include <algorithm>
-#include <limits>
+#include <cassert>
 #include <utility>
 
 namespace tts_front::detail {
 
 namespace {
-
-// Admission adds typed tail outcomes to the same neutral suffix cache.
-struct AdmissionMemo : NumericScanCursor {
-    static constexpr auto uncomputed = std::numeric_limits<std::size_t>::max();
-    struct Tail {
-        std::size_t end = uncomputed;
-        AdmissionOutcome outcome = AdmissionOutcome::None;
-    };
-    explicit AdmissionMemo(const Utf8Document& document)
-        : NumericScanCursor(document), tails(document.points.size() + 1) {}
-    std::vector<Tail> tails;
-};
 
 std::size_t scan_candidate_continuation_impl(const Utf8Document& document,
                                              std::size_t begin,
@@ -121,7 +109,7 @@ AdmissionOutcome classify_admission_step(const Utf8Document& document,
 std::size_t scan_punctuated_continuation(const Utf8Document& document,
                                          const std::size_t begin,
                                          const CandidateSurfaceKind kind,
-                                         AdmissionMemo* memo) {
+                                         AdmissionCursor* memo) {
     const auto& points = document.points;
     auto punctuation = begin;
     while (punctuation < points.size() &&
@@ -153,8 +141,34 @@ std::size_t scan_punctuated_continuation(const Utf8Document& document,
 
 } // namespace
 
+bool AdmissionCursor::reuse_tail(AdmissionResult& result, Grammar requested) {
+    if (tails.empty()) {
+        grammar = requested;
+        tails.resize(continuations.size());
+    }
+    assert(grammar == requested);
+    const auto& suffix = tails[result.end];
+    if (suffix.end == uncomputed)
+        return false;
+    result.outcome = merge_admission_outcome(result.outcome, suffix.outcome);
+    finish_tail(result.end);
+    result.end = suffix.end;
+    return true;
+}
+
+void AdmissionCursor::finish_tail(const std::size_t point) {
+    if (tails[point].end == uncomputed)
+        tails[point] = {point, AdmissionOutcome::None};
+    auto suffix = tails[point];
+    for (auto step = path.rbegin(); step != path.rend(); ++step) {
+        suffix.outcome = merge_admission_outcome(step->second, suffix.outcome);
+        tails[step->first] = suffix;
+    }
+    path.clear();
+}
+
 NumericScanCursor::NumericScanCursor(const Utf8Document& document)
-    : continuations(document.points.size() + 1, std::numeric_limits<std::size_t>::max()) {
+    : continuations(document.points.size() + 1, uncomputed), source(&document) {
     for (std::size_t point = 0; point < document.points.size(); ++point)
         if (text::is_combining_mark(document.points[point].value))
             combining.push_back(point);
@@ -163,6 +177,13 @@ NumericScanCursor::NumericScanCursor(const Utf8Document& document)
 bool NumericScanCursor::has_combining(const std::size_t begin, const std::size_t end) const {
     const auto mark = std::lower_bound(combining.begin(), combining.end(), begin);
     return mark != combining.end() && *mark < end;
+}
+
+void NumericScanCursor::check(const Utf8Document& document, const CandidateSurfaceKind kind) {
+    assert(source == &document);
+    assert(!surface_kind || *surface_kind == kind);
+    surface_kind = kind;
+    (void)document;
 }
 
 NumericSurface scan_numeric_prefix(const Utf8Document& document, std::size_t begin) {
@@ -333,6 +354,8 @@ CandidateSurface scan_candidate_surface(const Utf8Document& document,
                                         std::size_t begin,
                                         CandidateSurfaceKind kind,
                                         NumericScanCursor* cursor) {
+    if (cursor)
+        cursor->check(document, kind);
     return scan_candidate_surface_impl(document, begin, kind, cursor);
 }
 
@@ -340,6 +363,8 @@ std::size_t scan_candidate_continuation(const Utf8Document& document,
                                         std::size_t begin,
                                         CandidateSurfaceKind kind,
                                         NumericScanCursor* cursor) {
+    if (cursor)
+        cursor->check(document, kind);
     return scan_candidate_continuation_impl(document, begin, kind, cursor);
 }
 
@@ -365,7 +390,7 @@ std::size_t scan_candidate_continuation_impl(const Utf8Document& document,
              (text::is_letter(points[begin - 1].value) || points[begin - 1].value == '_'));
         if (memo && cacheable) {
             const auto cached = memo->continuations[end];
-            if (cached != AdmissionMemo::uncomputed) {
+            if (cached != NumericScanCursor::uncomputed) {
                 end = cached;
                 break;
             }
@@ -573,7 +598,7 @@ namespace {
 std::size_t scan_spaced_numeric_continuation_impl(const Utf8Document& document,
                                                   std::size_t begin,
                                                   CandidateSurfaceKind kind,
-                                                  AdmissionMemo* memo) {
+                                                  AdmissionCursor* memo) {
     const auto& points = document.points;
     auto connector = begin;
     const auto connector_start = connector;
@@ -633,14 +658,22 @@ std::size_t scan_spaced_numeric_continuation(const Utf8Document& document,
     return scan_spaced_numeric_continuation_impl(document, begin, kind, nullptr);
 }
 
-AdmissionResult scan_admission(const Utf8Document& document,
-                               const std::size_t begin,
-                               const CandidateSurfaceKind kind) {
+namespace {
+
+AdmissionResult scan_typed_admission(const Utf8Document& document,
+                                     const std::size_t begin,
+                                     const CandidateSurfaceKind kind,
+                                     AdmissionCursor* memo) {
     auto end = begin;
     AdmissionResult result{kind, begin, begin, begin, AdmissionOutcome::None};
     const bool dollar_prefixed_currency =
         kind == CandidateSurfaceKind::Currency && has_dollar_prefix(document, begin);
+    // A dollar prefix affects the stop rule at *later* spaced dollar signs.
+    // Such calls can reuse attached scans but not an unprefixed admission tail.
+    auto* const trail = dollar_prefixed_currency ? nullptr : memo;
     for (;;) {
+        if (trail && trail->reuse_tail(result, AdmissionCursor::Grammar::LanguageCore))
+            return result;
         if (kind != CandidateSurfaceKind::Date && end < document.points.size() &&
             text::is_horizontal_space(document.points[end].value)) {
             auto connector = end;
@@ -660,22 +693,25 @@ AdmissionResult scan_admission(const Utf8Document& document,
                 text::is_range_connector(document.points[connector].value))
                 break;
         }
-        const auto attached = scan_candidate_continuation(document, end, kind);
-        const auto spaced = scan_spaced_numeric_continuation(document, end, kind);
+        const auto start = end;
+        const auto attached = scan_candidate_continuation_impl(document, end, kind, memo);
+        const auto spaced = scan_spaced_numeric_continuation_impl(document, end, kind, memo);
         const auto next = std::max(attached, spaced);
         const auto step = classify_admission_step(document, end, attached, spaced, 0);
         if (!record_admission_step(result, end, next, step))
             break;
+        if (trail)
+            trail->path.emplace_back(start, step);
     }
+    if (trail)
+        trail->finish_tail(end);
     return result;
 }
-
-namespace {
 
 AdmissionResult scan_admission_impl(const Utf8Document& document,
                                     const CandidateSurface& candidate,
                                     CandidateSurfaceKind kind,
-                                    AdmissionMemo* memo) {
+                                    AdmissionCursor* memo) {
     if (!candidate.valid())
         return {kind, candidate.begin, candidate.begin, candidate.begin, AdmissionOutcome::None};
 
@@ -728,16 +764,10 @@ AdmissionResult scan_admission_impl(const Utf8Document& document,
             record_admission_step(result, end, suffix + 1, outcome);
         }
     }
-    std::vector<std::pair<std::size_t, AdmissionOutcome>> pending;
-    AdmissionMemo::Tail suffix;
     for (;;) {
         const auto start = end;
-        if (memo && memo->tails[end].end != AdmissionMemo::uncomputed) {
-            suffix = memo->tails[end];
-            result.outcome = merge_admission_outcome(result.outcome, suffix.outcome);
-            result.end = suffix.end;
-            break;
-        }
+        if (memo && memo->reuse_tail(result, AdmissionCursor::Grammar::Candidate))
+            return result;
         if (kind == CandidateSurfaceKind::SignedColon) {
             // Decimal/time continuations are admitted before a lexical noun
             // (for example `-2.5 задачи`). The numeric surface scanner stops
@@ -798,31 +828,35 @@ AdmissionResult scan_admission_impl(const Utf8Document& document,
                 }
             }
         }
-        if (!record_admission_step(result, end, next, step)) {
-            suffix = {end, AdmissionOutcome::None};
-            if (memo)
-                memo->tails[end] = suffix;
+        if (!record_admission_step(result, end, next, step))
             break;
-        }
         if (memo)
-            pending.emplace_back(
+            memo->path.emplace_back(
                 start, step == AdmissionOutcome::None ? AdmissionOutcome::Compound : step);
     }
-    if (memo) {
-        for (auto point = pending.rbegin(); point != pending.rend(); ++point) {
-            suffix.outcome = merge_admission_outcome(point->second, suffix.outcome);
-            memo->tails[point->first] = suffix;
-        }
-    }
+    if (memo)
+        memo->finish_tail(end);
     return result;
 }
 
 } // namespace
 
 AdmissionResult scan_admission(const Utf8Document& document,
+                               const std::size_t begin,
+                               const CandidateSurfaceKind kind,
+                               AdmissionCursor* cursor) {
+    if (cursor)
+        cursor->check(document, kind);
+    return scan_typed_admission(document, begin, kind, cursor);
+}
+
+AdmissionResult scan_admission(const Utf8Document& document,
                                const CandidateSurface& candidate,
-                               CandidateSurfaceKind kind) {
-    return scan_admission_impl(document, candidate, kind, nullptr);
+                               CandidateSurfaceKind kind,
+                               AdmissionCursor* cursor) {
+    if (cursor)
+        cursor->check(document, kind);
+    return scan_admission_impl(document, candidate, kind, cursor);
 }
 
 bool NumericSurfaceIndex::contains(std::size_t point) const {
@@ -847,7 +881,7 @@ namespace {
 
 bool is_independent_cardinal_candidate_impl(const Utf8Document& document,
                                             const CandidateSurface& candidate,
-                                            AdmissionMemo* memo) {
+                                            AdmissionCursor* memo) {
     const auto& numeric = candidate.numeric;
     if (!candidate.valid() || numeric.exponent != ExponentState::None ||
         numeric.malformed_combining || numeric.sign == NumericSign::Plus ||
@@ -937,7 +971,7 @@ CardinalSourceIndex build_cardinal_source_index(const MappedText& text) {
     const Utf8Document document(text.text);
     if (!document.valid)
         return index;
-    AdmissionMemo memo(document);
+    AdmissionCursor memo(document);
     for (std::size_t point = 0; point < document.points.size(); ++point) {
         if (!is_numeric_surface_start(document, point))
             continue;

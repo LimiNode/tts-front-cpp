@@ -502,6 +502,7 @@ bool benchmark_russian_typed_scaling() {
     constexpr auto mixed_number_begin = std::string_view{"Report: "}.size();
     constexpr std::string_view mixed_candidate = "2 кгx";
     constexpr std::string_view measurement = "2 кг";
+    constexpr std::string_view currency_block = "+1руб";
     constexpr std::string_view exponent_suffix = " 2 кг; 2 руб.; +2 руб.";
     constexpr std::string_view bounded_exponent = "1e+x; текст. стоп! ";
     const TextFrontend frontend;
@@ -520,7 +521,11 @@ bool benchmark_russian_typed_scaling() {
     };
     const auto sample = [&](const std::string_view load, const unsigned int size) {
         std::string input, expected;
-        if (load.substr(0, 6) == "groups") {
+        if (load.substr(0, 14) == "currency-chain") {
+            input = repeat(currency_block, size);
+        } else if (load == "unit-chain-public") {
+            input = repeat("1кг/", size - 1) + "1кг";
+        } else if (load.substr(0, 6) == "groups") {
             input = "1" + repeat(" 001", size);
             if (load == "groups-embedded")
                 input += " ₽";
@@ -556,6 +561,18 @@ bool benchmark_russian_typed_scaling() {
 
         const Utf8Document document(input);
         const auto run = [&] {
+            if (load == "currency-chain-raw") {
+                const auto ranges = scan_unsupported_currency_cores(document);
+                if (ranges.size() != size)
+                    return false;
+                for (std::size_t n = 0; n != ranges.size(); ++n)
+                    if (ranges[n].offset != n * currency_block.size() ||
+                        ranges[n].length != currency_block.size())
+                        return false;
+                return true;
+            }
+            if (load == "currency-chain-expanded")
+                return one_range(scan_unsupported_currency(document), 0, input.size());
             if (load.substr(0, 6) == "groups") {
                 const auto ranges = scan_unsupported_currency(document);
                 if (load == "groups-embedded") {
@@ -625,14 +642,28 @@ bool benchmark_russian_typed_scaling() {
             }
 
             TextFrontendOptions options;
-            options.language = load == "mixed-public" ? Language::Auto : Language::Russian;
-            if (load == "mixed-public")
+            options.language = Language::Russian;
+            if (load == "mixed-public" || load == "currency-chain-segment") {
+                options.language = Language::Auto;
                 options.mixed_language_policy = MixedLanguagePolicy::SegmentCandidates;
+            }
             const auto result = frontend.process(input, options);
             const auto& text = load == "genitive-public" ? expected : input;
             if (result.original_text != input || result.normalized_text != text ||
                 result.pronunciation_text != text)
                 return false;
+            if (load == "currency-chain-public" || load == "unit-chain-public" ||
+                load == "currency-chain-segment") {
+                if (result.warnings.size() != 1)
+                    return false;
+                const auto& warning = result.warnings.front();
+                return warning.code == WarningCode::UnresolvedNumber && warning.offset == 0 &&
+                       warning.length == input.size() &&
+                       warning.message ==
+                           (load == "currency-chain-segment"
+                                ? "Unsupported mixed-language numeric candidate"
+                                : "Unsupported numeric-like candidate preserved verbatim");
+            }
             if (load == "exponents-public") {
                 constexpr auto length = std::string_view{"1e+x; текст"}.size();
                 if (result.warnings.size() != size)
@@ -683,7 +714,12 @@ bool benchmark_russian_typed_scaling() {
         return samples[1];
     };
     bool passed = true;
-    for (const std::string_view load : {"groups",
+    for (const std::string_view load : {"currency-chain-raw",
+                                        "currency-chain-expanded",
+                                        "currency-chain-public",
+                                        "currency-chain-segment",
+                                        "unit-chain-public",
+                                        "groups",
                                         "groups-embedded",
                                         "groups-valid",
                                         "groups-malformed",
