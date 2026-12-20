@@ -31,7 +31,8 @@ struct Check {
                     const std::string& expected,
                     std::vector<Diagnostic> warnings,
                     bool ambiguous = false,
-                    std::string_view cleaned = {}) const {
+                    std::string_view cleaned = {},
+                    std::string_view pronunciation = {}) const {
         TextFrontendOptions options;
         options.language = mode == Mode::Ru   ? Language::Russian
                            : mode == Mode::En ? Language::English
@@ -41,12 +42,14 @@ struct Check {
         if (ambiguous)
             warnings.insert(warnings.begin(),
                             {0, input.size(), mode == Mode::Segment ? segmented : dominant});
+        bool passed = true;
         for (const bool cleanup : {false, true}) {
             options.cleanup_spacing = cleanup;
             const auto result = frontend.process(input, options);
             const auto target = cleanup && !cleaned.empty() ? cleaned : std::string_view(expected);
+            const auto pronounced = pronunciation.empty() ? target : pronunciation;
             bool ok = result.original_text == input && result.normalized_text == target &&
-                      result.pronunciation_text == target &&
+                      result.pronunciation_text == pronounced &&
                       result.warnings.size() == warnings.size();
             for (std::size_t i = 0; ok && i < warnings.size(); ++i) {
                 const auto& actual = result.warnings[i];
@@ -62,10 +65,10 @@ struct Check {
                           << " pronunciation=" << result.pronunciation_text << '\n';
                 for (const auto& w : result.warnings)
                     std::cerr << w.offset << ':' << w.length << ' ' << w.message << '\n';
-                return false;
+                passed = false;
             }
         }
-        return true;
+        return passed;
     }
 };
 
@@ -231,14 +234,170 @@ bool calendar_and_technical_neighbors(const Check& check) {
            check("OpenAI: план 2,123 ₽; 4", "OpenAI: план 2,123 ₽; four", {{17, 9, mixed}}, true);
 }
 
+// Cases adapted from the independent review of 59437b5. Check warning
+// messages in addition to the review probe's text and byte ranges. The
+// rejected date-tail control already runs in calendar_and_technical_neighbors.
+bool grouped_owner_boundaries(const Check& check) {
+    bool ok = true;
+    if (check.mode == Mode::Segment) {
+        for (const std::string sign : {"−", "+", "-"}) {
+            const auto amount = sign + "2 000 ₽";
+            for (const std::string prefix : {"Тариф,", "Тариф, "}) {
+                const auto input = prefix + amount;
+                ok = check(input, input, {{prefix.size(), amount.size(), mixed}}) && ok;
+            }
+        }
+        ok = check("Тариф:2 001 ₽", "Тариф:2 001 ₽", {{11, 9, mixed}}) && ok;
+    }
+
+    if (check.mode != Mode::Ru) {
+        for (const std::string unit : {" 100 km/h", " 10 km/h", ", 100 km/h"}) {
+            const auto begin = 15 + unit.find_first_of("0123456789");
+            const auto length = 15 + unit.size() - begin;
+            ok = check("January 2, 2024" + unit,
+                       "January second, two thousand twenty four" + unit,
+                       {{begin, length, generic}}) &&
+                 ok;
+        }
+        ok = check("In 2024 100 km/h was the limit.",
+                   "In two thousand twenty four 100 km/h was the limit.",
+                   {{8, 8, generic}}) &&
+             ok;
+        ok = check("In 2024 100 km was the limit.",
+                   "In two thousand twenty four one hundred kilometers was the limit.",
+                   {}) &&
+             ok;
+    }
+
+    if (check.mode == Mode::Segment) {
+        struct ModelUnitCase {
+            const char* prefix;
+            const char* number;
+            const char* reading;
+            const char* spoken_prefix;
+        };
+        const ModelUnitCase examples[] = {
+            {"Видеокарта RTX 4090 ",
+             "256",
+             "two hundred fifty six",
+             "Видеокарта эр ти икс сорок девяносто "},
+            {"Тест CUDA 12 ", "100", "one hundred", "Тест CUDA 12 "},
+            {"Видеокарта RTX-4090 ", "256", "two hundred fifty six", "Видеокарта RTX-4090 "},
+            {"Видеокарта RTX 4090 ", "25", "twenty five", "Видеокарта эр ти икс сорок девяносто "},
+            {"Видеокарта RTX 4090 ",
+             "1000",
+             "one thousand",
+             "Видеокарта эр ти икс сорок девяносто "},
+        };
+        for (const auto& example : examples) {
+            const std::string prefix = example.prefix;
+            const auto unit = std::string(example.reading) + " millimeters";
+            ok = check(prefix + example.number + " mm",
+                       prefix + unit,
+                       {},
+                       true,
+                       {},
+                       example.spoken_prefix + unit) &&
+                 ok;
+        }
+    }
+    if (check.mode == Mode::Ru) {
+        for (const std::string amount : {"100 ₽", "100 000 ₽"}) {
+            const auto input = "RTX 4090 " + amount;
+            ok = check(input,
+                       input,
+                       {{9, amount.size(), generic}},
+                       false,
+                       {},
+                       "эр ти икс сорок девяносто " + amount) &&
+                 ok;
+        }
+    }
+    return ok;
+}
+
+bool grouped_owner_neighbors(const Check& check) {
+    const bool segment = check.mode == Mode::Segment;
+    const bool english = check.mode == Mode::En;
+    const auto message = segment ? mixed : generic;
+    const auto four = english ? "four" : "четыре";
+    const std::string prefix = "Тариф,";
+    for (const std::string sign : {"", "+", "-", "−"}) {
+        const auto plain = sign + "2 ₽";
+        const auto group = sign + "2 000 ₽";
+        if (!check(
+                prefix + plain, prefix + plain, {{11, plain.size(), segment ? boundary : generic}}))
+            return false;
+        for (const std::string tail : {"", "́", "́ слово", "x", "ж", ".", "/4", " / 4"}) {
+            const auto input = prefix + group + tail;
+            const auto length = group.size() + (tail == "́ слово" ? 2
+                                                : tail == "."    ? 0
+                                                                 : tail.size());
+            const bool ambiguous = tail == "x" && (segment || check.mode == Mode::Auto);
+            if (!check(input, input, {{11, length, message}}, ambiguous))
+                return false;
+        }
+        if (!check(prefix + group + "; 4",
+                   prefix + group + "; " + four,
+                   {{11, group.size(), message}}))
+            return false;
+    }
+
+    if (!check("OpenAI:-2 000 ₽; 4",
+               std::string("OpenAI:-2 000 ₽; ") + (check.mode == Mode::Ru ? "четыре" : "four"),
+               {{7, 6, colon}}))
+        return false;
+    for (const std::string dash : {"-", "–"}) {
+        const auto input = "OpenAI:-1 000" + dash + "2 000 kg/4";
+        if (!check(input, input, {{7, 7 + dash.size(), colon}, {15 + dash.size(), 8, generic}}))
+            return false;
+    }
+    for (const std::string separator : {",", ".", ":"}) {
+        const auto input = "OpenAI:-1 000 ₽" + separator + "2 000 kg/4";
+        if (!check(input, input, {{7, 6, colon}, {20, 8, generic}}))
+            return false;
+    }
+
+    if (!english) {
+        for (const std::string dash : {"-", "–", "—", " - ", " – ", " — "}) {
+            const auto range = "1 000" + dash + "2 000 ₽";
+            const auto input = "Цена " + range + "; 4 000 ₽.";
+            if (!check(input, input, {{9, range.size(), message}, {11 + range.size(), 9, message}}))
+                return false;
+        }
+        if (!check("Цена 1 000; 2 000 ₽; 4",
+                   "Цена одна тысяча; 2 000 ₽; четыре",
+                   {{16, 9, message}}) ||
+            !check(
+                "Цена 1 000 -2 000 ₽; 4", "Цена одна тысяча -2 000 ₽; четыре", {{15, 10, message}}))
+            return false;
+    }
+    if (check.mode != Mode::Ru && (!check("January 2, 2024 100 000 km/h",
+                                          "January second, two thousand twenty four 100 000 km/h",
+                                          {{16, 12, generic}}) ||
+                                   !check("February 29, 2023 100 000 km/h",
+                                          "February 29, 2023 100 000 km/h",
+                                          {{0, 17, generic}, {18, 12, generic}})))
+        return false;
+    return !segment ||
+           (check("January 2, 2024 100 кг",
+                  "January second, two thousand twenty four сто килограммов",
+                  {},
+                  true) &&
+            check("Тест CUDA 12 100 000 ₽", "Тест CUDA 12 100 000 ₽", {{17, 11, mixed}}));
+}
+
 } // namespace
 
 int main() {
+    bool ok = true;
     for (const auto mode : {Mode::Ru, Mode::En, Mode::Auto, Mode::Segment}) {
         const Check check{mode, {}};
         if (!order(check) || !money(check) || !intersections(check) ||
             !calendar_and_technical_neighbors(check))
             return 1;
+        ok = grouped_owner_boundaries(check) && ok;
+        ok = grouped_owner_neighbors(check) && ok;
     }
-    return 0;
+    return ok ? 0 : 1;
 }
