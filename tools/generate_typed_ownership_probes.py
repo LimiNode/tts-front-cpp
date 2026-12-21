@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reproduce the two input sets used in the original #110 development report.
+"""Reproduce the supplementary input sets used in #110 review.
 
 Creates ordered hexadecimal UTF-8 input streams for the public-result probe.
 Every row is one input; run the independent public probe in all four modes
@@ -40,10 +40,23 @@ def stress_inputs():
                               for _ in range(12500)))
 
 
+def ownership_inputs():
+    heads = ("Тариф", "Цена", "Test", "RTX 4090", "RTX 12", "CUDA 12", "RTX 1",
+             "OpenAI:-1 000", "OpenAI:−1 000", "OpenAI:+1 000", "OpenAI:-1 000 ₽",
+             "RTX-4090", "http://host/12", "https://x/1", "3,14", "v2.00", "C++",
+             "January 2, 2024", "in 2024", "12:45", "Сумма 4 000")
+    gaps = (" ", ",", ".", ":", ", ", ". ", ": ", "–", "-", " — ", " - ", "; ", ",.", "..")
+    tails = ("4 000 ₽", "+4 000 ₽", "-4 000 ₽", "−4 000 ₽",
+             "2 000 kg/4", "2 000 mm", "256 mm", "1 000 000 ₽")
+    return list(dict.fromkeys(''.join(parts) for parts in product(heads, gaps, tails)))
+
+
 if __name__ == '__main__':
     dest = Path(sys.argv[1])
     dest.mkdir(parents=True, exist_ok=True)
-    for label, inputs, expected in (('extra', extra_inputs(), 1360), ('stress', stress_inputs(), 10768)):
+    for label, inputs, expected in (('extra', extra_inputs(), 1360),
+                                    ('stress', stress_inputs(), 10768),
+                                    ('owners-2352', ownership_inputs(), 2352)):
         assert len(inputs) == len(set(inputs)) == expected
         data = b''.join(text.encode().hex().encode() + b'\n' for text in inputs)
         path = dest / (label + '.hex')

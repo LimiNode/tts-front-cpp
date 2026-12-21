@@ -223,3 +223,58 @@ With LF record endings the supplementary extra JSONL is identical to
 The stress JSONL changes from
 `edcc2af17b2e3c67669d8936bc713563bf55cbe7e64ee17abf7d3a6732eb7533`
 to `045df7d93562dfa9e20332e46f52f71d110eb0ba1c736f3a6c8c66118bfbce1e`.
+
+## Review corrective: R110-01b, R110-04 and R110-05
+
+The grouping scan records both valid groups and malformed extents. A
+head wider than three digits followed by a triple is part of the extent,
+but is not a valid group for formatting. A typed unit or currency core
+within that extent can cause the whole group to be preserved. Calendar
+and technical boundaries still split the scan; recognizing an English
+calendar boundary in RU does not select English as the reading language.
+
+A sign after a comma or colon can start a new grouped extent after a
+label number or currency suffix. A field in an existing decimal or clock
+compound is not a label. If an earlier signed-colon owner stops at the
+head of a group, the scanner recovers the remaining triples and suffix
+without moving the earlier warning. A signed group after that suffix and
+a list separator remains independent, as does a number after `;`.
+
+| Input (SegmentCandidates) | `49c0c58`: normalized/pronunciation | Corrective: normalized/pronunciation; ordered numeric byte spans |
+| --- | --- | --- |
+| `Тариф №2,−2 000 ₽` | `Тариф №два,−два 000 ₽` | `Тариф №два,−2 000 ₽`; `16:12` |
+| `Цена 1234 567 ₽` | `Цена одна тысяча двести тридцать четыре 567 ₽` | Original bytes; `9:12` |
+| `Вес +1234 567 kg` | `Вес +1234 five hundred sixty seven kilograms` | Original bytes; `7:12` |
+| `Price:-1 000 — 1 250 руб.` | `Price:-1 000 — 1 двести пятьдесят рублей` | Original bytes; `6:12`, `19:10` |
+| `Price:-1 000 — 1 250 руб.,−3 000 ₽; 4` | Partial reading of the right-hand amounts | `Price:-1 000 — 1 250 руб.,−3 000 ₽; four`; `6:12`, `19:11`, `31:12` |
+
+The review's public C++ reproducer passes 18/18 (6/18 on `49c0c58`).
+The 108/108 checks are a reconstruction from the published report and
+reproducer; the review's data archive was not available locally. The
+previous 64 and 48 checks, 22 calls at the published stress indices and
+432 additional checks of right-hand grouped operands also pass.
+
+| Public replay vs `49c0c58` | Calls | Changed text | Other fields only |
+| --- | ---: | ---: | ---: |
+| Independent inputs | 66,640 | 396 | 488 |
+| Review neighbors | 94,952 | 8 | 2 |
+| Supplementary extra inputs | 10,880 | 0 | 0 |
+| Stress | 86,144 | 234 | 58 |
+| Growing tails | 384 | 0 | 0 |
+| Signed-colon, calendar and technical neighbors | 18,816 | 174 | 290 |
+| Reconstructed cases and identified stress inputs, all modes and spacing settings | 520 | 172 | 70 |
+
+No replay call gained overlapping or duplicate numeric warnings, invalid
+UTF-8 spans, leaked markers, or a missing warned fragment. The fragment
+check still reports 82 inherited cases. It found 748 calls that now
+preserve the complete input and none that lost complete preservation.
+The separate 39,560-call project stream with dictionary settings is
+identical to `59437b5`; against `49c0c58` it has 224 differences, all in
+fields other than normalized or pronunciation text.
+
+The same generator above now emits `owners-2352.hex` with the exact
+2,352 inputs used in the earlier signed-colon/calendar/technical check
+(18,816 calls, SHA-256
+`57e7a66859303add47fc6922f96471b83476dcca85337cb0179e029067c4eeb7`).
+Replay it with the same public probe as `stress.hex`; the existing two
+input streams are unchanged.
