@@ -509,6 +509,24 @@ bool signed_colon_grouped_ranges(const Check& check) {
                                               true))
         return false;
 
+    for (const std::string number : {"250", "250́,50"}) {
+        const auto suffix = number + " руб.";
+        for (const std::string connector : {"/4", " /4", " # 4"}) {
+            const auto input = "Price:-1 000 — 1 " + suffix + connector;
+            if (!check(input,
+                       input,
+                       {{6, 12, colon}, {19, suffix.size() + connector.size(), generic}},
+                       automatic))
+                return false;
+        }
+        const auto phrase = "Price:-1 000 — 1 " + suffix + " далее ";
+        if (!check(phrase + "4",
+                   phrase + (check.mode == Mode::En ? "four" : "четыре"),
+                   {{6, 12, colon}, {19, suffix.size() - 1, generic}},
+                   automatic))
+            return false;
+    }
+
     return check("OpenAI:-1 000 — plain; 4",
                  std::string("OpenAI:-1 000 — plain; ") + four,
                  {{7, 6, colon}}) &&

@@ -623,7 +623,8 @@ namespace {
 
 std::size_t scan_currency_numeric_end(const Utf8Document& document,
                                       std::size_t numeric_begin,
-                                      const std::size_t limit) {
+                                      const std::size_t limit,
+                                      const bool retain_combining = false) {
     const auto& points = document.points;
     if (numeric_begin < limit &&
         (points[numeric_begin].value == '+' || points[numeric_begin].value == '-' ||
@@ -634,9 +635,16 @@ std::size_t scan_currency_numeric_end(const Utf8Document& document,
         ++numeric_begin;
     if (numeric_begin == digits_begin)
         return digits_begin;
-    while (numeric_begin + 1 < limit &&
-           (points[numeric_begin].value == ',' || points[numeric_begin].value == '.') &&
-           text::is_digit(points[numeric_begin + 1].value)) {
+    for (;;) {
+        // A combining mark can invalidate the reading without ending a
+        // rejected decimal, e.g. `250́,50 руб.`.
+        while (retain_combining && numeric_begin < limit &&
+               text::is_combining_mark(points[numeric_begin].value))
+            ++numeric_begin;
+        if (numeric_begin + 1 >= limit ||
+            (points[numeric_begin].value != ',' && points[numeric_begin].value != '.') ||
+            !text::is_digit(points[numeric_begin + 1].value))
+            break;
         ++numeric_begin;
         while (numeric_begin < limit && text::is_digit(points[numeric_begin].value))
             ++numeric_begin;
@@ -701,14 +709,16 @@ bool grouped_number_start(const Utf8Document& document,
 
 std::size_t scan_grouped_component(const Utf8Document& document,
                                    const std::size_t digits_end,
-                                   const std::size_t limit) {
+                                   const std::size_t limit,
+                                   const bool retain_combining = false) {
     if (digits_end > limit)
         return digits_end;
     const auto grouped = scan_grouped_digits_end(document, digits_end, limit);
     // Include a malformed decimal tail on the last triple, which can
     // contain the only anchor that caused the entire group to be rejected.
-    return grouped == digits_end ? grouped
-                                 : scan_currency_numeric_end(document, grouped - 3, limit);
+    return grouped == digits_end
+               ? grouped
+               : scan_currency_numeric_end(document, grouped - 3, limit, retain_combining);
 }
 
 std::size_t scan_grouped_range_tail(const Utf8Document& document,
@@ -823,7 +833,7 @@ std::optional<NumericSurfaceRange> scan_signed_colon_grouped_remainder(
             (points[head - 1].value != '-' && !text::is_range_connector(points[head - 1].value)))
             return std::nullopt;
     }
-    const auto grouped = scan_grouped_component(document, owned_end, points.size());
+    const auto grouped = scan_grouped_component(document, owned_end, points.size(), true);
     if (grouped == owned_end)
         return std::nullopt;
     auto begin = owned_end;
@@ -850,7 +860,15 @@ std::optional<NumericSurfaceRange> scan_signed_colon_grouped_remainder(
         if (next.valid() && next.sign != NumericSign::None)
             return NumericSurfaceRange{begin, grouped, separator};
     }
-    const auto end = scan_admission(document, core_end, CandidateSurfaceKind::SignedColon).end;
+    const auto kind = CandidateSurfaceKind::SignedColon;
+    auto end = scan_admission(document, core_end, kind).end;
+    // A dot before a real continuation is part of the rejected suffix;
+    // a sentence-final dot or one before an ordinary word is not.
+    if (separator > core_end) {
+        const auto continued = scan_admission(document, separator, kind).end;
+        if (continued > separator)
+            end = std::max(end, continued);
+    }
     return NumericSurfaceRange{begin, grouped, end};
 }
 
