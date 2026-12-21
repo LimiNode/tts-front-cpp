@@ -103,10 +103,18 @@ std::size_t scan_currency_numeric_end(const Utf8Document& document, std::size_t 
 // Continue a digit run across horizontal whitespace and exact triples.
 std::size_t scan_grouped_digits_end(const Utf8Document& document, std::size_t digits_end);
 
-// Ordered, disjoint byte ranges. Recognized owners end one scan and start
-// another; a number after an owner can still start a complete group.
+// Ordered, disjoint grouping extents. A recognized owner ends one scan and
+// starts another. An overwide head still belongs to the rejection extent;
+// recording that extent does not make it valid for formatting.
 std::vector<SourceRange> scan_grouped_numeric_ranges(const Utf8Document& document,
-                                                     const SourceRangeIndex& barriers);
+                                                     const SourceRangeIndex& barriers,
+                                                     SourceRangeIndex* malformed = nullptr);
+
+// Signed-colon admission can end after an overwide head or after the
+// head of a dash-linked operand. Recover the uncovered triples and their
+// suffix without moving the preceding owner's span.
+std::optional<NumericSurfaceRange> scan_signed_colon_grouped_remainder(
+    const Utf8Document& document, const CandidateSurface& candidate, std::size_t owned_end);
 
 // Extends a numeric candidate across a connector separated from the next
 // numeric token by horizontal whitespace.  This is deliberately limited to

@@ -5,6 +5,7 @@
 
 namespace tts_front::detail::english {
 
+void collect_calendar_grouping_barriers(const MappedText& text, TypedCandidates& candidates);
 void collect_typed_rejections(const MappedText& text, TypedCandidates& candidates);
 
 MappedText

@@ -264,7 +264,8 @@ void collect_typed_continuations(const MappedText& text,
                                  const Utf8Document& document,
                                  const std::vector<SourceRange>& technical_ranges,
                                  WarningSink& warnings,
-                                 SourceRangeIndex& rejected) {
+                                 TypedCandidates& candidates) {
+    auto& rejected = candidates.rejected;
     const auto protect_core = [&](const std::size_t begin,
                                   const std::size_t core_end,
                                   const CandidateSurfaceKind kind,
@@ -273,8 +274,11 @@ void collect_typed_continuations(const MappedText& text,
         const auto continuation_begin = codepoint_index_at_or_after(document, core_end);
         const auto continuation_end =
             scan_admission(document, continuation_begin, kind, cursor).end;
-        if (!preserve_core && continuation_end <= continuation_begin)
+        if (!preserve_core && continuation_end <= continuation_begin) {
+            if (kind == CandidateSurfaceKind::Unit || kind == CandidateSurfaceKind::Currency)
+                candidates.typed_cores.push_back({begin, core_end - begin});
             return;
+        }
         const auto finish = document.span_from_codepoints(0, continuation_end).byte_end;
         rejected.insert({begin, finish - begin});
     };
@@ -611,7 +615,7 @@ void collect_typed_rejections(const MappedText& text,
         }
     }
     collect_leading_zero_years(text, document, technical_ranges, candidates.rejected);
-    collect_typed_continuations(text, document, technical_ranges, warnings, candidates.rejected);
+    collect_typed_continuations(text, document, technical_ranges, warnings, candidates);
 }
 
 MappedText

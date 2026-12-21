@@ -205,11 +205,13 @@ TextFrontendResult TextFrontend::process(std::string_view input,
             if (segmented)
                 detail::collect_mixed_rejections(
                     text, candidates, dominant, foreign, *technical_index);
-            if (russian)
+            if (russian) {
+                detail::english::collect_calendar_grouping_barriers(text, candidates);
                 detail::russian::collect_typed_rejections(
                     text, candidates, warning_sink, technical_index->ranges);
-            else
+            } else {
                 detail::english::collect_typed_rejections(text, candidates);
+            }
             candidates.build_groups(technical_index->admission_barriers);
             if (segmented)
                 detail::collect_mixed_replacements(

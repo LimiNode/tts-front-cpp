@@ -19,13 +19,22 @@ namespace tts_front::detail {
 
 using CodePoint = Utf8CodePoint;
 
-TypedCandidates::TypedCandidates(std::string_view input, SourceRangeIndex barriers)
-    : document(input), grouping_barriers(std::move(barriers)) {}
+TypedCandidates::TypedCandidates(std::string_view input, SourceRangeIndex prior)
+    : document(input), signed_colon_ranges(std::move(prior)) {}
 
 void TypedCandidates::build_groups(const std::vector<SourceRange>& technical_barriers) {
+    for (const auto& range : signed_colon_ranges)
+        grouping_barriers.insert(range);
     for (const auto& range : technical_barriers)
         grouping_barriers.insert(range);
-    groups = scan_grouped_numeric_ranges(document, grouping_barriers);
+    SourceRangeIndex malformed_groups;
+    groups = scan_grouped_numeric_ranges(document, grouping_barriers, &malformed_groups);
+    for (const auto& core : typed_cores)
+        if (malformed_groups.overlaps(core))
+            rejected.insert(core);
+    // An objection already displaced by an earlier owner cannot absorb
+    // a separate rejection through a newly discovered grouping extent.
+    rejected.discard_overlaps(signed_colon_ranges);
 }
 
 void TypedCandidates::reject_mixed(SourceRange range, MixedRejection reason) {

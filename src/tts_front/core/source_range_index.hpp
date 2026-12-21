@@ -17,6 +17,7 @@ class SourceRangeIndex {
     void insert(SourceRange range);
     bool overlaps(SourceRange source) const;
     void extend_overlaps(const std::vector<SourceRange>& ranges);
+    void discard_overlaps(const SourceRangeIndex& owners);
     auto begin() const {
         return ranges_.begin();
     }

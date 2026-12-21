@@ -34,6 +34,19 @@ void SourceRangeIndex::extend_overlaps(const std::vector<SourceRange>& ranges) {
             insert(range);
 }
 
+void SourceRangeIndex::discard_overlaps(const SourceRangeIndex& owners) {
+    for (const auto& owner : owners) {
+        auto next = ranges_.lower_bound({owner.offset, 0});
+        if (next != ranges_.begin()) {
+            const auto previous = std::prev(next);
+            if (previous->offset + previous->length > owner.offset)
+                next = ranges_.erase(previous);
+        }
+        while (next != ranges_.end() && next->offset < owner.offset + owner.length)
+            next = ranges_.erase(next);
+    }
+}
+
 bool SourceRangeIndex::overlaps(const SourceRange source) const {
     if (source.length == 0 || ranges_.empty())
         return false;

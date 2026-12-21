@@ -394,6 +394,22 @@ MappedText protect_numeric_candidates(MappedText text,
                          "Unsupported signed numeric candidate after colon",
                          text.source_range(span.byte_begin, span.byte_end));
             index = full_end;
+            if (technical_ranges) {
+                if (const auto tail = scan_signed_colon_grouped_remainder(
+                        document, candidate_surface, full_end)) {
+                    const auto suffix =
+                        document.span_from_codepoints(tail->surface_begin, tail->end);
+                    if (!overlaps_preserved_range(text, suffix.byte_begin, suffix.byte_end)) {
+                        if (signed_colon_ranges)
+                            signed_colon_ranges->insert(
+                                {suffix.byte_begin, suffix.byte_end - suffix.byte_begin});
+                        warnings.add(WarningCode::UnresolvedNumber,
+                                     "Unsupported numeric-like candidate preserved verbatim",
+                                     text.source_range(suffix.byte_begin, suffix.byte_end));
+                        index = tail->end;
+                    }
+                }
+            }
             continue;
         }
         // Parentheses are ordinary sentence punctuation when they enclose a

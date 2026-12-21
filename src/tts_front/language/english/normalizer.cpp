@@ -62,13 +62,21 @@ bool supported_year(long long value) {
 // Approved dates and contextual years have priority over a unit match
 // starting at their last digits. Rejected calendar tails participate in
 // the same overlap resolution as measurements and mixed candidates.
-SourceRangeIndex collect_calendar_ranges(const MappedText& text, TypedCandidates& candidates) {
+SourceRangeIndex
+collect_calendar_ranges(const MappedText& text, TypedCandidates& candidates, bool admit_calendar) {
     const auto& document = candidates.document;
     SourceRangeIndex accepted;
     const auto admit = [&](std::size_t begin, std::size_t end, bool valid) {
+        const SourceRange core{begin, end - begin};
         const auto point = codepoint_index_at_or_after(document, end);
         const auto continuation = scan_admission(document, point, CandidateSurfaceKind::Date).end;
-        const SourceRange core{begin, end - begin};
+        if (!admit_calendar && continuation != point)
+            return;
+        // Even a rejected calendar core has a known syntactic boundary.
+        // A following independent triple cannot make its year a group head.
+        candidates.grouping_barriers.insert(core);
+        if (!admit_calendar)
+            return;
         if (valid && continuation == point && !candidates.rejected.overlaps(core)) {
             accepted.insert(core);
             return;
@@ -109,12 +117,16 @@ SourceRangeIndex collect_calendar_ranges(const MappedText& text, TypedCandidates
 
 } // namespace
 
+void collect_calendar_grouping_barriers(const MappedText& text, TypedCandidates& candidates) {
+    // Recognition of the year boundary does not select English as the
+    // reading language. This path publishes neither edits nor diagnostics.
+    collect_calendar_ranges(text, candidates, false);
+}
+
 void collect_typed_rejections(const MappedText& text, TypedCandidates& candidates) {
     const auto& document = candidates.document;
     auto& rejected = candidates.rejected;
-    const auto calendar = collect_calendar_ranges(text, candidates);
-    for (const auto& range : calendar)
-        candidates.grouping_barriers.insert(range);
+    const auto calendar = collect_calendar_ranges(text, candidates, true);
     const auto protect_matches = [&](const std::regex& pattern,
                                      const CandidateSurfaceKind kind,
                                      const int core_end_group) {
@@ -142,8 +154,10 @@ void collect_typed_rejections(const MappedText& text, TypedCandidates& candidate
                  document.points[continuation_begin].value == ':'))
                 continue;
             const auto continuation_end = scan_admission(document, continuation_begin, kind).end;
-            if (continuation_end <= continuation_begin)
+            if (continuation_end <= continuation_begin) {
+                candidates.typed_cores.push_back({admission_begin, core_end - admission_begin});
                 continue;
+            }
             const auto finish = document.span_from_codepoints(0, continuation_end).byte_end;
             rejected.insert({admission_begin, finish - admission_begin});
         }

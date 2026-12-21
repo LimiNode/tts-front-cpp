@@ -48,11 +48,12 @@ enum class MixedRejection { Candidate, Boundary, Unparsed };
 // All offsets refer to one unedited document. A rejection takes precedence
 // over any proposed rewrite intersecting the same numeric surface.
 struct TypedCandidates {
-    TypedCandidates(std::string_view input, SourceRangeIndex grouping_barriers);
+    TypedCandidates(std::string_view input, SourceRangeIndex signed_colon_ranges);
     const Utf8Document document;
     std::vector<SourceRange> groups;
     SourceRangeIndex grouping_barriers;
     SourceRangeIndex rejected;
+    std::vector<SourceRange> typed_cores;
     std::vector<SourceEdit> replacements;
 
     void reject_mixed(SourceRange range, MixedRejection reason);
@@ -61,6 +62,7 @@ struct TypedCandidates {
     apply(MappedText& text, WarningSink& warnings, std::vector<ProtectedSpan>& protected_spans);
 
   private:
+    SourceRangeIndex signed_colon_ranges;
     std::map<std::size_t, MixedRejection> mixed_reasons;
 };
 
