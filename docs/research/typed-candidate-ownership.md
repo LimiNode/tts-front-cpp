@@ -239,6 +239,10 @@ compound is not a label. If an earlier signed-colon owner stops at the
 head of a group, the scanner recovers the remaining triples and suffix
 without moving the earlier warning. A signed group after that suffix and
 a list separator remains independent, as does a number after `;`.
+Combining marks inside the right operand do not truncate its malformed
+decimal extent. The dot in `руб. /4` belongs to the rejected suffix
+because a connector follows; in `руб. далее 4`, the next phrase is
+independent. The same typed scanner decides both boundaries.
 
 | Input (SegmentCandidates) | `49c0c58`: normalized/pronunciation | Corrective: normalized/pronunciation; ordered numeric byte spans |
 | --- | --- | --- |
@@ -247,12 +251,19 @@ a list separator remains independent, as does a number after `;`.
 | `Вес +1234 567 kg` | `Вес +1234 five hundred sixty seven kilograms` | Original bytes; `7:12` |
 | `Price:-1 000 — 1 250 руб.` | `Price:-1 000 — 1 двести пятьдесят рублей` | Original bytes; `6:12`, `19:10` |
 | `Price:-1 000 — 1 250 руб.,−3 000 ₽; 4` | Partial reading of the right-hand amounts | `Price:-1 000 — 1 250 руб.,−3 000 ₽; four`; `6:12`, `19:11`, `31:12` |
+| `Price:-1 000 — 1 250́,50 руб. /4` | Original bytes | Original bytes; `6:12`, `19:19` |
 
 The review's public C++ reproducer passes 18/18 (6/18 on `49c0c58`).
 The 108/108 checks are a reconstruction from the published report and
 reproducer; the review's data archive was not available locally. The
 previous 64 and 48 checks, 22 calls at the published stress indices and
 432 additional checks of right-hand grouped operands also pass.
+The dotted-suffix follow-up checks all four modes and both spacing
+settings: 9,360/9,360 against 2,016/9,360 before that follow-up (`0d41935`).
+It covers attached and spaced connectors, marks before and after the
+fraction, and ordinary words or punctuation followed by an independent
+integer. The C++ test asserts exact warnings and byte spans for the
+spaced slash, attached slash and spaced hash plus the next-phrase control.
 
 | Public replay vs `49c0c58` | Calls | Changed text | Other fields only |
 | --- | ---: | ---: | ---: |
