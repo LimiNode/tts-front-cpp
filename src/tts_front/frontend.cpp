@@ -185,38 +185,45 @@ TextFrontendResult TextFrontend::process(std::string_view input,
     if (options.normalize) {
         if (!technical_index)
             technical_index = detail::build_technical_range_index(text.text);
-        text = detail::protect_signed_colon_candidates(
-            std::move(text), warning_sink, technical_index->admission_barriers);
-        if (options.language == Language::Auto &&
-            options.mixed_language_policy == MixedLanguagePolicy::SegmentCandidates &&
-            has_cyrillic && technical_index) {
-            if (language == Language::Russian)
-                text = detail::normalize_mixed_candidates(std::move(text),
-                                                          warning_sink,
-                                                          detail::russian::mixed_language_rules(),
-                                                          detail::english::mixed_language_rules(),
-                                                          language,
-                                                          has_cyrillic && has_latin,
-                                                          *technical_index);
-            else
-                text = detail::normalize_mixed_candidates(std::move(text),
-                                                          warning_sink,
-                                                          detail::english::mixed_language_rules(),
-                                                          detail::russian::mixed_language_rules(),
-                                                          language,
-                                                          has_cyrillic && has_latin,
-                                                          *technical_index);
+        detail::SourceRangeIndex signed_colon_ranges;
+        text = detail::protect_signed_colon_candidates(std::move(text),
+                                                       warning_sink,
+                                                       technical_index->admission_barriers,
+                                                       &signed_colon_ranges);
+        std::vector<detail::ProtectedSpan> protected_spans;
+        {
+            detail::TypedCandidates candidates(text.text, std::move(signed_colon_ranges));
+            const bool segmented =
+                options.language == Language::Auto &&
+                options.mixed_language_policy == MixedLanguagePolicy::SegmentCandidates &&
+                has_cyrillic;
+            const bool russian = language == Language::Russian;
+            const auto& ru = detail::russian::mixed_language_rules();
+            const auto& en = detail::english::mixed_language_rules();
+            const auto& dominant = russian ? ru : en;
+            const auto& foreign = russian ? en : ru;
+            if (segmented)
+                detail::collect_mixed_rejections(
+                    text, candidates, dominant, foreign, *technical_index);
+            if (russian) {
+                detail::english::collect_calendar_grouping_barriers(text, candidates);
+                detail::russian::collect_typed_rejections(
+                    text, candidates, warning_sink, technical_index->ranges);
+            } else {
+                detail::english::collect_typed_rejections(text, candidates);
+            }
+            candidates.build_groups(technical_index->admission_barriers);
+            if (segmented)
+                detail::collect_mixed_replacements(
+                    text, candidates, dominant, foreign, language, has_latin, *technical_index);
+            candidates.apply(text, warning_sink, protected_spans);
         }
-        switch (language) {
-        case Language::Russian:
-            text = detail::russian::normalize(std::move(text), warning_sink);
-            break;
-        case Language::English:
-            text = detail::english::normalize(std::move(text), warning_sink);
-            break;
-        case Language::Auto:
-            break;
-        }
+        if (language == Language::Russian)
+            text = detail::russian::normalize(
+                std::move(text), warning_sink, std::move(protected_spans));
+        else
+            text = detail::english::normalize(
+                std::move(text), warning_sink, std::move(protected_spans));
     }
     if (options.cleanup_spacing)
         text = detail::cleanup_spacing(text);

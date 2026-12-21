@@ -25,7 +25,8 @@ MappedText collapse_comma_grouped_numbers(const MappedText& input) {
         const auto begin = static_cast<std::size_t>(it->position());
         const auto finish = begin + static_cast<std::size_t>(it->length());
         const auto number_begin = begin + static_cast<std::size_t>(it->length(1));
-        if (!numeric_match_has_valid_boundaries(points, begin, finish))
+        if (overlaps_preserved_range(input, number_begin, finish) ||
+            !numeric_match_has_valid_boundaries(points, begin, finish))
             continue;
         output.append_copy(input, cursor, number_begin);
         std::string number = it->str(2);

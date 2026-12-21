@@ -100,6 +100,22 @@ std::optional<std::size_t> scan_signed_colon_prefix(const Utf8Document& document
 // complete neutral boundary used before typed continuation admission.
 std::size_t scan_currency_numeric_end(const Utf8Document& document, std::size_t numeric_begin);
 
+// Continue a digit run across horizontal whitespace and exact triples.
+std::size_t scan_grouped_digits_end(const Utf8Document& document, std::size_t digits_end);
+
+// Ordered, disjoint grouping extents. A recognized owner ends one scan and
+// starts another. An overwide head still belongs to the rejection extent;
+// recording that extent does not make it valid for formatting.
+std::vector<SourceRange> scan_grouped_numeric_ranges(const Utf8Document& document,
+                                                     const SourceRangeIndex& barriers,
+                                                     SourceRangeIndex* malformed = nullptr);
+
+// Signed-colon admission can end after an overwide head or after the
+// head of a dash-linked operand. Recover the uncovered triples and their
+// suffix without moving the preceding owner's span.
+std::optional<NumericSurfaceRange> scan_signed_colon_grouped_remainder(
+    const Utf8Document& document, const CandidateSurface& candidate, std::size_t owned_end);
+
 // Extends a numeric candidate across a connector separated from the next
 // numeric token by horizontal whitespace.  This is deliberately limited to
 // compound connectors; comma, dot and colon remain list/terminal boundaries.
@@ -127,6 +143,11 @@ AdmissionResult scan_admission(const Utf8Document& document,
 // numeric surface. Language and mixed-mode passes use this admission endpoint
 // instead of reimplementing digit/sign boundary checks.
 bool is_numeric_surface_start(const Utf8Document& document, std::size_t begin);
+
+// Embedded starts belong to a word or a numeric separator. Connected
+// starts may expose malformed tails but cannot own a local rewrite.
+enum class NumericLeftBoundary { Independent, Connected, Embedded };
+NumericLeftBoundary numeric_left_boundary(const Utf8Document& document, std::size_t begin);
 
 // Narrow cardinal+noun admission. Reject attached words, unsupported signs,
 // signed-token fragments, compound connector tails (even without a following

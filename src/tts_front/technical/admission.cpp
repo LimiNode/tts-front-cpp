@@ -287,7 +287,9 @@ MappedText protect_numeric_candidates(MappedText text,
                         finish = scan_numeric_continuation(after_connector);
                 }
             }
-            if (finish == base_finish)
+            // The speculative continuation of an identifier cannot take
+            // ownership of a previously admitted amount in the next phrase.
+            if (finish == base_finish || overlaps_preserved_range(text, base_finish, finish))
                 continue;
             std::size_t protected_begin = base_finish;
             if (const auto dollar = base.find('$'); dollar != std::string::npos) {
@@ -316,18 +318,19 @@ MappedText protect_numeric_candidates(MappedText text,
         text = apply_source_edits(text, std::move(edits));
     }
 
-    const Utf8Document document(text.text);
+    Utf8Document document(text.text);
     if (!document.valid)
         return text;
+    // Earlier admissions are opaque to both starts and extensions. Keep the
+    // original codepoint offsets, just as in signed-colon admission.
+    for (auto& point : document.points)
+        if (overlaps_preserved_range(text, point.offset, point.offset + point.length))
+            point.value = 0;
     const auto& points = document.points;
     const auto scientific_index = build_numeric_surface_index(document);
 
     std::vector<SourceEdit> edits;
     for (std::size_t index = 0; index < points.size();) {
-        if (overlaps_preserved_range(text, points[index].offset, points[index].offset + 1)) {
-            ++index;
-            continue;
-        }
         if (index > 0 && text::is_digit(points[index].value) &&
             text::is_currency_symbol(points[index - 1].value) && points[index - 1].value != '$') {
             auto currency_begin = index - 1;
@@ -396,28 +399,8 @@ MappedText protect_numeric_candidates(MappedText text,
             continue;
         }
 
-        std::size_t end_index =
-            index + ((points[index].value == '-' || points[index].value == '+' ||
-                      points[index].value == 0x2212)
-                         ? 1
-                         : 0);
-        while (end_index < points.size() && text::is_digit(points[end_index].value))
-            ++end_index;
-        // Keep grouped numeric cores together before looking for a currency
-        // suffix (`+1 250,500 ₽`).  Otherwise the first group is admitted as
-        // an independent signed number and the suffix scanner starts at the
-        // second group, producing two partial diagnostics.
-        for (;;) {
-            auto grouped = end_index;
-            while (grouped < points.size() && text::is_horizontal_space(points[grouped].value))
-                ++grouped;
-            const auto digits_begin = grouped;
-            while (grouped < points.size() && text::is_digit(points[grouped].value))
-                ++grouped;
-            if (grouped - digits_begin != 3)
-                break;
-            end_index = grouped;
-        }
+        const auto numeric = scan_numeric_prefix(document, index);
+        auto end_index = scan_grouped_digits_end(document, numeric.digits_end);
         if (end_index < points.size() &&
             (points[end_index].value == '.' || points[end_index].value == ',' ||
              points[end_index].value == ':') &&

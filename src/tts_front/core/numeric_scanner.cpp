@@ -350,6 +350,19 @@ bool is_numeric_surface_start(const Utf8Document& document, const std::size_t be
            (begin == 0 || !text::is_digit(document.points[begin - 1].value));
 }
 
+NumericLeftBoundary numeric_left_boundary(const Utf8Document& document, std::size_t begin) {
+    if (begin == 0)
+        return NumericLeftBoundary::Independent;
+    const auto previous = document.points[begin - 1].value;
+    if (text::is_letter(previous) || previous == '_' || previous == '.' || previous == ',' ||
+        previous == ':')
+        return NumericLeftBoundary::Embedded;
+    if (text::is_digit(previous) || text::is_combining_mark(previous) ||
+        is_continuation_connector(previous, CandidateSurfaceKind::Contextual))
+        return NumericLeftBoundary::Connected;
+    return NumericLeftBoundary::Independent;
+}
+
 namespace {
 
 CandidateSurface scan_candidate_surface_impl(const Utf8Document& document,
@@ -606,25 +619,257 @@ std::optional<std::size_t> scan_signed_colon_prefix(const Utf8Document& document
     return prefix;
 }
 
-std::size_t scan_currency_numeric_end(const Utf8Document& document, std::size_t numeric_begin) {
+namespace {
+
+std::size_t scan_currency_numeric_end(const Utf8Document& document,
+                                      std::size_t numeric_begin,
+                                      const std::size_t limit,
+                                      const bool retain_combining = false) {
     const auto& points = document.points;
-    if (numeric_begin < points.size() &&
+    if (numeric_begin < limit &&
         (points[numeric_begin].value == '+' || points[numeric_begin].value == '-' ||
          points[numeric_begin].value == 0x2212))
         ++numeric_begin;
     const auto digits_begin = numeric_begin;
-    while (numeric_begin < points.size() && text::is_digit(points[numeric_begin].value))
+    while (numeric_begin < limit && text::is_digit(points[numeric_begin].value))
         ++numeric_begin;
     if (numeric_begin == digits_begin)
         return digits_begin;
-    while (numeric_begin + 1 < points.size() &&
-           (points[numeric_begin].value == ',' || points[numeric_begin].value == '.') &&
-           text::is_digit(points[numeric_begin + 1].value)) {
+    for (;;) {
+        // A combining mark can invalidate the reading without ending a
+        // rejected decimal, e.g. `250́,50 руб.`.
+        while (retain_combining && numeric_begin < limit &&
+               text::is_combining_mark(points[numeric_begin].value))
+            ++numeric_begin;
+        if (numeric_begin + 1 >= limit ||
+            (points[numeric_begin].value != ',' && points[numeric_begin].value != '.') ||
+            !text::is_digit(points[numeric_begin + 1].value))
+            break;
         ++numeric_begin;
-        while (numeric_begin < points.size() && text::is_digit(points[numeric_begin].value))
+        while (numeric_begin < limit && text::is_digit(points[numeric_begin].value))
             ++numeric_begin;
     }
     return numeric_begin;
+}
+
+std::size_t scan_grouped_digits_end(const Utf8Document& document,
+                                    std::size_t digits_end,
+                                    const std::size_t limit) {
+    const auto& points = document.points;
+    while (digits_end < limit && text::is_horizontal_space(points[digits_end].value)) {
+        auto next = digits_end;
+        while (next < limit && text::is_horizontal_space(points[next].value))
+            ++next;
+        const auto start = next;
+        while (next < limit && text::is_digit(points[next].value))
+            ++next;
+        if (next - start != 3)
+            break;
+        digits_end = next;
+    }
+    return digits_end;
+}
+
+bool grouped_number_start(const Utf8Document& document,
+                          const std::size_t begin,
+                          const std::size_t segment_begin,
+                          const NumericSign sign) {
+    if (begin == segment_begin ||
+        numeric_left_boundary(document, begin) == NumericLeftBoundary::Independent)
+        return true;
+    const auto& points = document.points;
+    const auto previous = points[begin - 1].value;
+    // At a lexical separator a sign belongs to the group. After a digit
+    // the same punctuation can belong to a decimal, version or clock.
+    if (previous != '.' && previous != ',' && previous != ':')
+        return false;
+    if (begin - segment_begin == 1)
+        return true;
+    const auto left = points[begin - 2].value;
+    if (text::is_numeric_separator(left))
+        return false;
+    // A second sign after comma or colon is not part of an unsigned
+    // fractional or clock field. Retain the signed group as an extent
+    // even when a number or a currency symbol precedes the separator.
+    if (sign != NumericSign::None && (previous == ',' || previous == ':')) {
+        auto left_begin = begin - 1;
+        // A decimal/clock field immediately before this separator is still
+        // part of a numeric compound, not the number in a label like №2.
+        // Each inspected digit run precedes at most one such separator.
+        while (left_begin > segment_begin && text::is_digit(points[left_begin - 1].value))
+            --left_begin;
+        if (left_begin > segment_begin + 1 &&
+            text::is_supported_numeric_separator(points[left_begin - 1].value) &&
+            text::is_digit(points[left_begin - 2].value))
+            return false;
+        return true;
+    }
+    return !text::is_digit(left) && !text::is_currency_symbol(left);
+}
+
+std::size_t scan_grouped_component(const Utf8Document& document,
+                                   const std::size_t digits_end,
+                                   const std::size_t limit,
+                                   const bool retain_combining = false) {
+    if (digits_end > limit)
+        return digits_end;
+    const auto grouped = scan_grouped_digits_end(document, digits_end, limit);
+    // Include a malformed decimal tail on the last triple, which can
+    // contain the only anchor that caused the entire group to be rejected.
+    return grouped == digits_end
+               ? grouped
+               : scan_currency_numeric_end(document, grouped - 3, limit, retain_combining);
+}
+
+std::size_t scan_grouped_range_tail(const Utf8Document& document,
+                                    const std::size_t group_end,
+                                    const std::size_t limit) {
+    const auto& points = document.points;
+    auto connector = group_end;
+    while (connector < limit && text::is_horizontal_space(points[connector].value))
+        ++connector;
+    if (connector == limit)
+        return group_end;
+    const auto value = points[connector].value;
+    if (value != '-' && !text::is_range_connector(value))
+        return group_end;
+    auto next = connector + 1;
+    while (next < limit && text::is_horizontal_space(points[next].value))
+        ++next;
+    // A minus attached only to the number on its right can be that
+    // number's own sign, rather than a range connector.
+    if (connector != group_end && next == connector + 1 && (value == '-' || value == 0x2212))
+        return group_end;
+    if (next == limit)
+        return group_end;
+    const auto numeric = scan_numeric_prefix(document, next);
+    if (!numeric.valid() || numeric.digits_end - numeric.digits_begin > 3)
+        return group_end;
+    const auto finish = scan_grouped_component(document, numeric.digits_end, limit);
+    return finish > numeric.digits_end ? finish : group_end;
+}
+
+void append_grouped_ranges(const Utf8Document& document,
+                           const std::size_t begin,
+                           const std::size_t limit,
+                           std::vector<SourceRange>& groups,
+                           SourceRangeIndex* malformed) {
+    for (auto point = begin; point < limit;) {
+        if (!is_numeric_surface_start(document, point)) {
+            ++point;
+            continue;
+        }
+        const auto start = point;
+        const auto numeric = scan_numeric_prefix(document, point);
+        point = numeric.digits_end;
+        if (!grouped_number_start(document, start, begin, numeric.sign))
+            continue;
+        const auto grouped = scan_grouped_component(document, point, limit);
+        if (grouped == point)
+            continue;
+        point = grouped;
+        const bool overwide = numeric.digits_end - numeric.digits_begin > 3;
+        // Record complete grouped operands as one surface when connected
+        // by a dash. No language interpretation is implied for the range.
+        if (!overwide) {
+            for (auto end = scan_grouped_range_tail(document, point, limit); end > point;
+                 end = scan_grouped_range_tail(document, point, limit))
+                point = end;
+        }
+        const auto span = document.span_from_codepoints(start, point);
+        groups.push_back({span.byte_begin, span.byte_end - span.byte_begin});
+        if (overwide && malformed)
+            malformed->insert(groups.back());
+    }
+}
+
+} // namespace
+
+std::size_t scan_currency_numeric_end(const Utf8Document& document, std::size_t numeric_begin) {
+    return scan_currency_numeric_end(document, numeric_begin, document.points.size());
+}
+
+std::size_t scan_grouped_digits_end(const Utf8Document& document, std::size_t digits_end) {
+    return scan_grouped_digits_end(document, digits_end, document.points.size());
+}
+
+std::vector<SourceRange> scan_grouped_numeric_ranges(const Utf8Document& document,
+                                                     const SourceRangeIndex& barriers,
+                                                     SourceRangeIndex* malformed) {
+    std::vector<SourceRange> groups;
+    const auto& points = document.points;
+    std::size_t point = 0;
+    for (const auto& barrier : barriers) {
+        const auto begin = point;
+        while (point < points.size() && points[point].offset < barrier.offset)
+            ++point;
+        append_grouped_ranges(document, begin, point, groups, malformed);
+        while (point < points.size() && points[point].offset < barrier.offset + barrier.length)
+            ++point;
+    }
+    append_grouped_ranges(document, point, points.size(), groups, malformed);
+    return groups;
+}
+
+std::optional<NumericSurfaceRange> scan_signed_colon_grouped_remainder(
+    const Utf8Document& document, const CandidateSurface& candidate, const std::size_t owned_end) {
+    const auto& points = document.points;
+    if (owned_end == 0 || owned_end >= points.size() ||
+        !text::is_horizontal_space(points[owned_end].value) ||
+        !text::is_digit(points[owned_end - 1].value))
+        return std::nullopt;
+    const auto& numeric = candidate.numeric;
+    const bool overwide_head =
+        owned_end == numeric.digits_end && numeric.digits_end - numeric.digits_begin > 3;
+    if (!overwide_head) {
+        auto head = owned_end;
+        // The lookbehind is local to the already admitted operand. Do not
+        // reinterpret a decimal, a clock field or a slash-tail as a head.
+        while (head > candidate.begin && text::is_digit(points[head - 1].value))
+            --head;
+        while (head > candidate.begin && text::is_horizontal_space(points[head - 1].value))
+            --head;
+        if (head == candidate.begin ||
+            (points[head - 1].value != '-' && !text::is_range_connector(points[head - 1].value)))
+            return std::nullopt;
+    }
+    const auto grouped = scan_grouped_component(document, owned_end, points.size(), true);
+    if (grouped == owned_end)
+        return std::nullopt;
+    auto begin = owned_end;
+    while (text::is_horizontal_space(points[begin].value))
+        ++begin;
+    const auto lexical = scan_lexical_suffix(document, grouped);
+    auto core_end = grouped;
+    if (lexical.end > lexical.continuation_begin)
+        core_end = lexical.end;
+    else if (lexical.continuation_begin < points.size() &&
+             text::is_currency_symbol(points[lexical.continuation_begin].value) &&
+             (lexical.continuation_begin + 1 == points.size() ||
+              !text::is_digit(points[lexical.continuation_begin + 1].value)))
+        core_end = lexical.continuation_begin + 1;
+    // A signed amount after a lexical/currency suffix and a list
+    // separator is a fresh operand. Keep the suffix (including an
+    // abbreviation dot) rather than admitting only the next head.
+    auto separator = core_end;
+    if (core_end > grouped && separator < points.size() && points[separator].value == '.')
+        ++separator;
+    if (core_end > grouped && separator + 1 < points.size() &&
+        (points[separator].value == ',' || points[separator].value == ':')) {
+        const auto next = scan_numeric_prefix(document, separator + 1);
+        if (next.valid() && next.sign != NumericSign::None)
+            return NumericSurfaceRange{begin, grouped, separator};
+    }
+    const auto kind = CandidateSurfaceKind::SignedColon;
+    auto end = scan_admission(document, core_end, kind).end;
+    // A dot before a real continuation is part of the rejected suffix;
+    // a sentence-final dot or one before an ordinary word is not.
+    if (separator > core_end) {
+        const auto continued = scan_admission(document, separator, kind).end;
+        if (continued > separator)
+            end = std::max(end, continued);
+    }
+    return NumericSurfaceRange{begin, grouped, end};
 }
 
 namespace {
@@ -925,12 +1170,8 @@ bool is_independent_cardinal_candidate_impl(const Utf8Document& document,
     if (lexical.continuation_begin == numeric.end || lexical.end == lexical.continuation_begin)
         return false;
     const auto& points = document.points;
-    if (candidate.begin > 0) {
-        const auto previous = points[candidate.begin - 1].value;
-        if (text::is_lexical_numeric_boundary(previous) ||
-            is_continuation_connector(previous, CandidateSurfaceKind::Contextual))
-            return false;
-    }
+    if (numeric_left_boundary(document, candidate.begin) != NumericLeftBoundary::Independent)
+        return false;
     auto tail = lexical.end;
     while (tail < points.size() && text::is_horizontal_space(points[tail].value))
         ++tail;

@@ -315,7 +315,8 @@ MappedText protect_numeric_candidates(MappedText text,
                                       WarningSink& warnings,
                                       std::vector<ProtectedSpan>& protected_spans,
                                       const AdmissionRules& rules,
-                                      const std::vector<SourceRange>* technical_ranges) {
+                                      const std::vector<SourceRange>* technical_ranges,
+                                      SourceRangeIndex* signed_colon_ranges = nullptr) {
     Utf8Document document(text.text);
     if (!document.valid)
         return text;
@@ -387,10 +388,28 @@ MappedText protect_numeric_candidates(MappedText text,
             const auto full_end =
                 scan_admission(document, candidate_surface, CandidateSurfaceKind::SignedColon).end;
             const auto span = document.span_from_codepoints(*signed_colon_prefix, full_end);
+            if (signed_colon_ranges)
+                signed_colon_ranges->insert({span.byte_begin, span.byte_end - span.byte_begin});
             warnings.add(WarningCode::UnresolvedNumber,
                          "Unsupported signed numeric candidate after colon",
                          text.source_range(span.byte_begin, span.byte_end));
             index = full_end;
+            if (technical_ranges) {
+                if (const auto tail = scan_signed_colon_grouped_remainder(
+                        document, candidate_surface, full_end)) {
+                    const auto suffix =
+                        document.span_from_codepoints(tail->surface_begin, tail->end);
+                    if (!overlaps_preserved_range(text, suffix.byte_begin, suffix.byte_end)) {
+                        if (signed_colon_ranges)
+                            signed_colon_ranges->insert(
+                                {suffix.byte_begin, suffix.byte_end - suffix.byte_begin});
+                        warnings.add(WarningCode::UnresolvedNumber,
+                                     "Unsupported numeric-like candidate preserved verbatim",
+                                     text.source_range(suffix.byte_begin, suffix.byte_end));
+                        index = tail->end;
+                    }
+                }
+            }
             continue;
         }
         // Parentheses are ordinary sentence punctuation when they enclose a
@@ -923,9 +942,11 @@ MappedText protect_numeric_candidates(MappedText text,
 
 MappedText protect_signed_colon_candidates(MappedText text,
                                            WarningSink& warnings,
-                                           const std::vector<SourceRange>& technical_ranges) {
+                                           const std::vector<SourceRange>& technical_ranges,
+                                           SourceRangeIndex* admitted_ranges) {
     std::vector<ProtectedSpan> unused;
-    return protect_numeric_candidates(std::move(text), warnings, unused, {}, &technical_ranges);
+    return protect_numeric_candidates(
+        std::move(text), warnings, unused, {}, &technical_ranges, admitted_ranges);
 }
 
 MappedText protect_malformed_numeric_candidates(MappedText text,

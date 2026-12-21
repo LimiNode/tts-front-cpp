@@ -15,6 +15,12 @@ std::optional<std::string> bounded_noun_number(std::string_view token,
                                                const MappedText& context,
                                                std::size_t begin);
 
-MappedText normalize(MappedText text, WarningSink& warnings);
+void collect_typed_rejections(const MappedText& text,
+                              TypedCandidates& candidates,
+                              WarningSink& warnings,
+                              const std::vector<SourceRange>& technical_ranges);
+
+MappedText
+normalize(MappedText text, WarningSink& warnings, std::vector<ProtectedSpan> protected_spans);
 
 } // namespace tts_front::detail::russian

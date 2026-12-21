@@ -1,0 +1,559 @@
+#include <iostream>
+#include <string>
+#include <string_view>
+#include <tts_front.hpp>
+#include <vector>
+
+namespace {
+
+using namespace tts_front;
+
+enum class Mode { Ru, En, Auto, Segment };
+
+constexpr auto generic = "Unsupported numeric-like candidate preserved verbatim";
+constexpr auto mixed = "Unsupported mixed-language numeric candidate";
+constexpr auto boundary = "Unsupported mixed-language numeric boundary";
+constexpr auto colon = "Unsupported signed numeric candidate after colon";
+constexpr auto dominant = "Mixed Cyrillic/Latin input uses dominant-language normalization";
+constexpr auto segmented = "Mixed Cyrillic/Latin input uses segmented candidate normalization";
+
+struct Diagnostic {
+    std::size_t offset;
+    std::size_t length;
+    std::string_view message;
+};
+
+struct Check {
+    Mode mode;
+    TextFrontend frontend;
+
+    bool operator()(const std::string& input,
+                    const std::string& expected,
+                    std::vector<Diagnostic> warnings,
+                    bool ambiguous = false,
+                    std::string_view cleaned = {},
+                    std::string_view pronunciation = {}) const {
+        TextFrontendOptions options;
+        options.language = mode == Mode::Ru   ? Language::Russian
+                           : mode == Mode::En ? Language::English
+                                              : Language::Auto;
+        if (mode == Mode::Segment)
+            options.mixed_language_policy = MixedLanguagePolicy::SegmentCandidates;
+        if (ambiguous)
+            warnings.insert(warnings.begin(),
+                            {0, input.size(), mode == Mode::Segment ? segmented : dominant});
+        bool passed = true;
+        for (const bool cleanup : {false, true}) {
+            options.cleanup_spacing = cleanup;
+            const auto result = frontend.process(input, options);
+            const auto target = cleanup && !cleaned.empty() ? cleaned : std::string_view(expected);
+            const auto pronounced = pronunciation.empty() ? target : pronunciation;
+            bool ok = result.original_text == input && result.normalized_text == target &&
+                      result.pronunciation_text == pronounced &&
+                      result.warnings.size() == warnings.size();
+            for (std::size_t i = 0; ok && i < warnings.size(); ++i) {
+                const auto& actual = result.warnings[i];
+                const auto& gold = warnings[i];
+                const auto code = ambiguous && i == 0 ? WarningCode::AmbiguousNormalization
+                                                      : WarningCode::UnresolvedNumber;
+                ok = actual.code == code && actual.message == gold.message &&
+                     actual.offset == gold.offset && actual.length == gold.length;
+            }
+            if (!ok) {
+                std::cerr << "mode=" << static_cast<int>(mode) << " cleanup=" << cleanup
+                          << " input=" << input << " normalized=" << result.normalized_text
+                          << " pronunciation=" << result.pronunciation_text << '\n';
+                for (const auto& w : result.warnings)
+                    std::cerr << w.offset << ':' << w.length << ' ' << w.message << '\n';
+                passed = false;
+            }
+        }
+        return passed;
+    }
+};
+
+bool order(const Check& check) {
+    const auto message = check.mode == Mode::Segment ? mixed : generic;
+    const std::string amount = "+2,50 руб./2";
+    const std::string grouped = "1 250,50 руб.";
+    const std::string unit = "2 ГБ/день";
+    const std::string year = "В 2024году. Вес 2 кг/сутки.";
+    if (check.mode == Mode::En) {
+        // English has no Russian unit formatter. Its interpretation is unchanged.
+        return check(amount, "+2,50 руб./two", {{0, 12, generic}}) &&
+               check(amount + " и " + unit, "+2,50 руб./two и two ГБ/день", {{0, 12, generic}}) &&
+               check(unit + " и " + amount, "two ГБ/день и +2,50 руб./two", {{19, 12, generic}}) &&
+               check(grouped, grouped, {{0, 15, generic}}) &&
+               check(grouped + " и " + unit, grouped + " и two ГБ/день", {{0, 15, generic}}) &&
+               check(unit + " и " + grouped, "two ГБ/день и " + grouped, {{19, 15, generic}}) &&
+               check(year, year, {{24, 17, generic}});
+    }
+    for (const auto& price : {amount, grouped}) {
+        if (!check(price, price, {{0, price.size(), message}}))
+            return false;
+        for (const auto& left : {price, unit}) {
+            const auto& right = left == unit ? price : unit;
+            const auto input = left + " и " + right;
+            if (!check(input,
+                       input,
+                       {{0, left.size(), message}, {left.size() + 4, right.size(), message}}))
+                return false;
+        }
+    }
+    return check(year, year, {{3, 12, generic}, {24, 17, message}}) &&
+           check("Вес 2 кг/сутки. В 2024году.",
+                 "Вес 2 кг/сутки. В 2024году.",
+                 {{7, 17, message}, {29, 12, generic}});
+}
+
+bool money(const Check& check) {
+    const auto message = check.mode == Mode::Segment ? mixed : generic;
+    const auto four = check.mode == Mode::En ? "four" : "четыре";
+    const std::string prefix = "Тариф ";
+    for (const std::string sign : {"", "+", "-", "−"}) {
+        for (const auto* number : {"2 ₽", "2 000 ₽", "2 001 003 ₽", "2 001,5 ₽"}) {
+            const auto core = sign + number;
+            for (const auto* tail : {"", "/4", " /4", " / 4", "#4", " #4", " # 4", "́", "́ж", "а"}) {
+                const auto token = core + tail;
+                const auto input = prefix + token;
+                if (!check(input, input, {{11, token.size(), message}}))
+                    return false;
+            }
+            for (const auto* tail : {"x", "́a"}) {
+                const auto token = core + tail;
+                const auto input = prefix + token;
+                if (!check(input,
+                           input,
+                           {{11, token.size(), message}},
+                           check.mode == Mode::Auto || check.mode == Mode::Segment))
+                    return false;
+            }
+            const auto base = prefix + core;
+            if (!check(base + ".", base + ".", {{11, core.size(), message}}) ||
+                !check(base + "́ слово", base + "́ слово", {{11, core.size() + 2, message}}))
+                return false;
+            for (const auto* separator : {" ", "; "})
+                if (!check(base + separator + "4",
+                           base + separator + four,
+                           {{11, core.size(), message}}))
+                    return false;
+        }
+    }
+    const auto first = check.mode == Mode::En ? "one" : "один";
+    return check("Тариф\t−2  \t000 ₽; 4",
+                 std::string("Тариф\t−2  \t000 ₽; ") + four,
+                 {{11, 14, message}},
+                 false,
+                 prefix + "−2 000 ₽; " + four) &&
+           check("Тариф 1 23 ₽", prefix + first + " 23 ₽", {{13, 6, message}}) &&
+           check("Тариф 1. 200 ₽", prefix + first + ". 200 ₽", {{14, 7, message}});
+}
+
+bool intersections(const Check& check) {
+    const auto message = check.mode == Mode::Segment ? mixed : generic;
+    const bool automatic = check.mode == Mode::Auto;
+    for (const std::string input : {"1$#x:-1", "1$#x:-1,$—x́"}) {
+        const std::size_t length = input.size() == 7 ? 2 : 4;
+        if (!check(input, input, {{5, length, colon}, {0, 4, generic}}))
+            return false;
+    }
+    for (const std::string prefix : {"https://example.org/a/3 и ", "dev@example.org и "}) {
+        const auto input = prefix + "2 000 ₽";
+        if (!check(input, input, {{prefix.size(), 9, message}}, automatic))
+            return false;
+    }
+    if (check.mode != Mode::Ru) {
+        const std::string first = "$2.50/2 and 2 kg/day";
+        const std::string second = "2 kg/day and $2.50/2";
+        if (!check(first, first, {{0, 7, generic}, {12, 8, generic}}) ||
+            !check(second, second, {{0, 8, generic}, {13, 7, generic}}) ||
+            !check("2 001 kg/day", "2 001 kg/day", {{0, 12, generic}}) ||
+            !check("2 001 kg", "two thousand one kilograms", {}))
+            return false;
+    }
+    if (check.mode == Mode::En)
+        return true;
+    for (const std::string prefix : {"RTX-4090 — ", "V2.1.0 — "}) {
+        const auto input = prefix + "1 250,50 руб.";
+        if (!check(input, input, {{prefix.size(), 16, message}}, automatic))
+            return false;
+    }
+    const std::string overlap = "Тест OpenAI после 2 kg/4 ₽";
+    const std::string compound = "1 GB+2 руб./4";
+    if (!check(overlap, overlap, {{27, 10, message}}, automatic || check.mode == Mode::Segment) ||
+        !check(compound, compound, {{0, 16, message}}, automatic) ||
+        !check("2e+3 рублей", "2e+3 рублей", {}, automatic) ||
+        !check("2 001 руб.", "две тысячи один рубль.", {}))
+        return false;
+    for (const std::string token : {"2 001 руб./4", "2 001 кг/4", "2 001 кѓ", "1 001,1,234 руб."})
+        if (!check(token, token, {{0, token.size(), message}}))
+            return false;
+    if (check.mode == Mode::Segment) {
+        const std::string input = "E$xxE, #12-$12. Тест.";
+        const auto unparsed = "Unable to parse mixed-language candidate";
+        return check(input, input, {{10, 4, boundary}}) &&
+               check("Report 2 001 руб.", "Report 2 001 руб.", {{7, 13, unparsed}}, true) &&
+               check("Тариф 2 001 kg", "Тариф 2 001 kg", {{11, 8, unparsed}}, true) &&
+               check("Тест English 1. 200 кг", "Тест English one. двести килограммов", {}, true);
+    }
+    return true;
+}
+
+bool calendar_and_technical_neighbors(const Check& check) {
+    const bool segment = check.mode == Mode::Segment;
+    const bool ru = check.mode == Mode::Ru;
+    const auto message = segment ? mixed : generic;
+    const std::string attached = "Тест 5 кг/-02.01.2020/2/4";
+    if (!check(attached, attached, {{9, 22, message}}) ||
+        !check("OpenAI:-02.01.2020/2; 4",
+               ru ? "OpenAI:-02.01.2020/2; четыре" : "OpenAI:-02.01.2020/2; four",
+               {{7, 13, colon}}))
+        return false;
+    if (!ru && (!check("January 2, 2024 kg/4",
+                       "January second, two thousand twenty four kg/4",
+                       {{19, 1, generic}}) ||
+                !check("January 2, 2024/2 kg/4", "January 2, 2024/2 kg/4", {{0, 22, generic}}) ||
+                !check("In 2024 kg/4", "In two thousand twenty four kg/4", {{11, 1, generic}}) ||
+                !check("in 2024/2 kg/4", "in 2024/2 kg/4", {{3, 11, generic}})))
+        return false;
+    const std::string query = "http://x/1?cost=−2,50 руб./2a";
+    if (check.mode == Mode::En)
+        return check(query, query, {}) &&
+               check("Дата 02.01.2020.", "Дата 02.01.2020.", {{9, 10, generic}});
+    if (!check(query, query, {{16, 18, generic}}, !ru) ||
+        !check("Дата 02.01.2020.", "Дата второе января две тысячи двадцатого года.", {}))
+        return false;
+    if (!segment)
+        return true;
+    const std::string hash = "OpenAI:#2,50 руб./2 и +2 руб./4";
+    const std::string date = "Report January 2, 2024/2 кг";
+    const std::string tail = "Report: −02.01.2020/2 и +2 руб./4";
+    return check(hash, hash, {{8, 14, generic}, {26, 12, mixed}}, true) &&
+           check(date, date, {{7, 22, mixed}}, true) &&
+           check(tail, tail, {{27, 12, mixed}, {8, 18, generic}}, true) &&
+           check("OpenAI: план 2,123 ₽; 4", "OpenAI: план 2,123 ₽; four", {{17, 9, mixed}}, true);
+}
+
+// Cases adapted from the independent review of 59437b5. Check warning
+// messages in addition to the review probe's text and byte ranges. The
+// rejected date-tail control already runs in calendar_and_technical_neighbors.
+bool grouped_owner_boundaries(const Check& check) {
+    bool ok = true;
+    if (check.mode == Mode::Segment) {
+        for (const std::string sign : {"−", "+", "-"}) {
+            const auto amount = sign + "2 000 ₽";
+            for (const std::string prefix : {"Тариф,", "Тариф, "}) {
+                const auto input = prefix + amount;
+                ok = check(input, input, {{prefix.size(), amount.size(), mixed}}) && ok;
+            }
+        }
+        ok = check("Тариф:2 001 ₽", "Тариф:2 001 ₽", {{11, 9, mixed}}) && ok;
+    }
+
+    if (check.mode != Mode::Ru) {
+        for (const std::string unit : {" 100 km/h", " 10 km/h", ", 100 km/h"}) {
+            const auto begin = 15 + unit.find_first_of("0123456789");
+            const auto length = 15 + unit.size() - begin;
+            ok = check("January 2, 2024" + unit,
+                       "January second, two thousand twenty four" + unit,
+                       {{begin, length, generic}}) &&
+                 ok;
+        }
+        ok = check("In 2024 100 km/h was the limit.",
+                   "In two thousand twenty four 100 km/h was the limit.",
+                   {{8, 8, generic}}) &&
+             ok;
+        ok = check("In 2024 100 km was the limit.",
+                   "In two thousand twenty four one hundred kilometers was the limit.",
+                   {}) &&
+             ok;
+    }
+
+    if (check.mode == Mode::Segment) {
+        struct ModelUnitCase {
+            const char* prefix;
+            const char* number;
+            const char* reading;
+            const char* spoken_prefix;
+        };
+        const ModelUnitCase examples[] = {
+            {"Видеокарта RTX 4090 ",
+             "256",
+             "two hundred fifty six",
+             "Видеокарта эр ти икс сорок девяносто "},
+            {"Тест CUDA 12 ", "100", "one hundred", "Тест CUDA 12 "},
+            {"Видеокарта RTX-4090 ", "256", "two hundred fifty six", "Видеокарта RTX-4090 "},
+            {"Видеокарта RTX 4090 ", "25", "twenty five", "Видеокарта эр ти икс сорок девяносто "},
+            {"Видеокарта RTX 4090 ",
+             "1000",
+             "one thousand",
+             "Видеокарта эр ти икс сорок девяносто "},
+        };
+        for (const auto& example : examples) {
+            const std::string prefix = example.prefix;
+            const auto unit = std::string(example.reading) + " millimeters";
+            ok = check(prefix + example.number + " mm",
+                       prefix + unit,
+                       {},
+                       true,
+                       {},
+                       example.spoken_prefix + unit) &&
+                 ok;
+        }
+    }
+    if (check.mode == Mode::Ru) {
+        for (const std::string amount : {"100 ₽", "100 000 ₽"}) {
+            const auto input = "RTX 4090 " + amount;
+            ok = check(input,
+                       input,
+                       {{9, amount.size(), generic}},
+                       false,
+                       {},
+                       "эр ти икс сорок девяносто " + amount) &&
+                 ok;
+        }
+    }
+    return ok;
+}
+
+bool grouped_owner_neighbors(const Check& check) {
+    const bool segment = check.mode == Mode::Segment;
+    const bool english = check.mode == Mode::En;
+    const auto message = segment ? mixed : generic;
+    const auto four = english ? "four" : "четыре";
+    const std::string prefix = "Тариф,";
+    for (const std::string sign : {"", "+", "-", "−"}) {
+        const auto plain = sign + "2 ₽";
+        const auto group = sign + "2 000 ₽";
+        if (!check(
+                prefix + plain, prefix + plain, {{11, plain.size(), segment ? boundary : generic}}))
+            return false;
+        for (const std::string tail : {"", "́", "́ слово", "x", "ж", ".", "/4", " / 4"}) {
+            const auto input = prefix + group + tail;
+            const auto length = group.size() + (tail == "́ слово" ? 2
+                                                : tail == "."    ? 0
+                                                                 : tail.size());
+            const bool ambiguous = tail == "x" && (segment || check.mode == Mode::Auto);
+            if (!check(input, input, {{11, length, message}}, ambiguous))
+                return false;
+        }
+        if (!check(prefix + group + "; 4",
+                   prefix + group + "; " + four,
+                   {{11, group.size(), message}}))
+            return false;
+    }
+
+    if (!check("OpenAI:-2 000 ₽; 4",
+               std::string("OpenAI:-2 000 ₽; ") + (check.mode == Mode::Ru ? "четыре" : "four"),
+               {{7, 6, colon}}))
+        return false;
+    for (const std::string dash : {"-", "–"}) {
+        const auto input = "OpenAI:-1 000" + dash + "2 000 kg/4";
+        if (!check(input, input, {{7, 7 + dash.size(), colon}, {15 + dash.size(), 8, generic}}))
+            return false;
+    }
+    for (const std::string separator : {",", ".", ":"}) {
+        const auto input = "OpenAI:-1 000 ₽" + separator + "2 000 kg/4";
+        if (!check(input, input, {{7, 6, colon}, {20, 8, generic}}))
+            return false;
+    }
+
+    if (!english) {
+        for (const std::string dash : {"-", "–", "—", " - ", " – ", " — "}) {
+            const auto range = "1 000" + dash + "2 000 ₽";
+            const auto input = "Цена " + range + "; 4 000 ₽.";
+            if (!check(input, input, {{9, range.size(), message}, {11 + range.size(), 9, message}}))
+                return false;
+        }
+        if (!check("Цена 1 000; 2 000 ₽; 4",
+                   "Цена одна тысяча; 2 000 ₽; четыре",
+                   {{16, 9, message}}) ||
+            !check(
+                "Цена 1 000 -2 000 ₽; 4", "Цена одна тысяча -2 000 ₽; четыре", {{15, 10, message}}))
+            return false;
+    }
+    if (check.mode != Mode::Ru && (!check("January 2, 2024 100 000 km/h",
+                                          "January second, two thousand twenty four 100 000 km/h",
+                                          {{16, 12, generic}}) ||
+                                   !check("February 29, 2023 100 000 km/h",
+                                          "February 29, 2023 100 000 km/h",
+                                          {{0, 17, generic}, {18, 12, generic}})))
+        return false;
+    return !segment ||
+           (check("January 2, 2024 100 кг",
+                  "January second, two thousand twenty four сто килограммов",
+                  {},
+                  true) &&
+            check("Тест CUDA 12 100 000 ₽", "Тест CUDA 12 100 000 ₽", {{17, 11, mixed}}));
+}
+
+bool grouped_amount_after_numeric_separator(const Check& check) {
+    if (check.mode != Mode::Segment)
+        return true;
+    for (const std::string sign : {"+", "-", "−"}) {
+        const auto amount = sign + "2 000 ₽";
+        const auto second = sign + "3 000 ₽";
+        for (const std::string gap : {"", " "}) {
+            for (const std::string separator : {",", ":"}) {
+                const auto prefix = "Тариф №2" + separator + gap;
+                if (!check(prefix + amount,
+                           "Тариф №два" + separator + gap + amount,
+                           {{prefix.size(), amount.size(), mixed}}))
+                    return false;
+            }
+            const auto list = "Баланс:−2 000 ₽," + gap + second;
+            if (!check(list, list, {{13, 8, colon}, {26 + gap.size(), second.size(), mixed}}))
+                return false;
+        }
+    }
+    return true;
+}
+
+bool overwide_grouped_measurements_and_amounts(const Check& check) {
+    const auto unparsed = "Unable to parse mixed-language candidate";
+    for (const std::string sign : {"", "+", "-", "−"}) {
+        if (check.mode == Mode::Segment) {
+            for (const std::string number : {"1234 567", "1 234 567"}) {
+                for (const std::string ending : {" ₽", ",89 ₽"}) {
+                    const auto amount = sign + number + ending;
+                    const auto input = "Цена " + amount;
+                    if (!check(input, input, {{9, amount.size(), mixed}}))
+                        return false;
+                }
+                const auto unit = sign + number + " kg";
+                const auto input = "Вес " + unit;
+                const auto message = number == "1234 567" ? generic : unparsed;
+                if (!check(input, input, {{7, unit.size(), message}}, true))
+                    return false;
+            }
+        } else if (check.mode == Mode::Ru || check.mode == Mode::En) {
+            const auto unit = sign + (check.mode == Mode::Ru ? "1234 567 кг" : "1234 567 kg");
+            const auto input = (check.mode == Mode::Ru ? "Вес " : "Weight ") + unit;
+            if (!check(input, input, {{7, unit.size(), generic}}))
+                return false;
+        }
+    }
+
+    // A wide first run is malformed only when it is followed by a group.
+    // Retain genuine groups (one, two or three leading digits) and plain 1234.
+    if (check.mode == Mode::Ru)
+        return check("Вес 1234 кг", "Вес одна тысяча двести тридцать четыре килограмма", {}) &&
+               check("Вес 1 234 кг", "Вес одна тысяча двести тридцать четыре килограмма", {}) &&
+               check("Вес 12 345 кг", "Вес двенадцать тысяч триста сорок пять килограммов", {}) &&
+               check("Вес 123 456 кг",
+                     "Вес сто двадцать три тысячи четыреста пятьдесят шесть килограммов",
+                     {});
+    if (check.mode == Mode::En)
+        return check(
+                   "Weight 1234 kg", "Weight one thousand two hundred thirty four kilograms", {}) &&
+               check("Weight 1 234 kg",
+                     "Weight one thousand two hundred thirty four kilograms",
+                     {}) &&
+               check("Weight 12 345 kg",
+                     "Weight twelve thousand three hundred forty five kilograms",
+                     {}) &&
+               check("Weight 123 456 kg",
+                     "Weight one hundred twenty three thousand four hundred fifty six kilograms",
+                     {});
+    return true;
+}
+
+bool signed_colon_grouped_ranges(const Check& check) {
+    const bool automatic = check.mode == Mode::Auto || check.mode == Mode::Segment;
+    for (const std::string sign : {"+", "-", "−"}) {
+        const auto amount = sign + "1 000 — 1 250 руб.";
+        const auto price = "Price:" + amount;
+        const auto first_head = (sign + "1 000 — 1").size();
+        if (!check(
+                price, price, {{6, first_head, colon}, {7 + first_head, 10, generic}}, automatic))
+            return false;
+
+        const auto left = sign + "2 000 GB/4";
+        const std::string join = " — ";
+        const std::string right = "1 250,50 руб.";
+        const auto range = left + join + right;
+        const auto label = "OpenAI:" + range;
+        const auto second_head = left.size() + join.size() + 1;
+        if (!check(
+                label, label, {{7, second_head, colon}, {8 + second_head, 13, generic}}, automatic))
+            return false;
+
+        // A space immediately after the colon does not invoke that owner.
+        if (check.mode == Mode::Segment) {
+            const auto spaced_price = "Price: " + amount;
+            const auto spaced_label = "OpenAI: " + range;
+            if (!check(spaced_price,
+                       spaced_price,
+                       {{7, amount.size(), "Unable to parse mixed-language candidate"}},
+                       true) ||
+                !check(
+                    spaced_label,
+                    spaced_label,
+                    {{8, left.size(), mixed}, {8 + left.size() + join.size(), right.size(), mixed}},
+                    true))
+                return false;
+        }
+    }
+
+    const auto four = check.mode == Mode::Ru ? "четыре" : "four";
+    for (const std::string dash : {" - ", " – ", " — "}) {
+        const auto range = "-1 000" + dash + "2 000 kg/4";
+        const auto prefix = "OpenAI:" + range + "; ";
+        const auto head = 7 + dash.size();
+        if (!check(prefix + "4", prefix + four, {{7, head, colon}, {8 + head, 8, generic}}))
+            return false;
+    }
+    if (check.mode == Mode::Segment && !check("Price:-1 000 — 1 250 руб.,−3 000 ₽; 4",
+                                              "Price:-1 000 — 1 250 руб.,−3 000 ₽; four",
+                                              {{6, 12, colon}, {19, 11, generic}, {31, 12, mixed}},
+                                              true))
+        return false;
+
+    for (const std::string number : {"250", "250́,50"}) {
+        const auto suffix = number + " руб.";
+        for (const std::string connector : {"/4", " /4", " # 4"}) {
+            const auto input = "Price:-1 000 — 1 " + suffix + connector;
+            if (!check(input,
+                       input,
+                       {{6, 12, colon}, {19, suffix.size() + connector.size(), generic}},
+                       automatic))
+                return false;
+        }
+        const auto phrase = "Price:-1 000 — 1 " + suffix + " далее ";
+        if (!check(phrase + "4",
+                   phrase + (check.mode == Mode::En ? "four" : "четыре"),
+                   {{6, 12, colon}, {19, suffix.size() - 1, generic}},
+                   automatic))
+            return false;
+    }
+
+    return check("OpenAI:-1 000 — plain; 4",
+                 std::string("OpenAI:-1 000 — plain; ") + four,
+                 {{7, 6, colon}}) &&
+           check("OpenAI:-1 000 — 20 101 000 ₽/4",
+                 "OpenAI:-1 000 — 20 101 000 ₽/4",
+                 {{7, 13, colon}, {21, 13, generic}}) &&
+           check("Price:-1 000–1 250 руб.",
+                 "Price:-1 000–1 250 руб.",
+                 {{6, 10, colon}, {17, 10, generic}},
+                 automatic) &&
+           check("Price:+1234 567 kg", "Price:+1234 567 kg", {{6, 5, colon}, {12, 6, generic}});
+}
+
+} // namespace
+
+int main() {
+    bool ok = true;
+    for (const auto mode : {Mode::Ru, Mode::En, Mode::Auto, Mode::Segment}) {
+        const Check check{mode, {}};
+        if (!order(check) || !money(check) || !intersections(check) ||
+            !calendar_and_technical_neighbors(check))
+            return 1;
+        ok = grouped_owner_boundaries(check) && ok;
+        ok = grouped_owner_neighbors(check) && ok;
+        ok = grouped_amount_after_numeric_separator(check) && ok;
+        ok = overwide_grouped_measurements_and_amounts(check) && ok;
+        ok = signed_colon_grouped_ranges(check) && ok;
+    }
+    return ok ? 0 : 1;
+}

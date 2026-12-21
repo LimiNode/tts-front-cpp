@@ -28,12 +28,6 @@ bool overlaps(const std::vector<SourceRange>& ranges,
     return cursor < ranges.size() && ranges[cursor].offset < end;
 }
 
-bool preserved(const MappedText& input, std::size_t begin, std::size_t end) {
-    if (input.preserved_ranges == nullptr)
-        return false;
-    return input.preserved_ranges->overlaps(input.source_range(begin, end));
-}
-
 bool is_local_segment_boundary(std::uint32_t value) {
     return value == '\n' || value == '\r' || text::is_ascii_punctuation(value);
 }
@@ -89,11 +83,8 @@ void collect_local_number_candidates(const MappedText& input,
                                      const MixedLanguageRules& foreign,
                                      Language dominant_language,
                                      const TechnicalRangeIndex& technical_index,
-                                     WarningSink& warnings,
-                                     std::vector<SourceEdit>& edits) {
-    const Utf8Document document(input.text);
-    if (!document.valid)
-        return;
+                                     TypedCandidates& candidates) {
+    const auto& document = candidates.document;
     const auto typed_ranges = typed_candidate_ranges(dominant, foreign, input.text);
     const auto formatter_for = [&](bool cyrillic) {
         if (dominant_language == Language::Russian)
@@ -106,10 +97,8 @@ void collect_local_number_candidates(const MappedText& input,
     for (std::size_t point = 0; point < document.points.size(); ++point) {
         if (!is_numeric_surface_start(document, point))
             continue;
-        if (point > 0 &&
-            (text::is_letter(document.points[point - 1].value) ||
-             document.points[point - 1].value == '_' || document.points[point - 1].value == '.' ||
-             document.points[point - 1].value == ',' || document.points[point - 1].value == ':'))
+        const auto boundary = numeric_left_boundary(document, point);
+        if (boundary == NumericLeftBoundary::Embedded)
             continue;
         const auto candidate =
             scan_candidate_surface(document, point, CandidateSurfaceKind::Contextual, &cursor);
@@ -122,7 +111,8 @@ void collect_local_number_candidates(const MappedText& input,
         point = candidate.numeric.end - 1;
         if (overlaps(technical_index.ranges, begin, core_end, technical_cursor) ||
             typed_ranges.overlaps(begin, core_end, typed_cursor) ||
-            preserved(input, begin, core_end))
+            overlaps_preserved_range(input, begin, core_end) ||
+            candidates.rejected.overlaps({begin, core_end - begin}))
             continue;
         auto word_begin = candidate.numeric.end;
         while (word_begin < document.points.size() &&
@@ -157,11 +147,13 @@ void collect_local_number_candidates(const MappedText& input,
             scan_admission(document, word_end, CandidateSurfaceKind::Contextual, &cursor).end;
         if (continuation > word_end) {
             const auto finish = document.span_from_codepoints(0, continuation).byte_end;
-            warnings.add(WarningCode::UnresolvedNumber,
-                         "Unsupported mixed-language numeric candidate",
-                         input.source_range(begin, finish));
+            candidates.reject_mixed({begin, finish - begin}, MixedRejection::Candidate);
             continue;
         }
+        // A connected number can expose an unsupported continuation above.
+        // Leave its reading to the owner of the enclosing numeric surface.
+        if (boundary != NumericLeftBoundary::Independent)
+            continue;
         const auto token = input.text.substr(begin, core_end - begin);
         // Currency ownership belongs to the typed path, not noun agreement.
         const auto noun =
@@ -171,52 +163,58 @@ void collect_local_number_candidates(const MappedText& input,
                 : std::string_view{};
         const auto replacement = formatter(token, noun, input, begin);
         if (replacement && *replacement != input.text.substr(begin, core_end - begin))
-            edits.push_back({begin, core_end, *replacement});
+            candidates.replacements.push_back({begin, core_end, *replacement});
     }
 }
 
 void collect_candidates(const MappedText& input,
+                        TypedCandidates& candidates,
                         const MixedLanguageRules& rules,
-                        const TechnicalRangeIndex& technical_index,
-                        WarningSink& warnings,
-                        std::vector<SourceEdit>& edits) {
+                        const TechnicalRangeIndex& technical_index) {
+    const auto& document = candidates.document;
+    const auto& groups = candidates.groups;
     std::size_t technical_cursor = 0;
-    const Utf8Document document(input.text);
+    std::size_t group_cursor = 0;
     for (const auto& match : rules.scan_candidates(input.text)) {
-        const auto begin = match.begin;
+        // A foreign formatter must accept the whole grouped token, not
+        // just its final triple. Otherwise leave it to the rejection path.
+        auto begin = match.begin;
         const auto finish = match.end;
+        if (overlaps(groups, begin, finish, group_cursor))
+            begin = std::min(begin, groups[group_cursor].offset);
         const bool technical_overlap =
             overlaps(technical_index.ranges, begin, finish, technical_cursor);
         const bool candidate_inside_technical =
             technical_overlap && technical_index.ranges[technical_cursor].offset <= begin;
-        if (candidate_inside_technical || preserved(input, begin, finish))
+        if (candidate_inside_technical || overlaps_preserved_range(input, begin, finish) ||
+            candidates.rejected.overlaps({begin, finish - begin}))
             continue;
         // A recognized mixed-language core is not independently formatable
         // when the shared admission scanner sees an attached/spaced tail.
-        // The malformed pass has already emitted the single atomic warning;
+        // The malformed pass has already proposed the complete range;
         // leave this core byte-identical instead of rewriting its head.
         const auto continuation_begin = codepoint_index_at_or_after(document, finish);
         if (scan_admission(document, continuation_begin, CandidateSurfaceKind::Contextual).end >
             continuation_begin)
             continue;
-        const auto replacement = rules.formatter(match.value);
+        const auto replacement = rules.formatter(document.bytes.substr(begin, finish - begin));
         if (!replacement) {
-            warnings.add(WarningCode::UnresolvedNumber,
-                         "Unable to parse mixed-language candidate",
-                         input.source_range(begin, finish));
+            candidates.reject_mixed({begin, finish - begin}, MixedRejection::Unparsed);
             continue;
         }
         if (*replacement != input.text.substr(begin, finish - begin))
-            edits.push_back({begin, finish, *replacement});
+            candidates.replacements.push_back({begin, finish, *replacement});
     }
 }
 
-void protect_malformed_candidates(const MappedText& input,
+void collect_malformed_candidates(const MappedText& input,
+                                  TypedCandidates& candidates,
                                   const MixedLanguageRules& rules,
                                   const TechnicalRangeIndex& technical_index,
-                                  WarningSink& warnings) {
+                                  std::vector<SourceRange>& technical_tails) {
+    const auto& document = candidates.document;
     std::size_t technical_cursor = 0;
-    const Utf8Document document(input.text);
+    AdmissionCursor cursor(document);
     for (const auto& match : rules.scan_malformed(input.text)) {
         auto begin = match.begin;
         const auto finish = match.end;
@@ -224,11 +222,12 @@ void protect_malformed_candidates(const MappedText& input,
             overlaps(technical_index.ranges, begin, finish, technical_cursor);
         const bool candidate_inside_technical =
             technical_overlap && technical_index.ranges[technical_cursor].offset <= begin;
-        if (candidate_inside_technical || preserved(input, begin, finish))
+        if (overlaps_preserved_range(input, begin, finish))
             continue;
         const auto continuation_begin = codepoint_index_at_or_after(document, finish);
         const auto continuation =
-            scan_admission(document, continuation_begin, CandidateSurfaceKind::Contextual).end;
+            scan_admission(document, continuation_begin, CandidateSurfaceKind::Contextual, &cursor)
+                .end;
         const auto continued_end =
             document.span_from_codepoints(continuation_begin, continuation).byte_end;
         const auto candidate_end = continued_end > finish ? continued_end : finish;
@@ -240,23 +239,17 @@ void protect_malformed_candidates(const MappedText& input,
             if (point_index != 0 && (previous == '/' || previous == '+' || previous == '-' ||
                                      text::is_range_connector(previous)))
                 begin = document.points[point_index - 1].offset;
-            warnings.add(WarningCode::UnresolvedNumber,
-                         "Unsupported mixed-language numeric boundary",
-                         input.source_range(begin, candidate_end));
+        } else if (candidate_end == finish && !cursor.has_combining(point_index, continuation) &&
+                   rules.formatter(match.value))
             continue;
+        const SourceRange range{begin, candidate_end - begin};
+        if (candidate_inside_technical)
+            technical_tails.push_back(range);
+        else {
+            // Retain the first language's reason for identical anchors.
+            candidates.reject_mixed(
+                range, valid_prefix ? MixedRejection::Candidate : MixedRejection::Boundary);
         }
-        const auto combining_inside = [&] {
-            const auto first = codepoint_index_at_or_after(document, begin);
-            const auto last = codepoint_index_at_or_after(document, candidate_end);
-            return std::any_of(
-                document.points.begin() + static_cast<std::ptrdiff_t>(first),
-                document.points.begin() + static_cast<std::ptrdiff_t>(last),
-                [](const auto& point) { return text::is_combining_mark(point.value); });
-        }();
-        if (candidate_end != finish || combining_inside || !rules.formatter(match.value))
-            warnings.add(WarningCode::UnresolvedNumber,
-                         "Unsupported mixed-language numeric candidate",
-                         input.source_range(begin, candidate_end));
     }
 }
 
@@ -405,21 +398,29 @@ std::optional<Language> detect_local_language(std::size_t begin,
     return left->language;
 }
 
-MappedText normalize_mixed_candidates(MappedText text,
-                                      WarningSink& warnings,
-                                      const MixedLanguageRules& dominant,
-                                      const MixedLanguageRules& foreign,
-                                      Language dominant_language,
-                                      bool enable_local_ownership,
-                                      const TechnicalRangeIndex& technical_index) {
-    std::vector<SourceEdit> edits;
-    protect_malformed_candidates(text, dominant, technical_index, warnings);
-    protect_malformed_candidates(text, foreign, technical_index, warnings);
+void collect_mixed_rejections(const MappedText& text,
+                              TypedCandidates& candidates,
+                              const MixedLanguageRules& dominant,
+                              const MixedLanguageRules& foreign,
+                              const TechnicalRangeIndex& technical_index) {
+    std::vector<SourceRange> technical_tails;
+    collect_malformed_candidates(text, candidates, dominant, technical_index, technical_tails);
+    collect_malformed_candidates(text, candidates, foreign, technical_index, technical_tails);
+    candidates.rejected.extend_overlaps(technical_tails);
+}
+
+void collect_mixed_replacements(const MappedText& text,
+                                TypedCandidates& candidates,
+                                const MixedLanguageRules& dominant,
+                                const MixedLanguageRules& foreign,
+                                Language dominant_language,
+                                bool enable_local_ownership,
+                                const TechnicalRangeIndex& technical_index) {
+    candidates.rejected.extend_overlaps(candidates.groups);
     if (enable_local_ownership)
         collect_local_number_candidates(
-            text, dominant, foreign, dominant_language, technical_index, warnings, edits);
-    collect_candidates(text, foreign, technical_index, warnings, edits);
-    return apply_source_edits(text, std::move(edits));
+            text, dominant, foreign, dominant_language, technical_index, candidates);
+    collect_candidates(text, candidates, foreign, technical_index);
 }
 
 } // namespace tts_front::detail

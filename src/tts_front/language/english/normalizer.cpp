@@ -59,14 +59,74 @@ bool supported_year(long long value) {
     return value >= 1000 && value <= 2099;
 }
 
-void protect_typed_continuations(MappedText& text,
-                                 WarningSink& warnings,
-                                 std::vector<ProtectedSpan>& protected_spans,
-                                 std::vector<SourceEdit>& edits) {
-    const Utf8Document document(text.text);
-    if (!document.valid)
-        return;
+// Approved dates and contextual years have priority over a unit match
+// starting at their last digits. Rejected calendar tails participate in
+// the same overlap resolution as measurements and mixed candidates.
+SourceRangeIndex
+collect_calendar_ranges(const MappedText& text, TypedCandidates& candidates, bool admit_calendar) {
+    const auto& document = candidates.document;
+    SourceRangeIndex accepted;
+    const auto admit = [&](std::size_t begin, std::size_t end, bool valid) {
+        const SourceRange core{begin, end - begin};
+        const auto point = codepoint_index_at_or_after(document, end);
+        const auto continuation = scan_admission(document, point, CandidateSurfaceKind::Date).end;
+        if (!admit_calendar && continuation != point)
+            return;
+        // Even a rejected calendar core has a known syntactic boundary.
+        // A following independent triple cannot make its year a group head.
+        candidates.grouping_barriers.insert(core);
+        if (!admit_calendar)
+            return;
+        if (valid && continuation == point && !candidates.rejected.overlaps(core)) {
+            accepted.insert(core);
+            return;
+        }
+        const auto finish = document.span_from_codepoints(0, continuation).byte_end;
+        candidates.rejected.insert({begin, finish - begin});
+    };
+    for (std::sregex_iterator it(text.text.begin(), text.text.end(), patterns().date), end;
+         it != end;
+         ++it) {
+        long long day = 0, year_value = 0;
+        const auto month = month_number((*it)[1].str());
+        const bool valid =
+            try_parse_long((*it)[2].str(), day) && try_parse_long((*it)[3].str(), year_value) &&
+            valid_calendar_date(month, static_cast<int>(day), static_cast<int>(year_value));
+        const auto begin = static_cast<std::size_t>(it->position());
+        admit(begin, begin + static_cast<std::size_t>(it->length()), valid);
+    }
+    // Year ranges have no approved spoken form.
+    for (std::sregex_iterator it(text.text.begin(), text.text.end(), patterns().year_range_context),
+         end;
+         it != end;
+         ++it)
+        admit(static_cast<std::size_t>(it->position(1)),
+              static_cast<std::size_t>(it->position(2) + it->length(2)),
+              false);
+    for (std::sregex_iterator it(text.text.begin(), text.text.end(), patterns().year_context), end;
+         it != end;
+         ++it) {
+        long long year_value = 0;
+        if (try_parse_long((*it)[2].str(), year_value) && supported_year(year_value))
+            admit(static_cast<std::size_t>(it->position(2)),
+                  static_cast<std::size_t>(it->position(2) + it->length(2)),
+                  true);
+    }
+    return accepted;
+}
 
+} // namespace
+
+void collect_calendar_grouping_barriers(const MappedText& text, TypedCandidates& candidates) {
+    // Recognition of the year boundary does not select English as the
+    // reading language. This path publishes neither edits nor diagnostics.
+    collect_calendar_ranges(text, candidates, false);
+}
+
+void collect_typed_rejections(const MappedText& text, TypedCandidates& candidates) {
+    const auto& document = candidates.document;
+    auto& rejected = candidates.rejected;
+    const auto calendar = collect_calendar_ranges(text, candidates, true);
     const auto protect_matches = [&](const std::regex& pattern,
                                      const CandidateSurfaceKind kind,
                                      const int core_end_group) {
@@ -76,6 +136,8 @@ void protect_typed_continuations(MappedText& text,
             const auto core_end = core_end_group >= 0
                                       ? static_cast<std::size_t>(it->position(core_end_group))
                                       : match_begin + static_cast<std::size_t>(it->length());
+            if (calendar.overlaps({match_begin, core_end - match_begin}))
+                continue;
             const auto match_begin_point = codepoint_index_at_or_after(document, match_begin);
             auto admission_begin = match_begin;
             if (kind == CandidateSurfaceKind::Currency && match_begin_point > 0) {
@@ -92,18 +154,12 @@ void protect_typed_continuations(MappedText& text,
                  document.points[continuation_begin].value == ':'))
                 continue;
             const auto continuation_end = scan_admission(document, continuation_begin, kind).end;
-            if (continuation_end <= continuation_begin)
+            if (continuation_end <= continuation_begin) {
+                candidates.typed_cores.push_back({admission_begin, core_end - admission_begin});
                 continue;
+            }
             const auto finish = document.span_from_codepoints(0, continuation_end).byte_end;
-            if (overlaps_preserved_range(text, admission_begin, finish))
-                continue;
-            add_protected_candidate(text,
-                                    NumericCandidate{SourceSpan{admission_begin, finish},
-                                                     NumericCandidateKind::Numeric,
-                                                     true},
-                                    warnings,
-                                    protected_spans,
-                                    edits);
+            rejected.insert({admission_begin, finish - admission_begin});
         }
     };
 
@@ -116,45 +172,9 @@ void protect_typed_continuations(MappedText& text,
     protect_matches(patterns().currency_grouped, CandidateSurfaceKind::Currency, -1);
 }
 
-} // namespace
-
-MappedText normalize(MappedText text, WarningSink& warnings) {
-    std::vector<ProtectedSpan> protected_spans;
-    // Admit month-name dates before any numeric or technical shielding.  A
-    // date continuation such as `2024#4` is one unsupported candidate and
-    // must not be split by the generic scanners.
+MappedText
+normalize(MappedText text, WarningSink& warnings, std::vector<ProtectedSpan> protected_spans) {
     if (std::regex_search(text.text, english::patterns().date)) {
-        const Utf8Document document(text.text);
-        std::vector<SourceEdit> date_edits;
-        for (std::sregex_iterator it(text.text.begin(), text.text.end(), english::patterns().date),
-             end;
-             it != end;
-             ++it) {
-            long long day = 0, year_value = 0;
-            const auto month = month_number((*it)[1].str());
-            const bool valid =
-                try_parse_long((*it)[2].str(), day) && try_parse_long((*it)[3].str(), year_value) &&
-                valid_calendar_date(month, static_cast<int>(day), static_cast<int>(year_value));
-            const auto match_begin = static_cast<std::size_t>(it->position());
-            const auto match_end = match_begin + static_cast<std::size_t>(it->length());
-            const auto continuation_begin = codepoint_index_at_or_after(document, match_end);
-            const auto continuation_end =
-                scan_admission(document, continuation_begin, CandidateSurfaceKind::Date).end;
-            const bool has_continuation = continuation_end != continuation_begin;
-            if (valid && !has_continuation)
-                continue;
-            const auto begin = match_begin;
-            const auto finish = continuation_end != continuation_begin
-                                    ? document.span_from_codepoints(0, continuation_end).byte_end
-                                    : match_end;
-            add_protected_candidate(
-                text,
-                NumericCandidate{SourceSpan{begin, finish}, NumericCandidateKind::Numeric, true},
-                warnings,
-                protected_spans,
-                date_edits);
-        }
-        text = apply_source_edits(text, std::move(date_edits));
         text = replace_matches(
             text,
             english::patterns().date,
@@ -175,67 +195,7 @@ MappedText normalize(MappedText text, WarningSink& warnings) {
                 return match[1].str() + " " + ordinal(day) + ", " + year(year_value);
             });
     }
-    // Ranges have no approved spoken-year policy yet.  Admit the complete
-    // range before the ordinary year-context pass so it remains unchanged
-    // with one diagnostic instead of mixing spoken and cardinal forms.
-    if (std::regex_search(text.text, english::patterns().year_range_context)) {
-        const Utf8Document document(text.text);
-        std::vector<SourceEdit> range_edits;
-        for (std::sregex_iterator
-                 it(text.text.begin(), text.text.end(), english::patterns().year_range_context),
-             end;
-             it != end;
-             ++it) {
-            const auto first_begin = static_cast<std::size_t>(it->position(1));
-            const auto second_end = static_cast<std::size_t>(it->position(2) + it->length(2));
-            const auto continuation_begin = codepoint_index_at_or_after(document, second_end);
-            const auto continuation_end =
-                scan_admission(document, continuation_begin, CandidateSurfaceKind::Date).end;
-            const auto finish = continuation_end == continuation_begin
-                                    ? second_end
-                                    : document.span_from_codepoints(0, continuation_end).byte_end;
-            add_protected_candidate(text,
-                                    NumericCandidate{SourceSpan{first_begin, finish},
-                                                     NumericCandidateKind::Numeric,
-                                                     true},
-                                    warnings,
-                                    protected_spans,
-                                    range_edits);
-        }
-        text = apply_source_edits(text, std::move(range_edits));
-    }
-    // In explicit year contexts, use the spoken-year formatter while keeping
-    // bare four-digit numbers on the ordinary cardinal path.  Admission runs
-    // before formatting so attached continuations remain one fail-closed
-    // candidate rather than allowing a partial rewrite of the year head.
     if (std::regex_search(text.text, english::patterns().year_context)) {
-        const Utf8Document document(text.text);
-        std::vector<SourceEdit> year_edits;
-        for (std::sregex_iterator
-                 it(text.text.begin(), text.text.end(), english::patterns().year_context),
-             end;
-             it != end;
-             ++it) {
-            long long year_value = 0;
-            if (!try_parse_long((*it)[2].str(), year_value) || !supported_year(year_value))
-                continue;
-            const auto number_begin = static_cast<std::size_t>(it->position(2));
-            const auto number_end = number_begin + static_cast<std::size_t>(it->length(2));
-            const auto continuation_begin = codepoint_index_at_or_after(document, number_end);
-            const auto continuation_end =
-                scan_admission(document, continuation_begin, CandidateSurfaceKind::Date).end;
-            if (continuation_end == continuation_begin)
-                continue;
-            const auto finish = document.span_from_codepoints(0, continuation_end).byte_end;
-            add_protected_candidate(text,
-                                    NumericCandidate{SourceSpan{number_begin, finish},
-                                                     NumericCandidateKind::Numeric,
-                                                     true},
-                                    warnings,
-                                    protected_spans,
-                                    year_edits);
-        }
-        text = apply_source_edits(text, std::move(year_edits));
         text = replace_matches(text,
                                english::patterns().year_context,
                                [&](const std::smatch& match, const MappedText&) {
@@ -246,9 +206,6 @@ MappedText normalize(MappedText text, WarningSink& warnings) {
                                    return match[1].str() + " " + year(year_value);
                                });
     }
-    std::vector<SourceEdit> typed_edits;
-    protect_typed_continuations(text, warnings, protected_spans, typed_edits);
-    text = apply_source_edits(text, std::move(typed_edits));
     text = technical::protect_numeric_candidates(std::move(text), warnings, protected_spans);
     text = technical::protect(std::move(text), protected_spans);
     text = protect_malformed_numeric_candidates(
