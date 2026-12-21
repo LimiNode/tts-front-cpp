@@ -387,6 +387,141 @@ bool grouped_owner_neighbors(const Check& check) {
             check("Тест CUDA 12 100 000 ₽", "Тест CUDA 12 100 000 ₽", {{17, 11, mixed}}));
 }
 
+bool grouped_amount_after_numeric_separator(const Check& check) {
+    if (check.mode != Mode::Segment)
+        return true;
+    for (const std::string sign : {"+", "-", "−"}) {
+        const auto amount = sign + "2 000 ₽";
+        const auto second = sign + "3 000 ₽";
+        for (const std::string gap : {"", " "}) {
+            for (const std::string separator : {",", ":"}) {
+                const auto prefix = "Тариф №2" + separator + gap;
+                if (!check(prefix + amount,
+                           "Тариф №два" + separator + gap + amount,
+                           {{prefix.size(), amount.size(), mixed}}))
+                    return false;
+            }
+            const auto list = "Баланс:−2 000 ₽," + gap + second;
+            if (!check(list, list, {{13, 8, colon}, {26 + gap.size(), second.size(), mixed}}))
+                return false;
+        }
+    }
+    return true;
+}
+
+bool overwide_grouped_measurements_and_amounts(const Check& check) {
+    const auto unparsed = "Unable to parse mixed-language candidate";
+    for (const std::string sign : {"", "+", "-", "−"}) {
+        if (check.mode == Mode::Segment) {
+            for (const std::string number : {"1234 567", "1 234 567"}) {
+                for (const std::string ending : {" ₽", ",89 ₽"}) {
+                    const auto amount = sign + number + ending;
+                    const auto input = "Цена " + amount;
+                    if (!check(input, input, {{9, amount.size(), mixed}}))
+                        return false;
+                }
+                const auto unit = sign + number + " kg";
+                const auto input = "Вес " + unit;
+                const auto message = number == "1234 567" ? generic : unparsed;
+                if (!check(input, input, {{7, unit.size(), message}}, true))
+                    return false;
+            }
+        } else if (check.mode == Mode::Ru || check.mode == Mode::En) {
+            const auto unit = sign + (check.mode == Mode::Ru ? "1234 567 кг" : "1234 567 kg");
+            const auto input = (check.mode == Mode::Ru ? "Вес " : "Weight ") + unit;
+            if (!check(input, input, {{7, unit.size(), generic}}))
+                return false;
+        }
+    }
+
+    // A wide first run is malformed only when it is followed by a group.
+    // Retain genuine groups (one, two or three leading digits) and plain 1234.
+    if (check.mode == Mode::Ru)
+        return check("Вес 1234 кг", "Вес одна тысяча двести тридцать четыре килограмма", {}) &&
+               check("Вес 1 234 кг", "Вес одна тысяча двести тридцать четыре килограмма", {}) &&
+               check("Вес 12 345 кг", "Вес двенадцать тысяч триста сорок пять килограммов", {}) &&
+               check("Вес 123 456 кг",
+                     "Вес сто двадцать три тысячи четыреста пятьдесят шесть килограммов",
+                     {});
+    if (check.mode == Mode::En)
+        return check(
+                   "Weight 1234 kg", "Weight one thousand two hundred thirty four kilograms", {}) &&
+               check("Weight 1 234 kg",
+                     "Weight one thousand two hundred thirty four kilograms",
+                     {}) &&
+               check("Weight 12 345 kg",
+                     "Weight twelve thousand three hundred forty five kilograms",
+                     {}) &&
+               check("Weight 123 456 kg",
+                     "Weight one hundred twenty three thousand four hundred fifty six kilograms",
+                     {});
+    return true;
+}
+
+bool signed_colon_grouped_ranges(const Check& check) {
+    const bool automatic = check.mode == Mode::Auto || check.mode == Mode::Segment;
+    for (const std::string sign : {"+", "-", "−"}) {
+        const auto amount = sign + "1 000 — 1 250 руб.";
+        const auto price = "Price:" + amount;
+        const auto first_head = (sign + "1 000 — 1").size();
+        if (!check(
+                price, price, {{6, first_head, colon}, {7 + first_head, 10, generic}}, automatic))
+            return false;
+
+        const auto left = sign + "2 000 GB/4";
+        const std::string join = " — ";
+        const std::string right = "1 250,50 руб.";
+        const auto range = left + join + right;
+        const auto label = "OpenAI:" + range;
+        const auto second_head = left.size() + join.size() + 1;
+        if (!check(
+                label, label, {{7, second_head, colon}, {8 + second_head, 13, generic}}, automatic))
+            return false;
+
+        // A space immediately after the colon does not invoke that owner.
+        if (check.mode == Mode::Segment) {
+            const auto spaced_price = "Price: " + amount;
+            const auto spaced_label = "OpenAI: " + range;
+            if (!check(spaced_price,
+                       spaced_price,
+                       {{7, amount.size(), "Unable to parse mixed-language candidate"}},
+                       true) ||
+                !check(
+                    spaced_label,
+                    spaced_label,
+                    {{8, left.size(), mixed}, {8 + left.size() + join.size(), right.size(), mixed}},
+                    true))
+                return false;
+        }
+    }
+
+    const auto four = check.mode == Mode::Ru ? "четыре" : "four";
+    for (const std::string dash : {" - ", " – ", " — "}) {
+        const auto range = "-1 000" + dash + "2 000 kg/4";
+        const auto prefix = "OpenAI:" + range + "; ";
+        const auto head = 7 + dash.size();
+        if (!check(prefix + "4", prefix + four, {{7, head, colon}, {8 + head, 8, generic}}))
+            return false;
+    }
+    if (check.mode == Mode::Segment && !check("Price:-1 000 — 1 250 руб.,−3 000 ₽; 4",
+                                              "Price:-1 000 — 1 250 руб.,−3 000 ₽; four",
+                                              {{6, 12, colon}, {19, 11, generic}, {31, 12, mixed}},
+                                              true))
+        return false;
+
+    return check("OpenAI:-1 000 — plain; 4",
+                 std::string("OpenAI:-1 000 — plain; ") + four,
+                 {{7, 6, colon}}) &&
+           check("OpenAI:-1 000 — 20 101 000 ₽/4",
+                 "OpenAI:-1 000 — 20 101 000 ₽/4",
+                 {{7, 13, colon}, {21, 13, generic}}) &&
+           check("Price:-1 000–1 250 руб.",
+                 "Price:-1 000–1 250 руб.",
+                 {{6, 10, colon}, {17, 10, generic}},
+                 automatic) &&
+           check("Price:+1234 567 kg", "Price:+1234 567 kg", {{6, 5, colon}, {12, 6, generic}});
+}
+
 } // namespace
 
 int main() {
@@ -398,6 +533,9 @@ int main() {
             return 1;
         ok = grouped_owner_boundaries(check) && ok;
         ok = grouped_owner_neighbors(check) && ok;
+        ok = grouped_amount_after_numeric_separator(check) && ok;
+        ok = overwide_grouped_measurements_and_amounts(check) && ok;
+        ok = signed_colon_grouped_ranges(check) && ok;
     }
     return ok ? 0 : 1;
 }
