@@ -561,15 +561,12 @@ bool fe735_boundary_regressions() {
             const auto& wanted = expected_warnings[i];
             if (actual.code != wanted.code || actual.offset != wanted.offset ||
                 actual.length != wanted.length || actual.message != wanted.message)
-                if (actual.code != wanted.code || actual.offset != wanted.offset ||
-                    actual.length != wanted.length || actual.message != wanted.message)
-                    return false;
+                return false;
         }
         return true;
     };
 
     constexpr auto generic_message = "Unsupported numeric-like candidate preserved verbatim";
-    constexpr auto mixed_message = "Unsupported mixed-language numeric candidate";
     constexpr auto unparsed_message = "Unable to parse mixed-language candidate";
     constexpr auto decimal_message = "Unable to parse Russian decimal";
     constexpr auto segmented_message =
