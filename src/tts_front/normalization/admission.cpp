@@ -74,7 +74,8 @@ void TypedCandidates::apply(MappedText& text,
                                 edits);
     }
     for (auto& replacement : replacements)
-        if (!overlaps_preserved_range(text, replacement.begin, replacement.end))
+        if (!rejected.overlaps({replacement.begin, replacement.end - replacement.begin}) &&
+            !overlaps_preserved_range(text, replacement.begin, replacement.end))
             edits.push_back(std::move(replacement));
     if (!edits.empty())
         text = apply_source_edits(text, std::move(edits));

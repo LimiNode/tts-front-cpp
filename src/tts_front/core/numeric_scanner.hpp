@@ -143,6 +143,10 @@ AdmissionResult scan_admission(const Utf8Document& document,
 // numeric surface. Language and mixed-mode passes use this admission endpoint
 // instead of reimplementing digit/sign boundary checks.
 bool is_numeric_surface_start(const Utf8Document& document, std::size_t begin);
+bool has_malformed_decimal_group_owner(const Utf8Document& document, std::size_t begin);
+std::size_t scan_malformed_decimal_continuation(const Utf8Document& document,
+                                                std::size_t decimal_end);
+std::size_t scan_malformed_decimal_core(const Utf8Document& document, std::size_t decimal_end);
 
 // Embedded starts belong to a word or a numeric separator. Connected
 // starts may expose malformed tails but cannot own a local rewrite.

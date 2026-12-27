@@ -350,6 +350,84 @@ bool is_numeric_surface_start(const Utf8Document& document, const std::size_t be
            (begin == 0 || !text::is_digit(document.points[begin - 1].value));
 }
 
+bool has_malformed_decimal_group_owner(const Utf8Document& document, const std::size_t begin) {
+    if (begin == 0 || begin > document.points.size())
+        return false;
+    const auto point = codepoint_index_at_or_after(document, begin);
+    for (auto cursor = point; cursor > 0; --cursor) {
+        const auto value = document.points[cursor - 1].value;
+        if (value != ',' && value != '.' && value != ':')
+            continue;
+        auto integer = cursor - 1;
+        while (integer > 0 && text::is_digit(document.points[integer - 1].value))
+            --integer;
+        if (cursor - 1 - integer > 3)
+            return true;
+    }
+    return false;
+}
+
+std::size_t scan_malformed_decimal_continuation(const Utf8Document& document,
+                                                const std::size_t decimal_end) {
+    auto point = codepoint_index_at_or_after(document, decimal_end);
+    if (point >= document.points.size())
+        return decimal_end;
+    auto probe = point;
+    while (probe > 0 && text::is_horizontal_space(document.points[probe - 1].value))
+        --probe;
+    while (probe > 0 && text::is_digit(document.points[probe - 1].value))
+        --probe;
+    if (probe == 0 ||
+        (document.points[probe - 1].value != ',' && document.points[probe - 1].value != '.' &&
+         document.points[probe - 1].value != ':'))
+        return decimal_end;
+    --probe;
+    const auto integer_end = probe;
+    while (probe > 0 && text::is_digit(document.points[probe - 1].value))
+        --probe;
+    if (integer_end - probe <= 3)
+        return decimal_end;
+    while (point < document.points.size() &&
+           text::is_horizontal_space(document.points[point].value))
+        ++point;
+    if (point < document.points.size() &&
+        (document.points[point].value == ',' || document.points[point].value == ';')) {
+        ++point;
+        while (point < document.points.size() &&
+               text::is_horizontal_space(document.points[point].value))
+            ++point;
+    }
+    if (point < document.points.size() &&
+        (document.points[point].value == '+' || document.points[point].value == '-' ||
+         document.points[point].value == 0x2212))
+        ++point;
+    const auto digits_begin = point;
+    while (point < document.points.size() && text::is_digit(document.points[point].value))
+        ++point;
+    if (point == digits_begin)
+        return decimal_end;
+    while (point < document.points.size() &&
+           text::is_horizontal_space(document.points[point].value)) {
+        auto next = point;
+        while (next < document.points.size() &&
+               text::is_horizontal_space(document.points[next].value))
+            ++next;
+        const auto group_begin = next;
+        while (next < document.points.size() && text::is_digit(document.points[next].value))
+            ++next;
+        if (next - group_begin != 3)
+            break;
+        point = next;
+    }
+    while (point < document.points.size() &&
+           (text::is_letter(document.points[point].value) ||
+            text::is_combining_mark(document.points[point].value)))
+        ++point;
+    if (point < document.points.size() && document.points[point].value == '.')
+        ++point;
+    return document.span_from_codepoints(0, point).byte_end;
+}
+
 NumericLeftBoundary numeric_left_boundary(const Utf8Document& document, std::size_t begin) {
     if (begin == 0)
         return NumericLeftBoundary::Independent;
@@ -679,6 +757,15 @@ bool grouped_number_start(const Utf8Document& document,
         return true;
     const auto& points = document.points;
     const auto previous = points[begin - 1].value;
+    // A signed grouped operand immediately after a numeric slash belongs to
+    // the same unsupported surface (`2 000/−4 001 руб.`). Admit its full
+    // extent before mixed-language formatting can see only the final group.
+    if (previous == '/') {
+        auto left = begin - 1;
+        while (left > segment_begin && text::is_horizontal_space(points[left - 1].value))
+            --left;
+        return left == segment_begin || text::is_digit(points[left - 1].value);
+    }
     // At a lexical separator a sign belongs to the group. After a digit
     // the same punctuation can belong to a decimal, version or clock.
     if (previous != '.' && previous != ',' && previous != ':')

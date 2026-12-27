@@ -197,6 +197,10 @@ void collect_candidates(const MappedText& input,
         if (scan_admission(document, continuation_begin, CandidateSurfaceKind::Contextual).end >
             continuation_begin)
             continue;
+        if (has_malformed_decimal_group_owner(document, begin)) {
+            candidates.reject_mixed({begin, finish - begin}, MixedRejection::Unparsed);
+            continue;
+        }
         const auto replacement = rules.formatter(document.bytes.substr(begin, finish - begin));
         if (!replacement) {
             candidates.reject_mixed({begin, finish - begin}, MixedRejection::Unparsed);

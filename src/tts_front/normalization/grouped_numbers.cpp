@@ -25,6 +25,9 @@ const std::regex& grouped_number_pattern() {
 MappedText collapse_grouped_numbers(const MappedText& input) {
     MappedText output;
     output.preserved_ranges = input.preserved_ranges;
+    std::vector<Utf8CodePoint> points;
+    if (!decode_utf8(input.text, points))
+        return input;
     std::size_t cursor = 0;
     for (std::sregex_iterator it(input.text.begin(), input.text.end(), grouped_number_pattern()),
          end;
@@ -33,7 +36,8 @@ MappedText collapse_grouped_numbers(const MappedText& input) {
         const auto begin = static_cast<std::size_t>(it->position());
         const auto finish = begin + static_cast<std::size_t>(it->length());
         const auto number_begin = begin + it->length(1);
-        if (overlaps_preserved_range(input, begin, finish)) {
+        if (overlaps_preserved_range(input, begin, finish) ||
+            !numeric_match_has_valid_boundaries(points, begin, finish)) {
             output.append_copy(input, cursor, finish);
             cursor = finish;
             continue;

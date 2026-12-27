@@ -960,6 +960,24 @@ normalize(MappedText text, WarningSink& warnings, std::vector<ProtectedSpan> pro
         text, russian::patterns().decimal, [&](const std::smatch& match, const MappedText& source) {
             if (has_genitive_prefix(source, static_cast<std::size_t>(match.position())))
                 return match.str();
+            const auto match_begin = static_cast<std::size_t>(match.position());
+            const auto match_end = match_begin + static_cast<std::size_t>(match.length());
+            const Utf8Document source_document(source.text);
+            const auto malformed_end =
+                source_document.valid
+                    ? scan_malformed_decimal_continuation(source_document, match_end)
+                    : match_end;
+            if (malformed_end > match_end) {
+                warnings.add(WarningCode::UnresolvedNumber,
+                             "Unable to parse Russian decimal",
+                             source.source_range(match_begin, malformed_end));
+                const auto continuation_end =
+                    scan_malformed_decimal_continuation(source_document, malformed_end);
+                if (continuation_end > malformed_end) {
+                    warnings.preserve(source.source_range(match_begin, continuation_end));
+                }
+                return match.str();
+            }
             long long integer = 0, fraction = 0;
             if (!try_parse_long(match[1].str(), integer) ||
                 !try_parse_long(match[2].str(), fraction) || match[2].str().size() > 3) {
