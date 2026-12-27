@@ -540,6 +540,126 @@ bool signed_colon_grouped_ranges(const Check& check) {
            check("Price:+1234 567 kg", "Price:+1234 567 kg", {{6, 5, colon}, {12, 6, generic}});
 }
 
+bool fe735_boundary_regressions() {
+    struct ExpectedWarning {
+        WarningCode code;
+        std::size_t offset;
+        std::size_t length;
+        std::string_view message;
+    };
+    const auto run = [](const std::string& input,
+                        const TextFrontendOptions& options,
+                        const std::string& expected,
+                        const std::vector<ExpectedWarning>& expected_warnings) {
+        const auto result = TextFrontend{}.process(input, options);
+        if (result.original_text != input || result.normalized_text != expected ||
+            result.pronunciation_text != expected ||
+            result.warnings.size() != expected_warnings.size())
+            return false;
+        for (std::size_t i = 0; i < expected_warnings.size(); ++i) {
+            const auto& actual = result.warnings[i];
+            const auto& wanted = expected_warnings[i];
+            if (actual.code != wanted.code || actual.offset != wanted.offset ||
+                actual.length != wanted.length || actual.message != wanted.message)
+                if (actual.code != wanted.code || actual.offset != wanted.offset ||
+                    actual.length != wanted.length || actual.message != wanted.message)
+                    return false;
+        }
+        return true;
+    };
+
+    constexpr auto generic_message = "Unsupported numeric-like candidate preserved verbatim";
+    constexpr auto mixed_message = "Unsupported mixed-language numeric candidate";
+    constexpr auto unparsed_message = "Unable to parse mixed-language candidate";
+    constexpr auto decimal_message = "Unable to parse Russian decimal";
+    constexpr auto segmented_message =
+        "Mixed Cyrillic/Latin input uses segmented candidate normalization";
+    const auto ru = [](bool cleanup) {
+        TextFrontendOptions options;
+        options.language = Language::Russian;
+        options.cleanup_spacing = cleanup;
+        return options;
+    };
+    const auto segment = [](bool cleanup) {
+        TextFrontendOptions options;
+        options.language = Language::Auto;
+        options.mixed_language_policy = MixedLanguagePolicy::SegmentCandidates;
+        options.cleanup_spacing = cleanup;
+        return options;
+    };
+    const auto unresolved = [](std::size_t offset, std::size_t length, std::string_view message) {
+        return ExpectedWarning{WarningCode::UnresolvedNumber, offset, length, message};
+    };
+    const auto ambiguous = [&](std::size_t length) {
+        return ExpectedWarning{WarningCode::AmbiguousNormalization, 0, length, segmented_message};
+    };
+
+    const std::string first = "January 2, 2024,12 345 ,1234 567 руб";
+    const std::string second = "January 2, 2024,2 000 1234 567 руб.";
+    const std::string lexical = "in 2024,12 345\t-1234 567 kg";
+    const std::string slash = "January 2, 2024,2 000/−4 001 руб.";
+    if (!run(first,
+             ru(false),
+             "January два, 2024,12 345 ,1234 567 руб",
+             {unresolved(24, 15, generic_message), unresolved(11, 11, decimal_message)}) ||
+        !run(second,
+             ru(false),
+             "January два, 2024,2 000 1234 567 руб.",
+             {unresolved(22, 16, generic_message), unresolved(11, 10, decimal_message)}) ||
+        !run(lexical,
+             ru(false),
+             lexical,
+             {unresolved(15, 12, generic_message), unresolved(3, 11, decimal_message)}))
+        return false;
+
+    if (!run(first,
+             segment(false),
+             first,
+             {ambiguous(first.size()),
+              unresolved(0, 22, generic_message),
+              unresolved(24, 15, unparsed_message)}) ||
+        !run(second,
+             segment(false),
+             second,
+             {ambiguous(second.size()),
+              unresolved(0, 21, generic_message),
+              unresolved(22, 16, unparsed_message)}) ||
+        !run(lexical,
+             segment(false),
+             lexical,
+             {unresolved(3, 11, generic_message), unresolved(15, 12, generic_message)}) ||
+        !run(slash,
+             segment(false),
+             slash,
+             {ambiguous(slash.size()),
+              unresolved(0, 21, generic_message),
+              unresolved(22, 16, unparsed_message)}))
+        return false;
+
+    return run(first,
+               segment(true),
+               "January 2, 2024,12 345,1234 567 руб",
+               {ambiguous(first.size()),
+                unresolved(0, 28, generic_message),
+                unresolved(29, 10, unparsed_message)}) &&
+           run(second,
+               segment(true),
+               second,
+               {ambiguous(second.size()),
+                unresolved(0, 21, generic_message),
+                unresolved(22, 16, unparsed_message)}) &&
+           run(lexical,
+               segment(true),
+               "in 2024,12 345 -1234 567 kg",
+               {unresolved(3, 11, generic_message), unresolved(15, 12, generic_message)}) &&
+           run(slash,
+               segment(true),
+               slash,
+               {ambiguous(slash.size()),
+                unresolved(0, 21, generic_message),
+                unresolved(22, 16, unparsed_message)});
+}
+
 } // namespace
 
 int main() {
@@ -555,5 +675,5 @@ int main() {
         ok = overwide_grouped_measurements_and_amounts(check) && ok;
         ok = signed_colon_grouped_ranges(check) && ok;
     }
-    return ok ? 0 : 1;
+    return ok && fe735_boundary_regressions() ? 0 : 1;
 }
