@@ -289,3 +289,26 @@ The same generator above now emits `owners-2352.hex` with the exact
 `57e7a66859303add47fc6922f96471b83476dcca85337cb0179e029067c4eeb7`).
 Replay it with the same public probe as `stress.hex`; the existing two
 input streams are unchanged.
+
+## Corrective: R110-06 and R110-07
+
+The shared scanner now keeps a malformed decimal owner and its grouped
+continuation atomic. `collapse_grouped_numbers()` uses the same boundary
+classifier as admission, while the Russian decimal formatter reports the
+original malformed core (`11:11`, `11:10`, and `3:11` in the three review
+examples) and preserves any attached continuation without rewriting it.
+Mixed-language candidates whose start is owned by that malformed decimal
+are rejected before a foreign formatter can rewrite their tail.
+
+An attached signed grouped operand after `/` is admitted as one grouped
+extent. This makes `January 2, 2024,2 000/−4 001 руб.` preserve the tail
+`22:16`; the preceding candidate remains `0:21`, and the ordered warnings
+remain disjoint. The mixed rejection path uses the shared source-range
+index so a rejected range blocks later replacement proposals without adding
+a second diagnostic.
+
+Direct regressions cover RU and Auto SegmentCandidates with cleanup both
+off and on. They assert original, normalized and pronunciation text,
+warning code/message/order, and UTF-8 byte spans for the three malformed
+decimal families and the signed-slash family. The existing reproducer and
+the previous 64/64 and 48/48 matrices remain unchanged.
