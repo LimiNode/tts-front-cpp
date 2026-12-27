@@ -734,9 +734,12 @@ std::size_t scan_grouped_digits_end(const Utf8Document& document,
                                     std::size_t digits_end,
                                     const std::size_t limit) {
     const auto& points = document.points;
-    while (digits_end < limit && text::is_horizontal_space(points[digits_end].value)) {
+    const auto grouped_space = [](const std::uint32_t value) {
+        return text::is_horizontal_space(value) || text::is_nonbreaking_space(value);
+    };
+    while (digits_end < limit && grouped_space(points[digits_end].value)) {
         auto next = digits_end;
-        while (next < limit && text::is_horizontal_space(points[next].value))
+        while (next < limit && grouped_space(points[next].value))
             ++next;
         const auto start = next;
         while (next < limit && text::is_digit(points[next].value))

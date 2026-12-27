@@ -47,7 +47,7 @@ bool has_context_boundary(const std::string_view value, const std::size_t begin)
 
 bool is_context_space(const std::uint32_t value) {
     return value == ' ' || value == '\t' || value == '\n' || value == '\r' || value == '\v' ||
-           value == '\f' || value == 0x00a0;
+           value == '\f' || text::is_nonbreaking_space(value);
 }
 
 bool has_contextual_prefix(const MappedText& source,
