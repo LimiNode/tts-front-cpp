@@ -602,7 +602,7 @@ MappedText normalize(MappedText text, WarningSink& warnings, ProtectedSpans prot
     text = technical::protect(std::move(text), protected_spans);
     text = protect_malformed_numeric_candidates(
         std::move(text), warnings, protected_spans, admission_rules());
-    text = collapse_grouped_numbers(std::move(text));
+    text = collapse_grouped_numbers(text, DigitGrouping::Space);
     text = replace_numeric_matches(
         text, russian::patterns().date, [&](const std::smatch& match, const MappedText& source) {
             long long day = 0, month = 0, year = 0;

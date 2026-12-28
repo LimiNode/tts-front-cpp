@@ -3,7 +3,6 @@
 #include "tts_front/core/utf8_document.hpp"
 #include "tts_front/language/english.hpp"
 #include "tts_front/language/english/admission.hpp"
-#include "tts_front/language/english/grouped_numbers.hpp"
 #include "tts_front/language/english/numbers.hpp"
 #include "tts_front/language/english/patterns.hpp"
 #include "tts_front/normalization/normalizer_support.hpp"
@@ -197,8 +196,8 @@ MappedText normalize(MappedText text, WarningSink& warnings, ProtectedSpans prot
     text = technical::protect(std::move(text), protected_spans);
     text = protect_malformed_numeric_candidates(
         std::move(text), warnings, protected_spans, admission_rules());
-    text = collapse_comma_grouped_numbers(text);
-    text = collapse_grouped_numbers(std::move(text));
+    text = collapse_grouped_numbers(text, DigitGrouping::Comma);
+    text = collapse_grouped_numbers(text, DigitGrouping::Space);
     text =
         replace_numeric_matches(text,
                                 english::patterns().currency_decimal,

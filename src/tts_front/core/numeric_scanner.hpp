@@ -41,6 +41,12 @@ std::size_t skip_numeric_space(std::string_view input, std::size_t begin);
 std::optional<NumericLiteral>
 next_numeric_literal(std::string_view input, std::size_t from, std::string_view separators = {});
 std::optional<SourceRange> next_generic_number(std::string_view input, std::size_t from);
+// Formatter shapes, not ownership bounds. The comma shape also accepts a
+// dotted fraction. As with other literals, the caller admits the whole span.
+enum class DigitGrouping { Space, Comma };
+std::size_t grouped_literal_end(std::string_view input, std::size_t digits, DigitGrouping grouping);
+std::optional<SourceRange>
+next_grouped_literal(std::string_view input, std::size_t from, DigitGrouping grouping);
 // For an already recognized magnitude, admit intervening ASCII whitespace
 // and return the exclusive byte end, or zero when no percent sign follows.
 std::size_t percent_end(std::string_view input, std::size_t magnitude_end);

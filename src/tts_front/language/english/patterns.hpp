@@ -11,9 +11,6 @@ struct Patterns {
                                         std::regex_constants::icase};
     const std::regex year_context{R"(\b(in|from)\s+([0-9]{4})(?![0-9]))",
                                   std::regex_constants::icase};
-    const std::regex comma_grouped_number{R"((^|[^0-9])(-?\d{1,3}(?:,\d{3})+(?:\.\d+)?))"};
-    const std::regex comma_grouped_value{R"(-?\d{1,3}(?:,\d{3})+(?:\.\d+)?)"};
-    const std::regex comma_grouped_percent{R"(-?\d{1,3}(?:,\d{3})+(?:\.\d+)?%)"};
     const std::regex currency_decimal{R"(\$([0-9]+)\.([0-9]{1,}))"};
     const std::regex currency_integer{R"(\$([0-9]+)(?![0-9]|\.[0-9]))"};
     // Admission-only pattern for grouped currency.  Grouped values are

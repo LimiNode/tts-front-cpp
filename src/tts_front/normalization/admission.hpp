@@ -1,6 +1,7 @@
 #pragma once
 
 #include "tts_front/core/normalization_support.hpp"
+#include "tts_front/core/numeric_scanner.hpp"
 #include "tts_front/core/utf8.hpp"
 #include "tts_front/core/utf8_document.hpp"
 
@@ -73,5 +74,5 @@ MappedText protect_malformed_numeric_candidates(MappedText text,
                                                 WarningSink& warnings,
                                                 ProtectedSpans& protected_spans,
                                                 const AdmissionRules& rules);
-MappedText collapse_grouped_numbers(const MappedText& input);
+MappedText collapse_grouped_numbers(const MappedText& input, DigitGrouping grouping);
 } // namespace tts_front::detail

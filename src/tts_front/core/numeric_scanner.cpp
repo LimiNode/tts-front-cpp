@@ -210,6 +210,53 @@ next_numeric_literal(std::string_view input, std::size_t from, std::string_view 
     return NumericLiteral{begin, integer_end, end};
 }
 
+std::size_t
+grouped_literal_end(std::string_view input, std::size_t digits, DigitGrouping grouping) {
+    const auto first = scan_digits_end(input, digits);
+    if (first == digits || first - digits > 3)
+        return 0;
+    auto end = first;
+    while (end < input.size()) {
+        const auto start = grouping == DigitGrouping::Comma ? end + (input[end] == ',')
+                                                            : skip_numeric_space(input, end);
+        if (start == end || start + 3 > input.size() || !text::is_digit(input[start]) ||
+            !text::is_digit(input[start + 1]) || !text::is_digit(input[start + 2]))
+            break;
+        // Whitespace groups require an entire triple. For commas retain
+        // the longest syntactic prefix; admission rejects a partial field.
+        if (grouping == DigitGrouping::Space && start + 3 < input.size() &&
+            text::is_digit(input[start + 3]))
+            break;
+        end = start + 3;
+    }
+    if (end == first)
+        return 0;
+    if (grouping == DigitGrouping::Comma && end + 1 < input.size() && input[end] == '.' &&
+        text::is_digit(input[end + 1]))
+        end = scan_digits_end(input, end + 1);
+    return end;
+}
+
+std::optional<SourceRange>
+next_grouped_literal(std::string_view input, std::size_t from, DigitGrouping grouping) {
+    auto cursor = from;
+    while (const auto token = next_numeric_literal(input, cursor)) {
+        cursor = token->end;
+        auto begin = token->begin;
+        const auto digits = begin + (input[begin] == '-');
+        if (cursor - digits > 3)
+            continue;
+        if (begin && (begin == from || text::is_digit(input[begin - 1]))) {
+            if (begin == digits)
+                continue;
+            begin = digits;
+        }
+        if (const auto end = grouped_literal_end(input, digits, grouping))
+            return SourceRange{begin, end - begin};
+    }
+    return std::nullopt;
+}
+
 std::size_t percent_end(std::string_view input, std::size_t magnitude_end) {
     const auto suffix = skip_numeric_space(input, magnitude_end);
     return suffix < input.size() && input[suffix] == '%' ? suffix + 1 : 0;

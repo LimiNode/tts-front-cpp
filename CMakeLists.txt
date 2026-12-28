@@ -67,7 +67,6 @@ add_library(tts_front
     src/tts_front/language/english/admission.cpp
     src/tts_front/language/english/patterns.cpp
     src/tts_front/language/english/normalizer.cpp
-    src/tts_front/language/english/grouped_numbers.cpp
     src/tts_front/language/english/mixed_candidates.cpp
     src/tts_front/language/english/technical_pronunciation.cpp
     src/tts_front/language/russian/numbers.cpp
