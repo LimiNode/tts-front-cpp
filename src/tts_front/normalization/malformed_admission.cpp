@@ -22,6 +22,10 @@ using CodePoint = Utf8CodePoint;
 
 namespace {
 
+bool is_admission_space(const std::uint32_t value) {
+    return text::is_horizontal_space(value) || text::is_nonbreaking_space(value);
+}
+
 // Intermediate per-candidate structural state used while the admission phases
 // are still being separated. Boundary movement and structural facts stay
 // together so a later refactor cannot silently update one without the other.
@@ -33,6 +37,7 @@ struct StructuralFacts {
     bool has_range_connector = false;
     bool has_unsupported_numeric_connector = false;
     bool malformed_grouped = false;
+    bool nonbreaking_grouped = false;
     bool malformed_compound = false;
     bool grouped_seen = false;
 };
@@ -83,8 +88,8 @@ CandidateStart classify_candidate_start(const Utf8Document& document, std::size_
             } else if (text::is_numeric_connector(continuation) && continuation != '-' &&
                        continuation != '/') {
                 start.positive_numeric = true;
-            } else if (text::is_horizontal_space(points[probe].value)) {
-                while (probe < points.size() && text::is_horizontal_space(points[probe].value))
+            } else if (is_admission_space(points[probe].value)) {
+                while (probe < points.size() && is_admission_space(points[probe].value))
                     ++probe;
                 // A second digit group is characteristic of a phone number;
                 // leave it to the dedicated phone scanner. A lexical unit
@@ -128,16 +133,15 @@ bool scan_structural_surface(const Utf8Document& document,
                 ++analysis.end_index;
                 continue;
             }
-            if (points[analysis.end_index].value == ' ' ||
+            if (is_admission_space(points[analysis.end_index].value) ||
                 points[analysis.end_index].value == '\t') {
                 auto probe = analysis.end_index + 1;
-                while (probe < points.size() &&
-                       (points[probe].value == ' ' || points[probe].value == '\t'))
+                while (probe < points.size() && is_admission_space(points[probe].value))
                     ++probe;
                 if (probe < points.size() && points[probe].value == '(') {
                     auto digit_probe = probe + 1;
                     while (digit_probe < points.size() &&
-                           (points[digit_probe].value == ' ' || points[digit_probe].value == '\t'))
+                           is_admission_space(points[digit_probe].value))
                         ++digit_probe;
                     if (digit_probe < points.size() && text::is_digit(points[digit_probe].value)) {
                         analysis.end_index = probe;
@@ -156,11 +160,11 @@ bool scan_structural_surface(const Utf8Document& document,
 
     while (analysis.end_index < points.size()) {
         const auto value = points[analysis.end_index].value;
-        if (value == ' ' || value == '\t' || value == '\n' || value == '\r') {
+        if (is_admission_space(value) || value == '\n' || value == '\r') {
             auto probe = analysis.end_index + 1;
             while (probe < points.size() &&
-                   (points[probe].value == ' ' || points[probe].value == '\t' ||
-                    points[probe].value == '\n' || points[probe].value == '\r'))
+                   (is_admission_space(points[probe].value) || points[probe].value == '\n' ||
+                    points[probe].value == '\r'))
                 ++probe;
             if (probe < points.size() &&
                 (points[probe].value == '%' || text::is_range_connector(points[probe].value))) {
@@ -177,6 +181,7 @@ bool scan_structural_surface(const Utf8Document& document,
                 while (group_end < points.size() && text::is_digit(points[group_end].value))
                     ++group_end;
                 const auto group_size = group_end - probe;
+                const bool nonbreaking = text::is_nonbreaking_space(value);
                 const bool short_following_group =
                     analysis.grouped_seen && group_size < 3 &&
                     (group_end == points.size() ||
@@ -185,6 +190,7 @@ bool scan_structural_surface(const Utf8Document& document,
                     (group_size >= 3 || short_following_group)) {
                     analysis.grouped_seen = true;
                     analysis.malformed_grouped = analysis.malformed_grouped || group_size != 3;
+                    analysis.nonbreaking_grouped = analysis.nonbreaking_grouped || nonbreaking;
                     if (group_end < points.size() &&
                         text::is_lexical_numeric_boundary(points[group_end].value))
                         analysis.malformed_grouped = true;
@@ -267,8 +273,8 @@ bool requires_preservation(const StructuralFacts& analysis, const PreservationFa
         analysis.separators >= 2 || facts.embedded || facts.attached_lexical_suffix ||
         (facts.comma_group_followed_by_word && !facts.supported_comma_group) ||
         facts.unsupported_numeric_connector || facts.invalid_percent ||
-        facts.malformed_comma_group || analysis.malformed_grouped || analysis.malformed_compound ||
-        (facts.currency_prefix && facts.invalid_currency_prefix);
+        facts.malformed_comma_group || analysis.malformed_grouped || analysis.nonbreaking_grouped ||
+        analysis.malformed_compound || (facts.currency_prefix && facts.invalid_currency_prefix);
     const bool supported_dotted_date = facts.supported_dotted_date && !facts.embedded;
     const bool supported_comma_group =
         facts.supported_comma_group && !facts.embedded && !facts.attached_lexical_suffix &&
@@ -315,7 +321,8 @@ MappedText protect_numeric_candidates(MappedText text,
                                       WarningSink& warnings,
                                       std::vector<ProtectedSpan>& protected_spans,
                                       const AdmissionRules& rules,
-                                      const std::vector<SourceRange>* technical_ranges) {
+                                      const std::vector<SourceRange>* technical_ranges,
+                                      SourceRangeIndex* signed_colon_ranges = nullptr) {
     Utf8Document document(text.text);
     if (!document.valid)
         return text;
@@ -387,10 +394,28 @@ MappedText protect_numeric_candidates(MappedText text,
             const auto full_end =
                 scan_admission(document, candidate_surface, CandidateSurfaceKind::SignedColon).end;
             const auto span = document.span_from_codepoints(*signed_colon_prefix, full_end);
+            if (signed_colon_ranges)
+                signed_colon_ranges->insert({span.byte_begin, span.byte_end - span.byte_begin});
             warnings.add(WarningCode::UnresolvedNumber,
                          "Unsupported signed numeric candidate after colon",
                          text.source_range(span.byte_begin, span.byte_end));
             index = full_end;
+            if (technical_ranges) {
+                if (const auto tail = scan_signed_colon_grouped_remainder(
+                        document, candidate_surface, full_end)) {
+                    const auto suffix =
+                        document.span_from_codepoints(tail->surface_begin, tail->end);
+                    if (!overlaps_preserved_range(text, suffix.byte_begin, suffix.byte_end)) {
+                        if (signed_colon_ranges)
+                            signed_colon_ranges->insert(
+                                {suffix.byte_begin, suffix.byte_end - suffix.byte_begin});
+                        warnings.add(WarningCode::UnresolvedNumber,
+                                     "Unsupported numeric-like candidate preserved verbatim",
+                                     text.source_range(suffix.byte_begin, suffix.byte_end));
+                        index = tail->end;
+                    }
+                }
+            }
             continue;
         }
         // Parentheses are ordinary sentence punctuation when they enclose a
@@ -631,10 +656,9 @@ MappedText protect_numeric_candidates(MappedText text,
                 ++analysis.end_index;
         }
         if (initial_digit_count > 9 && analysis.end_index < points.size() &&
-            (points[analysis.end_index].value == ' ' || points[analysis.end_index].value == '\t')) {
+            is_admission_space(points[analysis.end_index].value)) {
             auto probe = analysis.end_index;
-            while (probe < points.size() &&
-                   (points[probe].value == ' ' || points[probe].value == '\t'))
+            while (probe < points.size() && is_admission_space(points[probe].value))
                 ++probe;
             while (probe < points.size() && text::is_letter(points[probe].value))
                 ++probe;
@@ -782,8 +806,8 @@ MappedText protect_numeric_candidates(MappedText text,
             while (grouped_end < points.size()) {
                 auto probe = grouped_end;
                 while (probe < points.size() &&
-                       (points[probe].value == ' ' || points[probe].value == '\t' ||
-                        points[probe].value == '\n' || points[probe].value == '\r'))
+                       (is_admission_space(points[probe].value) || points[probe].value == '\n' ||
+                        points[probe].value == '\r'))
                     ++probe;
                 const auto group_begin = probe;
                 while (probe < points.size() && text::is_digit(points[probe].value))
@@ -861,7 +885,7 @@ MappedText protect_numeric_candidates(MappedText text,
                 return false;
             auto tail_index = analysis.end_index;
             while (tail_index < points.size() &&
-                   (points[tail_index].value == ' ' || points[tail_index].value == '\t' ||
+                   (is_admission_space(points[tail_index].value) ||
                     points[tail_index].value == '\n' || points[tail_index].value == '\r'))
                 ++tail_index;
             if (tail_index == points.size())
@@ -923,9 +947,11 @@ MappedText protect_numeric_candidates(MappedText text,
 
 MappedText protect_signed_colon_candidates(MappedText text,
                                            WarningSink& warnings,
-                                           const std::vector<SourceRange>& technical_ranges) {
+                                           const std::vector<SourceRange>& technical_ranges,
+                                           SourceRangeIndex* admitted_ranges) {
     std::vector<ProtectedSpan> unused;
-    return protect_numeric_candidates(std::move(text), warnings, unused, {}, &technical_ranges);
+    return protect_numeric_candidates(
+        std::move(text), warnings, unused, {}, &technical_ranges, admitted_ranges);
 }
 
 MappedText protect_malformed_numeric_candidates(MappedText text,

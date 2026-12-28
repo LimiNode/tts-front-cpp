@@ -62,11 +62,11 @@ segment	OpenAI 1 002 задачи,	OpenAI один два задачи,	ambiguou
 en	OpenAI 1 002 задачи /4	OpenAI one thousand two задачи /four	none
 ru	OpenAI 1 002 задачи /4	OpenAI одна тысяча два задачи /четыре	none
 auto	OpenAI 1 002 задачи /4	OpenAI одна тысяча два задачи /четыре	ambiguous_normalization@0:28
-segment	OpenAI 1 002 задачи /4	OpenAI один 002 задачи /4	ambiguous_normalization@0:28;unresolved_number@9:19
+segment	OpenAI 1 002 задачи /4	OpenAI 1 002 задачи /4	ambiguous_normalization@0:28;unresolved_number@7:21
 en	OpenAI 1 002 задачи/4	OpenAI one thousand two задачи/4	unresolved_number@26:1
 ru	OpenAI 1 002 задачи/4	OpenAI 1002 задачи/4	unresolved_number@7:20
 auto	OpenAI 1 002 задачи/4	OpenAI 1002 задачи/4	ambiguous_normalization@0:27;unresolved_number@7:20
-segment	OpenAI 1 002 задачи/4	OpenAI один 002 задачи/4	ambiguous_normalization@0:27;unresolved_number@9:18
+segment	OpenAI 1 002 задачи/4	OpenAI 1 002 задачи/4	ambiguous_normalization@0:27;unresolved_number@7:20
 en	OpenAI 1 002 задачи 4	OpenAI one thousand two задачи four	none
 ru	OpenAI 1 002 задачи 4	OpenAI одна тысяча две задачи четыре	none
 auto	OpenAI 1 002 задачи 4	OpenAI одна тысяча две задачи четыре	ambiguous_normalization@0:27
@@ -206,11 +206,11 @@ segment	OpenAI +1 002 задачи,	OpenAI +1 два задачи,	ambiguous_nor
 en	OpenAI +1 002 задачи /4	OpenAI +1 002 задачи /four	unresolved_number@7:6
 ru	OpenAI +1 002 задачи /4	OpenAI +1 002 задачи /четыре	unresolved_number@7:6
 auto	OpenAI +1 002 задачи /4	OpenAI +1 002 задачи /четыре	ambiguous_normalization@0:29;unresolved_number@7:6
-segment	OpenAI +1 002 задачи /4	OpenAI +один 002 задачи /4	ambiguous_normalization@0:29;unresolved_number@10:19
+segment	OpenAI +1 002 задачи /4	OpenAI +1 002 задачи /4	ambiguous_normalization@0:29;unresolved_number@7:22
 en	OpenAI +1 002 задачи/4	OpenAI +1 002 задачи/4	unresolved_number@7:6;unresolved_number@27:1
 ru	OpenAI +1 002 задачи/4	OpenAI +1 002 задачи/4	unresolved_number@7:6;unresolved_number@27:1
 auto	OpenAI +1 002 задачи/4	OpenAI +1 002 задачи/4	ambiguous_normalization@0:28;unresolved_number@7:6;unresolved_number@27:1
-segment	OpenAI +1 002 задачи/4	OpenAI +один 002 задачи/4	ambiguous_normalization@0:28;unresolved_number@10:18
+segment	OpenAI +1 002 задачи/4	OpenAI +1 002 задачи/4	ambiguous_normalization@0:28;unresolved_number@7:21
 en	OpenAI +1 002 задачи 4	OpenAI +1 002 задачи four	unresolved_number@7:6
 ru	OpenAI +1 002 задачи 4	OpenAI +1 002 задачи четыре	unresolved_number@7:6
 auto	OpenAI +1 002 задачи 4	OpenAI +1 002 задачи четыре	ambiguous_normalization@0:28;unresolved_number@7:6
@@ -350,11 +350,11 @@ segment	OpenAI -1 002 задачи,	OpenAI минус один два задач
 en	OpenAI -1 002 задачи /4	OpenAI minus one thousand two задачи /four	none
 ru	OpenAI -1 002 задачи /4	OpenAI минус одна тысяча два задачи /четыре	none
 auto	OpenAI -1 002 задачи /4	OpenAI минус одна тысяча два задачи /четыре	ambiguous_normalization@0:29
-segment	OpenAI -1 002 задачи /4	OpenAI минус один 002 задачи /4	ambiguous_normalization@0:29;unresolved_number@10:19
+segment	OpenAI -1 002 задачи /4	OpenAI -1 002 задачи /4	ambiguous_normalization@0:29;unresolved_number@7:22
 en	OpenAI -1 002 задачи/4	OpenAI minus one thousand two задачи/4	unresolved_number@27:1
 ru	OpenAI -1 002 задачи/4	OpenAI -1002 задачи/4	unresolved_number@7:21
 auto	OpenAI -1 002 задачи/4	OpenAI -1002 задачи/4	ambiguous_normalization@0:28;unresolved_number@7:21
-segment	OpenAI -1 002 задачи/4	OpenAI минус один 002 задачи/4	ambiguous_normalization@0:28;unresolved_number@10:18
+segment	OpenAI -1 002 задачи/4	OpenAI -1 002 задачи/4	ambiguous_normalization@0:28;unresolved_number@7:21
 en	OpenAI -1 002 задачи 4	OpenAI minus one thousand two задачи four	none
 ru	OpenAI -1 002 задачи 4	OpenAI минус одна тысяча две задачи четыре	none
 auto	OpenAI -1 002 задачи 4	OpenAI минус одна тысяча две задачи четыре	ambiguous_normalization@0:28
@@ -494,11 +494,11 @@ segment	OpenAI −1 002 задачи,	OpenAI −1 два задачи,	ambiguous
 en	OpenAI −1 002 задачи /4	OpenAI −1 002 задачи /four	unresolved_number@7:21
 ru	OpenAI −1 002 задачи /4	OpenAI −1 002 задачи /четыре	unresolved_number@7:21
 auto	OpenAI −1 002 задачи /4	OpenAI −1 002 задачи /четыре	ambiguous_normalization@0:31;unresolved_number@7:21
-segment	OpenAI −1 002 задачи /4	OpenAI −один 002 задачи /4	ambiguous_normalization@0:31;unresolved_number@12:19
+segment	OpenAI −1 002 задачи /4	OpenAI −1 002 задачи /4	ambiguous_normalization@0:31;unresolved_number@7:24
 en	OpenAI −1 002 задачи/4	OpenAI −1 002 задачи/4	unresolved_number@7:21;unresolved_number@29:1
 ru	OpenAI −1 002 задачи/4	OpenAI −1 002 задачи/4	unresolved_number@7:21;unresolved_number@29:1
 auto	OpenAI −1 002 задачи/4	OpenAI −1 002 задачи/4	ambiguous_normalization@0:30;unresolved_number@7:21;unresolved_number@29:1
-segment	OpenAI −1 002 задачи/4	OpenAI −один 002 задачи/4	ambiguous_normalization@0:30;unresolved_number@12:18
+segment	OpenAI −1 002 задачи/4	OpenAI −1 002 задачи/4	ambiguous_normalization@0:30;unresolved_number@7:23
 en	OpenAI −1 002 задачи 4	OpenAI −1 002 задачи four	unresolved_number@7:21
 ru	OpenAI −1 002 задачи 4	OpenAI −1 002 задачи четыре	unresolved_number@7:21
 auto	OpenAI −1 002 задачи 4	OpenAI −1 002 задачи четыре	ambiguous_normalization@0:30;unresolved_number@7:21

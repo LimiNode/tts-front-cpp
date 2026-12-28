@@ -233,6 +233,11 @@ if(TTS_FRONT_BUILD_TESTS)
   add_test(NAME tts_front_russian_typed_prepass_tests
            COMMAND tts_front_russian_typed_prepass_tests)
   set_tests_properties(tts_front_russian_typed_prepass_tests PROPERTIES TIMEOUT 30)
+  add_executable(tts_front_typed_candidate_ownership_tests tests/typed_candidate_ownership_tests.cpp)
+  tts_front_configure_target(tts_front_typed_candidate_ownership_tests)
+  target_link_libraries(tts_front_typed_candidate_ownership_tests PRIVATE TtsFront::tts_front)
+  add_test(NAME tts_front_typed_candidate_ownership_tests
+           COMMAND tts_front_typed_candidate_ownership_tests)
   add_executable(tts_front_russian_admission_parity_tests
                  tests/russian_admission_parity_tests.cpp)
   tts_front_configure_target(tts_front_russian_admission_parity_tests)

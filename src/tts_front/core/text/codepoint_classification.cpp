@@ -60,6 +60,10 @@ bool is_horizontal_space(std::uint32_t cp) {
     return cp == ' ' || cp == '\t';
 }
 
+bool is_nonbreaking_space(const std::uint32_t cp) {
+    return cp == 0x00a0 || cp == 0x202f;
+}
+
 bool is_ascii_punctuation(std::uint32_t cp) {
     return cp < 0x80 && std::ispunct(static_cast<unsigned char>(cp)) != 0;
 }

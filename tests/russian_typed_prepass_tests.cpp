@@ -26,9 +26,9 @@ int main() {
         std::size_t length;
     } cases[] = {
         {"1 250,50 руб.", "1 250,50 руб.", 0, 16},
-        {"1 001 ₽", "один 001 ₽", 2, 7},
-        {"1 001 001 ₽", "одна тысяча один 001 ₽", 6, 7},
-        {"1 001,1,234 руб.", "одна тысяча один,1,234 руб.", 6, 13},
+        {"1 001 ₽", "1 001 ₽", 0, 9},
+        {"1 001 001 ₽", "1 001 001 ₽", 0, 13},
+        {"1 001,1,234 руб.", "1 001,1,234 руб.", 0, 19},
         {"+1руб+1руб", "+1руб+1руб", 0, 16},
         {"+1руб+2 руб./4; 5 попыток", "+1руб+2 руб./4; пять попыток", 0, 20},
         {"1кг/1кг/1кг", "1кг/1кг/1кг", 0, 17},
@@ -59,5 +59,19 @@ int main() {
     russian.cleanup_spacing = false;
     if (!check("2\n₽", "2\n₽", 0, 5))
         return 3;
+    const std::string nbsp = std::string("\xD0\xBF\xD0\xBE\xD1\x81\xD0\xBB\xD0\xB5 2\xE2\x80\xAF") +
+                             "000 \xD1\x80\xD1\x83\xD0\xB1\xD0\xBB\xD0\xB5\xD0\xB9";
+    const std::string nbsp_currency =
+        std::string("\xD0\xB4\xD0\xBE 2\xC2\xA0") + "000 \xD1\x80\xD1\x83\xD0\xB1.";
+    for (const auto& test : {std::pair{nbsp, std::pair<std::size_t, std::size_t>{11, 7}},
+                             std::pair{nbsp_currency, std::pair<std::size_t, std::size_t>{5, 6}}}) {
+        const auto result = tts_front::TextFrontend{}.process(test.first, russian);
+        if (result.original_text != test.first || result.normalized_text != test.first ||
+            result.pronunciation_text != test.first || result.warnings.size() != 1 ||
+            result.warnings.front().code != tts_front::WarningCode::UnresolvedNumber ||
+            result.warnings.front().offset != test.second.first ||
+            result.warnings.front().length != test.second.second)
+            return 4;
+    }
     return 0;
 }
