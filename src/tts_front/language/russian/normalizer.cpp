@@ -121,16 +121,44 @@ std::size_t unsupported_genitive_end(const Utf8Document& document, const std::si
     return full_end > point ? document.span_from_codepoints(point, full_end).byte_end : 0;
 }
 
+std::string currency_punctuation(const std::string& input, const Quantity& match) {
+    const auto suffix = match.delimiter(input);
+    if (suffix == "." && match.end < input.size() &&
+        (input[match.end] == ' ' || input[match.end] == '\t' ||
+         std::ispunct(static_cast<unsigned char>(input[match.end]))))
+        return {};
+    return suffix;
+}
+
+struct GovernedNumber {
+    std::size_t prefix;
+    NumericLiteral number;
+};
+
+std::vector<GovernedNumber> governed_numbers(const std::string& input,
+                                             const std::regex& governor,
+                                             std::string_view separators) {
+    std::vector<GovernedNumber> matches;
+    for (std::sregex_iterator it(input.begin(), input.end(), governor), end; it != end; ++it) {
+        const auto prefix = static_cast<std::size_t>(it->position());
+        const auto space = prefix + it->length();
+        const auto begin = skip_numeric_space(input, space);
+        if (space == begin || begin >= input.size())
+            continue;
+        const auto digits = begin + (input[begin] == '-' ? 1 : 0);
+        if (digits >= input.size() || !text::is_digit(input[digits]))
+            continue;
+        matches.push_back({prefix, *next_numeric_literal(input, begin, separators)});
+    }
+    return matches;
+}
+
 MappedText protect_unsupported_genitive_candidates(MappedText text, WarningSink& warnings) {
     const Utf8Document document(text.text);
     if (!document.valid)
         return text;
-    for (std::sregex_iterator
-             it(text.text.begin(), text.text.end(), russian::patterns().genitive_context),
-         end;
-         it != end;
-         ++it) {
-        const auto number_begin = static_cast<std::size_t>(it->position(3));
+    for (const auto& match : governed_numbers(text.text, patterns().genitive_governor, ".,")) {
+        const auto number_begin = match.number.begin;
         if (!has_genitive_prefix(text, number_begin))
             continue;
         const auto unsupported_end = unsupported_genitive_end(document, number_begin);
@@ -659,31 +687,31 @@ MappedText normalize(MappedText text, WarningSink& warnings, ProtectedSpans prot
             return match[1].str() + match[2].str() + year_accusative(static_cast<int>(year)) +
                    match[4].str();
         });
-    const Utf8Document genitive_document(text.text);
-    text = replace_matches(
-        text,
-        russian::patterns().genitive_context,
-        [&](const std::smatch& match, const MappedText& source) {
-            const auto token = match[3].str();
-            const auto number_begin = static_cast<std::size_t>(match.position(3));
+    {
+        const Utf8Document genitive_document(text.text);
+        const auto inflect = [&](std::size_t begin,
+                                 NumericLiteral number,
+                                 const MappedText& source) {
+            const auto token = source.text.substr(number.begin, number.end - number.begin);
+            const auto number_begin = number.begin;
             if (!has_genitive_prefix(source, number_begin))
-                return match.str();
+                return source.text.substr(begin, number.end - begin);
             const auto unsupported_end = unsupported_genitive_end(genitive_document, number_begin);
             if (unsupported_end > number_begin) {
                 warnings.add(WarningCode::UnresolvedNumber,
                              "Unable to inflect a compound numeric surface",
                              source.source_range(number_begin, unsupported_end));
-                return match.str();
+                return source.text.substr(begin, number.end - begin);
             }
             if (token.find('.') != std::string::npos || token.find(',') != std::string::npos) {
                 warnings.add(WarningCode::UnresolvedNumber,
                              "Unable to inflect a genitive decimal",
-                             source.source_range(number_begin, number_begin + match.length(3)));
-                return match.str();
+                             source.source_range(number_begin, number_begin + token.size()));
+                return source.text.substr(begin, number.end - begin);
             }
             long long value = 0;
             if (!try_parse_long(token, value))
-                return match.str();
+                return source.text.substr(begin, number.end - begin);
             // Agreement of compound genitives depends on the governed noun
             // ("двадцати одного узла", "двадцати одной попытки", ...).
             // Values ending in one require noun gender ("одного" versus
@@ -693,70 +721,64 @@ MappedText normalize(MappedText text, WarningSink& warnings, ProtectedSpans prot
             // gender-neutral enough for the supported plural contexts.
             const auto absolute = std::llabs(value);
             if (genitive_requires_noun_gender(value) || absolute > 999) {
-                const auto begin = static_cast<std::size_t>(match.position(3));
                 warnings.add(WarningCode::UnresolvedNumber,
                              "Unable to inflect compound genitive",
-                             source.source_range(begin, begin + match.length(3)));
-                return match.str();
+                             source.source_range(number.begin, number.end));
+                return source.text.substr(begin, number.end - begin);
             }
-            return match[1].str() + match[2].str() + genitive_number(value);
-        });
-    text = replace_matches(
-        text,
-        russian::patterns().decimal_percent,
-        [&](const std::smatch& match, const MappedText& source) {
-            if (has_genitive_prefix(source, static_cast<std::size_t>(match.position())))
-                return match.str();
+            return source.text.substr(begin, number.begin - begin) + genitive_number(value);
+        };
+        std::vector<SourceEdit> edits;
+        for (const auto& match : governed_numbers(text.text, patterns().genitive_governor, ".,")) {
+            if (!overlaps_preserved_range(text, match.prefix, match.number.end))
+                edits.push_back(
+                    {match.prefix, match.number.end, inflect(match.prefix, match.number, text)});
+        }
+        if (!edits.empty())
+            text = apply_source_edits(text, std::move(edits));
+    }
+    text = replace_quantities(
+        text, {",", patterns().decimal_percent_suffix, true}, [&](const Quantity& match) {
+            const auto& token = match.number;
+            if (has_genitive_prefix(text, token.begin))
+                return match.original(text.text);
+            const auto value = token.integer(text.text);
+            const auto digits = token.fraction(text.text);
             long long integer = 0, fraction = 0;
-            if (!try_parse_long(match[1].str(), integer) ||
-                !try_parse_long(match[2].str(), fraction) || match[2].str().size() > 3) {
-                add_warning_without_suffix(warnings,
-                                           WarningCode::UnresolvedNumber,
-                                           "Unable to parse Russian decimal percent",
-                                           source,
-                                           match,
-                                           3);
-                return match.str();
+            if (!try_parse_long(value, integer) || !try_parse_long(digits, fraction) ||
+                digits.size() > 3) {
+                warnings.add(WarningCode::UnresolvedNumber,
+                             "Unable to parse Russian decimal percent",
+                             text.source_range(token.begin, match.unit_end));
+                return match.original(text.text);
             }
-            const auto prefix = integer == 0 && match[1].str().front() == '-' ? "минус " : "";
-            return std::string(prefix) + decimal(integer, match[2].str()) + " процента" +
-                   match[3].str();
+            const auto prefix = integer == 0 && value.front() == '-' ? "минус " : "";
+            return std::string(prefix) + decimal(integer, digits) + " процента" +
+                   match.delimiter(text.text);
         });
-    text = replace_matches(
-        text,
-        russian::patterns().currency_decimal,
-        [&](const std::smatch& match, const MappedText& source) {
-            if (has_genitive_prefix(source, static_cast<std::size_t>(match.position())))
-                return match.str();
+    text = replace_quantities(
+        text, {",", patterns().currency_decimal_suffix, true}, [&](const Quantity& match) {
+            const auto& token = match.number;
+            if (has_genitive_prefix(text, token.begin))
+                return match.original(text.text);
+            const auto value = token.integer(text.text);
+            const auto digits = token.fraction(text.text);
             long long integer = 0, fraction = 0;
-            if (!try_parse_long(match[1].str(), integer) ||
-                !try_parse_long(match[2].str(), fraction) || match[2].str().size() > 2) {
-                add_warning(warnings,
-                            WarningCode::UnresolvedNumber,
-                            "Unable to parse Russian decimal currency",
-                            source,
-                            match);
-                return match.str();
+            if (!try_parse_long(value, integer) || !try_parse_long(digits, fraction) ||
+                digits.size() > 2) {
+                warnings.add(WarningCode::UnresolvedNumber,
+                             "Unable to parse Russian decimal currency",
+                             text.source_range(token.begin, match.end));
+                return match.original(text.text);
             }
-            const auto suffix = match[4].str();
-            const auto after = static_cast<std::size_t>(match.position()) +
-                               static_cast<std::size_t>(match.length());
-            const auto punctuation =
-                suffix == "." && after < source.text.size() &&
-                        (source.text[after] == ' ' || source.text[after] == '\t' ||
-                         std::ispunct(static_cast<unsigned char>(source.text[after])))
-                    ? std::string()
-                    : suffix;
-            const auto formatted = monetary_decimal(match[1].str(), integer, match[2].str());
+            const auto formatted = monetary_decimal(value, integer, digits);
             if (!formatted) {
-                add_warning(warnings,
-                            WarningCode::UnresolvedNumber,
-                            "Unable to format Russian decimal currency",
-                            source,
-                            match);
-                return match.str();
+                warnings.add(WarningCode::UnresolvedNumber,
+                             "Unable to format Russian decimal currency",
+                             text.source_range(token.begin, match.end));
+                return match.original(text.text);
             }
-            return *formatted + punctuation;
+            return *formatted + currency_punctuation(text.text, match);
         });
     text = replace_percentages(text, {}, [&](NumericLiteral token, std::size_t end) {
         const auto value = text.text.substr(token.begin, token.end - token.begin);
@@ -772,34 +794,29 @@ MappedText normalize(MappedText text, WarningSink& warnings, ProtectedSpans prot
         return number_for_token(value, n) + " " +
                plural_form(n, "процент", "процента", "процентов");
     });
-    text = replace_numeric_matches(
-        text,
-        russian::patterns().currency,
-        [&](const std::smatch& match, const MappedText& source) {
-            if (has_genitive_prefix(source, static_cast<std::size_t>(match.position())))
-                return match.str();
-            long long n = 0;
-            if (!try_parse_long(match[1].str(), n)) {
-                add_warning_without_suffix(warnings,
-                                           WarningCode::UnresolvedNumber,
-                                           "Unable to parse Russian currency",
-                                           source,
-                                           match,
-                                           3);
-                return match.str();
-            }
-            const auto suffix = match[3].str();
-            const auto after = static_cast<std::size_t>(match.position()) +
-                               static_cast<std::size_t>(match.length());
-            const auto punctuation =
-                suffix == "." && after < source.text.size() &&
-                        (source.text[after] == ' ' || source.text[after] == '\t' ||
-                         std::ispunct(static_cast<unsigned char>(source.text[after])))
-                    ? std::string()
-                    : suffix;
-            return number_for_token(match[1].str(), n) + " " +
-                   plural_form(n, "рубль", "рубля", "рублей") + punctuation;
-        });
+    {
+        const Utf8Document document(text.text);
+        text =
+            replace_quantities(text, {{}, patterns().currency_suffix}, [&](const Quantity& match) {
+                const auto& token = match.number;
+                if (!document.valid ||
+                    !scan_admission(document, document.span_from_bytes(token.begin, match.end))
+                         .complete() ||
+                    has_genitive_prefix(text, token.begin))
+                    return match.original(text.text);
+                const auto value = token.integer(text.text);
+                long long n = 0;
+                if (!try_parse_long(value, n)) {
+                    warnings.add(WarningCode::UnresolvedNumber,
+                                 "Unable to parse Russian currency",
+                                 text.source_range(token.begin, match.unit_end));
+                    return match.original(text.text);
+                }
+                return number_for_token(value, n) + " " +
+                       plural_form(n, "рубль", "рубля", "рублей") +
+                       currency_punctuation(text.text, match);
+            });
+    }
     text = replace_numeric_matches(
         text, russian::patterns().time, [&](const std::smatch& match, const MappedText& source) {
             if (has_genitive_prefix(source, static_cast<std::size_t>(match.position()))) {
@@ -823,24 +840,21 @@ MappedText normalize(MappedText text, WarningSink& warnings, ProtectedSpans prot
             return number(h) + " " + plural_form(h, "час", "часа", "часов") + " " +
                    feminine_number(m) + " " + plural_form(m, "минута", "минуты", "минут");
         });
-    text = replace_matches(
-        text,
-        russian::patterns().measurement,
-        [&](const std::smatch& match, const MappedText& source) {
-            if (has_genitive_prefix(source, static_cast<std::size_t>(match.position())))
-                return match.str();
+    text =
+        replace_quantities(text, {",", patterns().measurement_suffix}, [&](const Quantity& match) {
+            const auto& token = match.number;
+            if (has_genitive_prefix(text, token.begin))
+                return match.original(text.text);
             long long n = 0;
-            const auto fraction = match[2].str();
-            if (!try_parse_long(match[1].str(), n) || fraction.size() > 3) {
-                add_warning_without_suffix(warnings,
-                                           WarningCode::UnresolvedNumber,
-                                           "Unable to parse Russian measurement",
-                                           source,
-                                           match,
-                                           4);
-                return match.str();
+            const auto value = token.integer(text.text);
+            const auto fraction = token.fraction(text.text);
+            if (!try_parse_long(value, n) || fraction.size() > 3) {
+                warnings.add(WarningCode::UnresolvedNumber,
+                             "Unable to parse Russian measurement",
+                             text.source_range(token.begin, match.unit_end));
+                return match.original(text.text);
             }
-            const auto unit_source = match[3].str();
+            const auto unit_source = match.unit(text.text);
             const std::string unit =
                 !fraction.empty() &&
                         (unit_source.find("кг") == 0 || unit_source.find("килограмм") == 0)
@@ -870,74 +884,92 @@ MappedText normalize(MappedText text, WarningSink& warnings, ProtectedSpans prot
                     ? plural_form(n, "гигабайт", "гигабайта", "гигабайт")
                     : plural_form(n, "мегабайт", "мегабайта", "мегабайт");
             if (!fraction.empty())
-                return decimal(n, fraction) + " " + unit + match[4].str();
-            return number_for_token(match[1].str(), n) + " " + unit + match[4].str();
+                return decimal(n, fraction) + " " + unit + match.delimiter(text.text);
+            return number_for_token(value, n) + " " + unit + match.delimiter(text.text);
         });
-    const Utf8Document governed_decimals(text.text);
-    text = replace_matches(
-        text,
-        russian::patterns().genitive_decimal_context,
-        [&](const std::smatch& match, const MappedText& source) {
-            long long integer = 0;
-            if (!try_parse_long(match[2].str(), integer) || match[3].str().size() > 3) {
-                return match.str();
+    {
+        const auto governed = governed_numbers(text.text, patterns().decimal_governor, ",");
+        if (!governed.empty()) {
+            const Utf8Document document(text.text);
+            std::vector<SourceEdit> edits;
+            for (const auto& match : governed) {
+                const auto& token = match.number;
+                if (!token.decimal())
+                    continue;
+                // The delimiter belongs to the source mapping even if it is
+                // just the first byte of a multibyte character.
+                const auto end = token.end + (token.end < text.text.size());
+                if (overlaps_preserved_range(text, match.prefix, end))
+                    continue;
+                auto result = text.text.substr(match.prefix, end - match.prefix);
+                long long integer = 0;
+                const auto fraction = token.fraction(text.text);
+                if (try_parse_long(token.integer(text.text), integer) && fraction.size() <= 3) {
+                    auto after = end;
+                    while (after < text.text.size() &&
+                           (text.text[after] == ' ' || text.text[after] == '\t'))
+                        ++after;
+                    const auto point = codepoint_index_at_or_after(document, after);
+                    if (document.valid && point < document.points.size() &&
+                        tts_front::detail::text::is_letter(document.points[point].value)) {
+                        warnings.add(WarningCode::UnresolvedNumber,
+                                     "Unable to inflect a genitive decimal",
+                                     text.source_range(token.begin, token.end));
+                    } else {
+                        result = text.text.substr(match.prefix, token.begin - match.prefix) +
+                                 decimal_genitive(integer, fraction) +
+                                 text.text.substr(token.end, end - token.end);
+                    }
+                }
+                edits.push_back({match.prefix, end, std::move(result)});
             }
-            const auto begin = static_cast<std::size_t>(match.position(2));
-            const auto end = begin + static_cast<std::size_t>(match.length(2)) +
-                             static_cast<std::size_t>(match.length(3)) + 1;
-            auto after = static_cast<std::size_t>(match.position(4)) +
-                         static_cast<std::size_t>(match.length(4));
-            while (after < source.text.size() &&
-                   (source.text[after] == ' ' || source.text[after] == '\t'))
-                ++after;
-            const auto after_point = codepoint_index_at_or_after(governed_decimals, after);
-            const bool noun_follows =
-                governed_decimals.valid && after_point < governed_decimals.points.size() &&
-                tts_front::detail::text::is_letter(governed_decimals.points[after_point].value);
-            if (noun_follows) {
-                warnings.add(WarningCode::UnresolvedNumber,
-                             "Unable to inflect a genitive decimal",
-                             source.source_range(begin, end));
-                return match.str();
-            }
-            return match[1].str() + decimal_genitive(integer, match[3].str()) + match[4].str();
-        });
-    const Utf8Document decimal_document(text.text);
-    const DecimalGroupIndex decimals(decimal_document);
-    text = replace_numeric_matches(
-        text,
-        decimal_document,
-        russian::patterns().decimal,
-        [&](const std::smatch& match, const MappedText& source) {
-            if (has_genitive_prefix(source, static_cast<std::size_t>(match.position())))
-                return match.str();
-            const auto match_begin = static_cast<std::size_t>(match.position());
-            const auto match_end = match_begin + static_cast<std::size_t>(match.length());
-            const auto malformed_end = decimals.continuation_end(match_end);
-            if (malformed_end > match_end) {
+            text = apply_source_edits(text, std::move(edits));
+        }
+    }
+    {
+        const Utf8Document document(text.text);
+        const DecimalGroupIndex decimals(document);
+        const auto format = [&](const NumericLiteral& token, std::size_t end) {
+            const auto original = [&] { return text.text.substr(token.begin, end - token.begin); };
+            if (!scan_admission(document, document.span_from_bytes(token.begin, end)).complete() ||
+                has_genitive_prefix(text, token.begin))
+                return original();
+            const auto malformed_end = decimals.continuation_end(end);
+            if (malformed_end > end) {
                 warnings.add(WarningCode::UnresolvedNumber,
                              "Unable to parse Russian decimal",
-                             source.source_range(match_begin, malformed_end));
+                             text.source_range(token.begin, malformed_end));
                 const auto continuation_end = decimals.continuation_end(malformed_end);
-                if (continuation_end > malformed_end) {
-                    warnings.preserve(source.source_range(match_begin, continuation_end));
-                }
-                return match.str();
+                if (continuation_end > malformed_end)
+                    warnings.preserve(text.source_range(token.begin, continuation_end));
+                return original();
             }
+            const auto value = token.integer(text.text);
+            const auto digits = token.fraction(text.text);
             long long integer = 0, fraction = 0;
-            if (!try_parse_long(match[1].str(), integer) ||
-                !try_parse_long(match[2].str(), fraction) || match[2].str().size() > 3) {
-                add_warning_without_suffix(warnings,
-                                           WarningCode::UnresolvedNumber,
-                                           "Unable to parse Russian decimal",
-                                           source,
-                                           match,
-                                           3);
-                return match.str();
+            if (!try_parse_long(value, integer) || !try_parse_long(digits, fraction) ||
+                digits.size() > 3) {
+                warnings.add(WarningCode::UnresolvedNumber,
+                             "Unable to parse Russian decimal",
+                             text.source_range(token.begin, token.end));
+                return original();
             }
-            const auto prefix = integer == 0 && match[1].str().front() == '-' ? "минус " : "";
-            return std::string(prefix) + decimal(integer, match[2].str()) + match[3].str();
-        });
+            const auto prefix = integer == 0 && value.front() == '-' ? "минус " : "";
+            return std::string(prefix) + decimal(integer, digits) +
+                   text.text.substr(token.end, end - token.end);
+        };
+        std::vector<SourceEdit> edits;
+        std::size_t cursor = 0;
+        while (const auto token = next_numeric_literal(text.text, cursor, ",")) {
+            cursor = token->end;
+            if (!token->decimal())
+                continue;
+            cursor += cursor < text.text.size();
+            if (document.valid && !overlaps_preserved_range(text, token->begin, cursor))
+                edits.push_back({token->begin, cursor, format(*token, cursor)});
+        }
+        text = apply_source_edits(text, std::move(edits));
+    }
     normalize_bounded_nouns(text, warnings, protected_spans);
     text = replace_generic_numbers(text, [&](const Utf8Document& document, SourceRange token) {
         const auto number = text.text.substr(token.offset, token.length);

@@ -26,6 +26,14 @@ struct NumericLiteral {
     bool decimal() const {
         return end != integer_end;
     }
+
+    std::string integer(const std::string& input) const {
+        return input.substr(begin, integer_end - begin);
+    }
+
+    std::string fraction(const std::string& input) const {
+        return decimal() ? input.substr(integer_end + 1, end - integer_end - 1) : std::string();
+    }
 };
 
 std::size_t scan_digits_end(std::string_view input, std::size_t begin);

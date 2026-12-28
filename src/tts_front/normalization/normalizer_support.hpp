@@ -11,6 +11,63 @@
 
 namespace tts_front::detail {
 
+struct Quantity {
+    NumericLiteral number;
+    std::size_t unit_begin;
+    std::size_t unit_end;
+    std::size_t end;
+
+    std::string original(const std::string& input) const {
+        return input.substr(number.begin, end - number.begin);
+    }
+
+    std::string unit(const std::string& input) const {
+        return input.substr(unit_begin, unit_end - unit_begin);
+    }
+
+    std::string delimiter(const std::string& input) const {
+        return input.substr(unit_end, end - unit_end);
+    }
+};
+
+struct QuantityPattern {
+    std::string_view separators;
+    const std::regex& suffix;
+    bool require_fraction = false;
+};
+
+// Suffixes capture a bounded unit followed by its consumed delimiter. No
+// regex sees an unbounded magnitude or has to retry at its interior digits.
+template <typename Visitor>
+void scan_quantities(const std::string& input, QuantityPattern pattern, Visitor visit) {
+    std::size_t cursor = 0;
+    std::smatch suffix;
+    while (const auto token = next_numeric_literal(input, cursor, pattern.separators)) {
+        cursor = token->integer_end;
+        if (pattern.require_fraction && !token->decimal())
+            continue;
+        const auto unit = skip_numeric_space(input, token->end);
+        if (!std::regex_search(input.begin() + unit,
+                               input.end(),
+                               suffix,
+                               pattern.suffix,
+                               std::regex_constants::match_continuous))
+            continue;
+        cursor = unit + suffix.length();
+        visit(Quantity{*token, unit, unit + suffix.length(1), cursor});
+    }
+}
+
+template <typename Formatter>
+MappedText replace_quantities(const MappedText& input, QuantityPattern pattern, Formatter format) {
+    std::vector<SourceEdit> edits;
+    scan_quantities(input.text, pattern, [&](const Quantity& match) {
+        if (!overlaps_preserved_range(input, match.number.begin, match.end))
+            edits.push_back({match.number.begin, match.end, format(match)});
+    });
+    return apply_source_edits(input, std::move(edits));
+}
+
 template <typename Formatter>
 MappedText
 replace_matches(const MappedText& input, const std::regex& pattern, Formatter formatter) {
