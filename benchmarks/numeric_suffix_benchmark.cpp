@@ -12,10 +12,33 @@
 namespace {
 
 double sample(std::size_t count, std::string_view kind, std::string_view mode) {
-    const std::string prefix = kind == "mixed" || kind == "marked" ? "Уже́ English " : "";
+    const bool complete = kind == "complete" || kind == "complete_mixed";
+    const bool decimal = kind == "decimal";
+    const bool version = kind == "version";
+    const bool tail = kind == "tail";
+    const bool governed = kind == "governed";
+    const std::string prefix = version                        ? "Report текст v1."
+                               : tail                         ? "Тест English "
+                               : governed                     ? "после "
+                               : decimal && mode == "segment" ? "Тест Test "
+                               : kind == "mixed" || kind == "marked" || kind == "complete_mixed"
+                                   ? "Уже́ English "
+                                   : "";
     std::string input(prefix);
-    for (std::size_t i = 0; i != count; ++i)
-        input += kind == "interleaved" ? "1e+x1e+2x" : "1e+x";
+    if (version || governed || kind == "magnitude") {
+        input.append(count, '7');
+        if (governed)
+            input += "%";
+    } else if (tail) {
+        input += "5 kg";
+        input.append(count, 'x');
+    } else if (decimal) {
+        for (std::size_t i = 0; i != count; ++i)
+            input += i == 0 ? "1234,12 345;" : " 1234,12 345;";
+    } else {
+        for (std::size_t i = 0; i != count; ++i)
+            input += complete ? "1e+2x" : (kind == "interleaved" ? "1e+x1e+2x" : "1e+x");
+    }
     if (kind == "marked")
         input += " кѓ";
     else if (kind == "numbers") {
@@ -54,19 +77,32 @@ double sample(std::size_t count, std::string_view kind, std::string_view mode) {
         }
         const auto result = frontend.process(input, options);
         const bool mixed = !prefix.empty() && (mode == "auto" || mode == "segment");
+        const auto numeric_count = complete || decimal ? count : (version ? 0u : 1u);
         if (result.original_text != input || result.normalized_text != input ||
-            result.pronunciation_text != input || result.warnings.size() != (mixed ? 2u : 1u))
+            result.pronunciation_text != input ||
+            result.warnings.size() != numeric_count + (mixed ? 1u : 0u))
             return false;
         if (mixed &&
             (result.warnings.front().code != tts_front::WarningCode::AmbiguousNormalization ||
              result.warnings.front().offset != 0 || result.warnings.front().length != input.size()))
             return false;
-        const auto& warning = result.warnings.back();
-        return warning.code == tts_front::WarningCode::UnresolvedNumber &&
-               warning.offset == prefix.size() && warning.length == input.size() - prefix.size() &&
-               warning.message == (kind == "marked" && mode == "segment"
-                                       ? "Unsupported mixed-language numeric candidate"
-                                       : "Unsupported numeric-like candidate preserved verbatim");
+        for (std::size_t i = 0; i != numeric_count; ++i) {
+            const auto& warning = result.warnings[i + (mixed ? 1 : 0)];
+            const auto delta = complete ? (i / 2) * 10 + (i % 2 ? 7 : 0) : i * 13;
+            const auto length = complete  ? (i % 2 ? 2u : 6u)
+                                : decimal ? 11u
+                                          : input.size() - prefix.size();
+            const auto message = decimal    ? "Unable to parse Russian decimal"
+                                 : governed ? "Unable to inflect a compound numeric surface"
+                                 : (kind == "marked" || tail) && mode == "segment"
+                                     ? "Unsupported mixed-language numeric candidate"
+                                     : "Unsupported numeric-like candidate preserved verbatim";
+            if (warning.code != tts_front::WarningCode::UnresolvedNumber ||
+                warning.offset != prefix.size() + delta || warning.length != length ||
+                warning.message != message)
+                return false;
+        }
+        return true;
     };
     std::array<double, 3> samples{};
     for (auto& time : samples) {
@@ -91,30 +127,49 @@ double sample(std::size_t count, std::string_view kind, std::string_view mode) {
 int main(int argc, char** argv) {
     if (argc != 1 && argc != 3)
         return 2;
-    constexpr std::array<std::size_t, 5> counts = {1000, 2000, 4000, 8000, 16000};
+    using Sizes = std::array<std::size_t, 5>;
+    constexpr Sizes standard = {1000, 2000, 4000, 8000, 16000};
+    constexpr Sizes complete = {1250, 2500, 5000, 10000, 20000};
+    constexpr Sizes magnitudes = {6250, 12500, 25000, 50000, 100000};
+    constexpr Sizes decimals = {500, 1000, 2000, 4000, 8000};
+    using Modes = std::array<std::string_view, 5>;
+    constexpr Modes pipeline = {"ru", "en", "auto", "segment", ""};
+    constexpr Modes both = {"ru", "en", "auto", "segment", "scanner"};
+    struct Workload {
+        std::string_view kind;
+        Sizes counts;
+        Modes modes;
+    };
+    constexpr Workload loads[] = {
+        {"plain", standard, pipeline},
+        {"mixed", standard, pipeline},
+        {"marked", standard, pipeline},
+        {"numbers", standard, both},
+        {"slash", standard, both},
+        {"percent", standard, both},
+        {"digits", standard, both},
+        {"word", standard, pipeline},
+        {"interleaved", standard, {"scanner"}},
+        {"complete", complete, {"ru", "en", "auto"}},
+        {"complete_mixed", complete, {"segment"}},
+        {"decimal", decimals, {"ru", "segment"}},
+        {"magnitude", magnitudes, {"en"}},
+        {"governed", magnitudes, {"ru"}},
+        {"version", magnitudes, {"segment"}},
+        {"tail", magnitudes, {"segment"}},
+    };
     bool passed = true;
     bool selected = false;
-    for (const std::string_view kind : {"plain",
-                                        "mixed",
-                                        "marked",
-                                        "numbers",
-                                        "slash",
-                                        "percent",
-                                        "digits",
-                                        "word",
-                                        "interleaved"}) {
-        for (const std::string_view mode : {"ru", "en", "auto", "segment", "scanner"}) {
-            if (mode == "scanner" && kind != "numbers" && kind != "slash" && kind != "percent" &&
-                kind != "digits" && kind != "interleaved")
+    for (const auto& load : loads) {
+        const auto kind = load.kind;
+        const auto& counts = load.counts;
+        for (const auto mode : load.modes) {
+            if (mode.empty())
                 continue;
-            if (mode != "scanner" && kind == "interleaved")
-                continue;
-            if (kind == "digits" && mode != "scanner" && mode != "ru")
-                continue; // Long unbroken EN digit runs are a separate regex-stack finding.
             if (argc == 3 && (kind != argv[1] || mode != argv[2]))
                 continue;
             selected = true;
-            std::array<double, counts.size()> times{};
+            std::array<double, standard.size()> times{};
             for (std::size_t i = counts.size(); i-- > 0;) {
                 times[i] = sample(counts[i], kind, mode);
                 if (times[i] <= 0) {
@@ -130,6 +185,12 @@ int main(int argc, char** argv) {
             }
             const auto doubling = std::exp(slope);
             std::cout << kind << ' ' << mode << " fitted doubling=" << doubling << "x\n";
+            if (kind == "plain" && mode == "ru") {
+                const auto elapsed = sample(25000, kind, mode);
+                if (elapsed <= 0)
+                    return 1;
+                std::cout << "plain ru 100000 bytes seconds=" << elapsed << '\n';
+            }
             if (doubling > 3.25)
                 passed = false;
         }
