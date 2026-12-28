@@ -51,12 +51,22 @@ def ownership_inputs():
     return list(dict.fromkeys(''.join(parts) for parts in product(heads, gaps, tails)))
 
 
+def boundary_inputs():
+    return [''.join(parts) for parts in product(
+        ('', 'после ', 'до ', 'Report: план ', 'RTX 4090 ', '1. ', 'x', 'ж́'),
+        ('', '+', '-', '−'),
+        ('2', '2 000', '2\u00a0000', '2\u202f000', '2,000', '2.5'),
+        ('', ' руб.', ' кг', ' kg', ' ₽'),
+        ('', '́', '́ слово', 'x', 'я', '.', '/4', ' /4', ' #4', '; 3', ' — текст', ' next'))]
+
+
 if __name__ == '__main__':
     dest = Path(sys.argv[1])
     dest.mkdir(parents=True, exist_ok=True)
     for label, inputs, expected in (('extra', extra_inputs(), 1360),
                                     ('stress', stress_inputs(), 10768),
-                                    ('owners-2352', ownership_inputs(), 2352)):
+                                    ('owners-2352', ownership_inputs(), 2352),
+                                    ('boundaries', boundary_inputs(), 11520)):
         assert len(inputs) == len(set(inputs)) == expected
         data = b''.join(text.encode().hex().encode() + b'\n' for text in inputs)
         path = dest / (label + '.hex')

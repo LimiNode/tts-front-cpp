@@ -72,6 +72,60 @@ struct Check {
     }
 };
 
+bool nonbreaking_groups(const Check& check) {
+    const auto message = check.mode == Mode::Segment ? mixed : generic;
+    for (const auto* space : {"\u00a0", "\u202f"}) {
+        const auto group = std::string("2") + space + "000";
+        for (const auto* sign : {"", "+", "-", "−"}) {
+            const auto quantity = sign + group + " кѓ";
+            for (const auto* tail : {"", ";", "."}) {
+                if (!check(quantity + tail,
+                           quantity + tail,
+                           {{0, quantity.size(), message}},
+                           false,
+                           std::string(sign) + "2 000 кѓ" + tail))
+                    return false;
+            }
+        }
+        const auto marked = group + " кѓ";
+        if (!check(marked + " слово",
+                   marked + " слово",
+                   {{0, marked.size(), message}},
+                   false,
+                   "2 000 кѓ слово"))
+            return false;
+        const auto input = "до " + group + " руб.";
+        for (const bool cleanup : {false, true}) {
+            TextFrontendOptions options;
+            options.language = check.mode == Mode::Ru   ? Language::Russian
+                               : check.mode == Mode::En ? Language::English
+                                                        : Language::Auto;
+            if (check.mode == Mode::Segment)
+                options.mixed_language_policy = MixedLanguagePolicy::SegmentCandidates;
+            options.cleanup_spacing = cleanup;
+            const auto result = check.frontend.process(input, options);
+            const bool spoken = cleanup && check.mode != Mode::En;
+            const auto expected = spoken    ? "до две тысячи рублей."
+                                  : cleanup ? "до 2 000 руб."
+                                            : input;
+            if (result.original_text != input || result.normalized_text != expected ||
+                result.pronunciation_text != expected ||
+                result.warnings.size() != (spoken ? 0u : 1u))
+                return false;
+            if (!spoken) {
+                const auto& warning = result.warnings.front();
+                const auto suffix = check.mode == Mode::En        ? 7u
+                                    : check.mode == Mode::Segment ? 8u
+                                                                  : 0u;
+                if (warning.code != WarningCode::UnresolvedNumber || warning.message != message ||
+                    warning.offset != 5 || warning.length != group.size() + suffix)
+                    return false;
+            }
+        }
+    }
+    return true;
+}
+
 bool order(const Check& check) {
     const auto message = check.mode == Mode::Segment ? mixed : generic;
     const std::string amount = "+2,50 руб./2";
@@ -663,7 +717,7 @@ int main() {
     bool ok = true;
     for (const auto mode : {Mode::Ru, Mode::En, Mode::Auto, Mode::Segment}) {
         const Check check{mode, {}};
-        if (!order(check) || !money(check) || !intersections(check) ||
+        if (!nonbreaking_groups(check) || !order(check) || !money(check) || !intersections(check) ||
             !calendar_and_technical_neighbors(check))
             return 1;
         ok = grouped_owner_boundaries(check) && ok;
