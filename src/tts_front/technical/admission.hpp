@@ -1,6 +1,7 @@
 #pragma once
 
 #include "tts_front/core/normalization_support.hpp"
+#include "tts_front/core/utf8_document.hpp"
 
 #include <string_view>
 #include <vector>
@@ -18,7 +19,7 @@ protect_numeric_candidates(MappedText text, WarningSink& warnings, ProtectedSpan
 // Optional admission barriers share the scan but leave numeric-owned generic
 // scientific/hash continuations visible to the numeric admission endpoint.
 std::vector<SourceRange>
-scan_protected_ranges(std::string_view text,
+scan_protected_ranges(const Utf8Document& document,
                       std::vector<SourceRange>* admission_barriers = nullptr);
 
 } // namespace tts_front::detail::technical

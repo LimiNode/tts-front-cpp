@@ -37,8 +37,6 @@
 namespace tts_front {
 namespace {
 
-using CodePoint = detail::Utf8CodePoint;
-using detail::decode_utf8;
 using detail::MappedText;
 using detail::WarningSink;
 
@@ -143,8 +141,8 @@ TextFrontendResult TextFrontend::process(std::string_view input,
                                          const TextFrontendOptions& options) const {
     TextFrontendResult result;
     result.original_text = std::string(input);
-    std::vector<CodePoint> points;
-    if (!decode_utf8(input, points)) {
+    detail::Utf8Document document(input);
+    if (!document.valid) {
         add_warning(
             result.warnings, WarningCode::InvalidUtf8, "Input is not valid UTF-8", 0, input.size());
         return result;
@@ -152,7 +150,7 @@ TextFrontendResult TextFrontend::process(std::string_view input,
     WarningSink warning_sink{result.warnings, {}};
     MappedText text = MappedText::from_original(input, &warning_sink.preserved_ranges);
     if (options.cleanup_spacing)
-        text = detail::cleanup_spacing(text);
+        detail::cleanup_spacing(text, document);
     bool has_cyrillic = false;
     bool has_latin = false;
     std::optional<detail::TechnicalRangeIndex> technical_index;
@@ -160,14 +158,15 @@ TextFrontendResult TextFrontend::process(std::string_view input,
     bool lexical_has_latin = false;
     Language language = options.language;
     if (language == Language::Auto) {
-        technical_index = detail::build_technical_range_index(text.text);
-        detail::detect_mixed_language(
-            text.text, lexical_has_cyrillic, lexical_has_latin, *technical_index);
+        technical_index = detail::build_technical_range_index(document);
+        const auto mixed_language = detail::detect_mixed_language(
+            document, lexical_has_cyrillic, lexical_has_latin, *technical_index);
         if (options.mixed_language_policy == MixedLanguagePolicy::SegmentCandidates) {
-            language =
-                detail::detect_mixed_language(text.text, has_cyrillic, has_latin, *technical_index);
+            language = mixed_language;
+            has_cyrillic = lexical_has_cyrillic;
+            has_latin = lexical_has_latin;
         } else {
-            language = detail::detect_language(text.text, has_cyrillic, has_latin);
+            language = detail::detect_language(document, has_cyrillic, has_latin);
         }
     }
     if (options.language == Language::Auto && has_cyrillic && has_latin)
@@ -184,15 +183,16 @@ TextFrontendResult TextFrontend::process(std::string_view input,
     }
     if (options.normalize) {
         if (!technical_index)
-            technical_index = detail::build_technical_range_index(text.text);
+            technical_index = detail::build_technical_range_index(document);
         detail::SourceRangeIndex signed_colon_ranges;
-        text = detail::protect_signed_colon_candidates(std::move(text),
-                                                       warning_sink,
-                                                       technical_index->admission_barriers,
-                                                       &signed_colon_ranges);
+        detail::protect_signed_colon_candidates(text,
+                                                document,
+                                                warning_sink,
+                                                technical_index->admission_barriers,
+                                                &signed_colon_ranges);
         detail::ProtectedSpans protected_spans;
         {
-            detail::TypedCandidates candidates(text.text, std::move(signed_colon_ranges));
+            detail::TypedCandidates candidates(std::move(document), std::move(signed_colon_ranges));
             const bool segmented =
                 options.language == Language::Auto &&
                 options.mixed_language_policy == MixedLanguagePolicy::SegmentCandidates &&
@@ -225,25 +225,26 @@ TextFrontendResult TextFrontend::process(std::string_view input,
             text = detail::english::normalize(
                 std::move(text), warning_sink, std::move(protected_spans));
     }
-    if (options.cleanup_spacing)
-        text = detail::cleanup_spacing(text);
+    auto pronunciation_document =
+        options.normalize ? detail::Utf8Document(text.text) : std::move(document);
+    if (options.cleanup_spacing && options.normalize)
+        detail::cleanup_spacing(text, pronunciation_document);
     result.normalized_text = text.text;
     result.pronunciation_text = text.text;
     std::optional<detail::TechnicalRangeIndex> pronunciation_technical_index;
     std::optional<detail::LocalLanguageOwnerIndex> pronunciation_owner_index;
     if (options.language == Language::Auto &&
         options.mixed_language_policy == MixedLanguagePolicy::SegmentCandidates) {
-        pronunciation_technical_index = detail::build_technical_range_index(result.normalized_text);
+        pronunciation_technical_index = detail::build_technical_range_index(pronunciation_document);
         pronunciation_owner_index = detail::build_local_language_owner_index(
-            result.normalized_text, *pronunciation_technical_index);
+            pronunciation_document, *pronunciation_technical_index);
     }
     const bool stress_enabled =
         options.resolve_stress && options.stress_mode != StressMode::Disabled;
 
     // Dictionary phrases are matched on complete token sequences, longest first, without rescanning output.
     std::vector<const PronunciationDictionary::Entry*> matched_entries;
-    const auto spans = detail::token_spans(text.text);
-    const detail::Utf8Document pronunciation_document(text.text);
+    const auto spans = detail::token_spans(pronunciation_document);
     // A dictionary rewrite owns trailing source marks, never the replacement.
     const auto dictionary_end = [&](const std::size_t byte_end) {
         auto point = detail::codepoint_index_at_or_after(pronunciation_document, byte_end);
@@ -416,7 +417,7 @@ TextFrontendResult TextFrontend::process(std::string_view input,
         result.pronunciation_text = std::move(rendered);
     }
 
-    const auto normalized_spans = detail::token_spans(result.normalized_text);
+    const auto& normalized_spans = spans;
     for (std::size_t span_index = 0; span_index < normalized_spans.size(); ++span_index) {
         const auto& span = normalized_spans[span_index];
         const std::string token = result.normalized_text.substr(span.begin, span.end - span.begin);
@@ -508,7 +509,7 @@ TextFrontendResult TextFrontend::process(std::string_view input,
                 if (homographs_only) {
                     // Explicit user accents are already authoritative, including ordinary words.
                     std::size_t rewrite_cursor = 0;
-                    for (const auto span : detail::token_spans(result.normalized_text, true)) {
+                    for (const auto span : detail::token_spans(pronunciation_document, true)) {
                         while (rewrite_cursor < source_rewrites.size() &&
                                source_rewrites[rewrite_cursor].end <= span.begin)
                             ++rewrite_cursor;

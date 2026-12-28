@@ -10,8 +10,8 @@
 
 namespace tts_front::detail {
 
-TypedCandidates::TypedCandidates(std::string_view input, SourceRangeIndex prior)
-    : document(input), signed_colon_ranges(std::move(prior)) {}
+TypedCandidates::TypedCandidates(Utf8Document input, SourceRangeIndex prior)
+    : document(std::move(input)), signed_colon_ranges(std::move(prior)) {}
 
 void TypedCandidates::build_groups(const std::vector<SourceRange>& technical_barriers) {
     for (const auto& range : signed_colon_ranges)

@@ -88,7 +88,7 @@ int main() {
             spoken.front().length != 3)
             return false;
         const auto email = local + "@example.com";
-        const auto ranges = technical::scan_protected_ranges(email);
+        const auto ranges = technical::scan_protected_ranges(Utf8Document(email));
         if (ranges.size() != 1 || ranges.front().offset != 0 ||
             ranges.front().length != email.size() ||
             !technical::scan_pronunciation_candidates(email).empty())
@@ -107,7 +107,7 @@ int main() {
             if (!technical::scan_pattern_ranges(invalid, pattern).empty())
                 return false;
         const auto email = local + "@example.com";
-        const auto ranges = technical::scan_protected_ranges(email);
+        const auto ranges = technical::scan_protected_ranges(Utf8Document(email));
         if (ranges.size() != 1 || ranges.front().offset != 0 ||
             ranges.front().length != email.size() ||
             !technical::scan_pronunciation_candidates(email).empty())

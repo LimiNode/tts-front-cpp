@@ -250,17 +250,16 @@ void collect_malformed_candidates(const MappedText& input,
 
 } // namespace
 
-TechnicalRangeIndex build_technical_range_index(std::string_view text) {
+TechnicalRangeIndex build_technical_range_index(const Utf8Document& document) {
     TechnicalRangeIndex index;
-    index.ranges = technical::scan_protected_ranges(text, &index.admission_barriers);
+    index.ranges = technical::scan_protected_ranges(document, &index.admission_barriers);
     return index;
 }
 
 LocalLanguageOwnerIndex
-build_local_language_owner_index(std::string_view text,
+build_local_language_owner_index(const Utf8Document& document,
                                  const TechnicalRangeIndex& technical_index) {
     LocalLanguageOwnerIndex index;
-    const Utf8Document document(text);
     if (!document.valid)
         return index;
 
@@ -319,16 +318,14 @@ build_local_language_owner_index(std::string_view text,
     return index;
 }
 
-Language detect_mixed_language(std::string_view text,
+Language detect_mixed_language(const Utf8Document& document,
                                bool& has_cyrillic,
                                bool& has_latin,
                                const TechnicalRangeIndex& technical_index) {
-    std::vector<Utf8CodePoint> points;
-    decode_utf8(text, points);
     std::size_t cyrillic_count = 0;
     std::size_t latin_count = 0;
     std::size_t cursor = 0;
-    for (const auto& point : points) {
+    for (const auto& point : document.points) {
         while (cursor < technical_index.ranges.size() &&
                technical_index.ranges[cursor].offset + technical_index.ranges[cursor].length <=
                    point.offset)

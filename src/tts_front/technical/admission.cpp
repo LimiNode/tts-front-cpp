@@ -496,11 +496,12 @@ MappedText protect_numeric_candidates(MappedText text,
     return apply_source_edits(text, std::move(edits));
 }
 
-std::vector<SourceRange> scan_protected_ranges(const std::string_view text,
+std::vector<SourceRange> scan_protected_ranges(const Utf8Document& document,
                                                std::vector<SourceRange>* admission_barriers) {
     std::vector<SourceRange> ranges;
-    const Utf8Document document(admission_barriers ? text : std::string_view{});
-    const auto numeric_index = build_numeric_surface_index(document);
+    const auto text = document.bytes;
+    const auto numeric_index =
+        admission_barriers ? build_numeric_surface_index(document) : NumericSurfaceIndex{};
     for (const auto pattern : technical_pattern_catalog()) {
         for (const auto& range : scan_pattern_ranges(text, pattern)) {
             ranges.push_back(range);

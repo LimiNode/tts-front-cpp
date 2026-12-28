@@ -7,9 +7,14 @@
 namespace tts_front::detail {
 
 std::vector<TokenSpan> token_spans(std::string_view text, const bool include_combining_marks) {
-    std::vector<Utf8CodePoint> points;
-    if (!decode_utf8(text, points))
+    return token_spans(Utf8Document(text), include_combining_marks);
+}
+
+std::vector<TokenSpan> token_spans(const Utf8Document& document,
+                                   const bool include_combining_marks) {
+    if (!document.valid)
         return {};
+    const auto& points = document.points;
     std::vector<TokenSpan> spans;
     std::size_t begin = std::string::npos;
     std::size_t end = 0;
