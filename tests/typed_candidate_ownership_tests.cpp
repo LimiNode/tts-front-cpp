@@ -33,6 +33,17 @@ struct Check {
                     bool ambiguous = false,
                     std::string_view cleaned = {},
                     std::string_view pronunciation = {}) const {
+        const auto clean = cleaned.empty() ? std::string_view(expected) : cleaned;
+        const auto raw_ok = expect(input, false, expected, warnings, ambiguous, pronunciation);
+        return expect(input, true, clean, warnings, ambiguous, pronunciation) && raw_ok;
+    }
+
+    bool expect(const std::string& input,
+                bool cleanup,
+                std::string_view target,
+                std::vector<Diagnostic> warnings,
+                bool ambiguous = false,
+                std::string_view pronunciation = {}) const {
         TextFrontendOptions options;
         options.language = mode == Mode::Ru   ? Language::Russian
                            : mode == Mode::En ? Language::English
@@ -42,33 +53,29 @@ struct Check {
         if (ambiguous)
             warnings.insert(warnings.begin(),
                             {0, input.size(), mode == Mode::Segment ? segmented : dominant});
-        bool passed = true;
-        for (const bool cleanup : {false, true}) {
-            options.cleanup_spacing = cleanup;
-            const auto result = frontend.process(input, options);
-            const auto target = cleanup && !cleaned.empty() ? cleaned : std::string_view(expected);
-            const auto pronounced = pronunciation.empty() ? target : pronunciation;
-            bool ok = result.original_text == input && result.normalized_text == target &&
-                      result.pronunciation_text == pronounced &&
-                      result.warnings.size() == warnings.size();
-            for (std::size_t i = 0; ok && i < warnings.size(); ++i) {
-                const auto& actual = result.warnings[i];
-                const auto& gold = warnings[i];
-                const auto code = ambiguous && i == 0 ? WarningCode::AmbiguousNormalization
-                                                      : WarningCode::UnresolvedNumber;
-                ok = actual.code == code && actual.message == gold.message &&
-                     actual.offset == gold.offset && actual.length == gold.length;
-            }
-            if (!ok) {
-                std::cerr << "mode=" << static_cast<int>(mode) << " cleanup=" << cleanup
-                          << " input=" << input << " normalized=" << result.normalized_text
-                          << " pronunciation=" << result.pronunciation_text << '\n';
-                for (const auto& w : result.warnings)
-                    std::cerr << w.offset << ':' << w.length << ' ' << w.message << '\n';
-                passed = false;
-            }
+
+        options.cleanup_spacing = cleanup;
+        const auto result = frontend.process(input, options);
+        const auto pronounced = pronunciation.empty() ? target : pronunciation;
+        bool ok = result.original_text == input && result.normalized_text == target &&
+                  result.pronunciation_text == pronounced &&
+                  result.warnings.size() == warnings.size();
+        for (std::size_t i = 0; ok && i < warnings.size(); ++i) {
+            const auto& actual = result.warnings[i];
+            const auto& gold = warnings[i];
+            const auto code = ambiguous && i == 0 ? WarningCode::AmbiguousNormalization
+                                                  : WarningCode::UnresolvedNumber;
+            ok = actual.code == code && actual.message == gold.message &&
+                 actual.offset == gold.offset && actual.length == gold.length;
         }
-        return passed;
+        if (!ok) {
+            std::cerr << "mode=" << static_cast<int>(mode) << " cleanup=" << cleanup
+                      << " input=" << input << " normalized=" << result.normalized_text
+                      << " pronunciation=" << result.pronunciation_text << '\n';
+            for (const auto& w : result.warnings)
+                std::cerr << w.offset << ':' << w.length << ' ' << w.message << '\n';
+        }
+        return ok;
     }
 };
 
@@ -95,33 +102,13 @@ bool nonbreaking_groups(const Check& check) {
                    "2 000 кѓ слово"))
             return false;
         const auto input = "до " + group + " руб.";
-        for (const bool cleanup : {false, true}) {
-            TextFrontendOptions options;
-            options.language = check.mode == Mode::Ru   ? Language::Russian
-                               : check.mode == Mode::En ? Language::English
-                                                        : Language::Auto;
-            if (check.mode == Mode::Segment)
-                options.mixed_language_policy = MixedLanguagePolicy::SegmentCandidates;
-            options.cleanup_spacing = cleanup;
-            const auto result = check.frontend.process(input, options);
-            const bool spoken = cleanup && check.mode != Mode::En;
-            const auto expected = spoken    ? "до две тысячи рублей."
-                                  : cleanup ? "до 2 000 руб."
-                                            : input;
-            if (result.original_text != input || result.normalized_text != expected ||
-                result.pronunciation_text != expected ||
-                result.warnings.size() != (spoken ? 0u : 1u))
-                return false;
-            if (!spoken) {
-                const auto& warning = result.warnings.front();
-                const auto suffix = check.mode == Mode::En        ? 7u
-                                    : check.mode == Mode::Segment ? 8u
-                                                                  : 0u;
-                if (warning.code != WarningCode::UnresolvedNumber || warning.message != message ||
-                    warning.offset != 5 || warning.length != group.size() + suffix)
-                    return false;
-            }
-        }
+        const auto suffix = check.mode == Mode::En ? 7u : check.mode == Mode::Segment ? 8u : 0u;
+        const std::vector<Diagnostic> rejected = {{5, group.size() + suffix, message}};
+        if (!check.expect(input, false, input, rejected))
+            return false;
+        if (check.mode == Mode::En ? !check.expect(input, true, "до 2 000 руб.", rejected)
+                                   : !check.expect(input, true, "до две тысячи рублей.", {}))
+            return false;
     }
     return true;
 }

@@ -110,7 +110,7 @@ int main(int argc, char** argv) {
     };
 
     // Optional ordered hex input from generate_typed_ownership_probes.py.
-    // Use public defaults for the extra replay, including no dictionary.
+    // Keep diagnostics enabled, without the built-in replay's dictionary or initialisms.
     if (argc == 3) {
         std::ifstream inputs(argv[2]);
         std::string hex;

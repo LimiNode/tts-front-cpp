@@ -60,13 +60,23 @@ def boundary_inputs():
         ('', '́', '́ слово', 'x', 'я', '.', '/4', ' /4', ' #4', '; 3', ' — текст', ' next'))]
 
 
+def structural_inputs():
+    return [''.join(parts) for parts in product(
+        ('', 'Report: план ', 'https://x/1 ', 'user@host.com ', 'id=', '(', '$', '− $ '),
+        ('', '+', '-', '−'),
+        ('7 (123) 456-78-90', '12 34', '12 / 34', '2%', '1.2%', '01.02.2020', '12:30',
+         '1e+2x', '1e+x', '2,5 кг', '1234567890 ₽', '2 руб...foo'),
+        ('', ')', ' /4', '́а', '́ word', '; 3', '\n4', '… 4'))]
+
+
 if __name__ == '__main__':
     dest = Path(sys.argv[1])
     dest.mkdir(parents=True, exist_ok=True)
     for label, inputs, expected in (('extra', extra_inputs(), 1360),
                                     ('stress', stress_inputs(), 10768),
                                     ('owners-2352', ownership_inputs(), 2352),
-                                    ('boundaries', boundary_inputs(), 11520)):
+                                    ('boundaries', boundary_inputs(), 11520),
+                                    ('structure', structural_inputs(), 3072)):
         assert len(inputs) == len(set(inputs)) == expected
         data = b''.join(text.encode().hex().encode() + b'\n' for text in inputs)
         path = dest / (label + '.hex')
