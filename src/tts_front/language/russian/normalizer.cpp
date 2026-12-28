@@ -194,30 +194,101 @@ bool try_parse_context_year(const std::string& token, long long& year) {
            try_parse_long(token, year) && year >= 1000 && year <= 9999;
 }
 
+enum class YearForm { Locative, Accusative, Range };
+
+struct ContextYear {
+    YearForm form;
+    std::size_t begin;
+    std::size_t year;
+    std::size_t year_end;
+    std::size_t second;
+    std::size_t end;
+    bool attached;
+};
+
+std::vector<ContextYear> context_years(const std::string& input) {
+    std::vector<ContextYear> matches;
+    const auto year_end = [&](std::size_t begin) -> std::size_t {
+        std::smatch year;
+        if (!std::regex_search(input.begin() + begin,
+                               input.end(),
+                               year,
+                               patterns().signed_year,
+                               std::regex_constants::match_continuous))
+            return begin;
+        return begin + year.length();
+    };
+    for (std::sregex_iterator it(input.begin(), input.end(), patterns().year_governor), end;
+         it != end;
+         ++it) {
+        const auto begin = static_cast<std::size_t>(it->position());
+        const auto space = begin + it->length();
+        const auto first = skip_numeric_space(input, space);
+        if (first == space)
+            continue;
+        const auto first_end = year_end(first);
+        if (first == first_end)
+            continue;
+        const auto governor = it->str();
+        const auto form = governor == "В" || governor == "в"   ? YearForm::Locative
+                          : governor == "С" || governor == "с" ? YearForm::Range
+                                                               : YearForm::Accusative;
+        auto noun = skip_numeric_space(input, first_end);
+        const bool attached = noun == first_end;
+        std::size_t second = 0;
+        if (form == YearForm::Range) {
+            constexpr std::string_view to = "по";
+            if (attached || input.compare(noun, to.size(), to) != 0)
+                continue;
+            const auto after_to = noun + to.size();
+            second = skip_numeric_space(input, after_to);
+            if (second == after_to)
+                continue;
+            const auto second_end = year_end(second);
+            if (second_end == second)
+                continue;
+            noun = skip_numeric_space(input, second_end);
+            if (noun == second_end)
+                continue;
+        }
+        const std::string_view word = form == YearForm::Locative && !attached ? "году" : "год";
+        if (input.compare(noun, word.size(), word) != 0)
+            continue;
+        auto finish = noun + word.size();
+        if (attached && form == YearForm::Locative) {
+            for (const std::string_view ending : {"у", "а"}) {
+                if (input.compare(finish, ending.size(), ending) == 0) {
+                    finish += ending.size();
+                    break;
+                }
+            }
+        }
+        matches.push_back({form, begin, first, first_end, second, finish, attached});
+    }
+    return matches;
+}
+
 void collect_leading_zero_years(const MappedText& text,
                                 const Utf8Document& document,
                                 const std::vector<SourceRange>& technical_ranges,
+                                const std::vector<ContextYear>& years,
                                 SourceRangeIndex& rejected) {
-    for (std::sregex_iterator it(text.text.begin(), text.text.end(), patterns().year_range_context),
-         end;
-         it != end;
-         ++it) {
-        if (!has_context_boundary(text.text, static_cast<std::size_t>(it->position())))
+    const auto overlaps_technical = [&](std::size_t begin, std::size_t end) {
+        const auto first = std::lower_bound(technical_ranges.begin(),
+                                            technical_ranges.end(),
+                                            begin,
+                                            [](SourceRange range, std::size_t offset) {
+                                                return range.offset + range.length <= offset;
+                                            });
+        return first != technical_ranges.end() && first->offset < end;
+    };
+    for (const auto& range : years) {
+        if (range.form != YearForm::Range ||
+            (text.text[range.year] != '0' && text.text[range.second] != '0') ||
+            overlaps_technical(range.year, range.end) ||
+            overlaps_preserved_range(text, range.year, range.end))
             continue;
-        const auto range_begin = static_cast<std::size_t>(it->position(3));
-        const bool first_leading_zero = it->str(3).front() == '0';
-        const bool second_leading_zero = it->str(5).front() == '0';
-        if (!first_leading_zero && !second_leading_zero)
-            continue;
-        const auto match_end = static_cast<std::size_t>(it->position() + it->length());
-        if (std::any_of(
-                technical_ranges.begin(), technical_ranges.end(), [&](const SourceRange& range) {
-                    return range_begin < range.offset + range.length && range.offset < match_end;
-                }))
-            continue;
-        if (overlaps_preserved_range(text, range_begin, match_end))
-            continue;
-        rejected.insert({range_begin, match_end - range_begin});
+        rejected.insert({range.year, range.end - range.year});
     }
     std::optional<AdmissionCursor> cursor;
     for (std::size_t point = 0; point < document.points.size(); ++point) {
@@ -243,10 +314,7 @@ void collect_leading_zero_years(const MappedText& text,
             continue;
         const auto byte_end = document.span_from_codepoints(0, end).byte_end;
         const auto begin = document.points[point].offset;
-        if (std::any_of(
-                technical_ranges.begin(), technical_ranges.end(), [&](const SourceRange& range) {
-                    return begin < range.offset + range.length && range.offset < byte_end;
-                }))
+        if (overlaps_technical(begin, byte_end))
             continue;
         if (overlaps_preserved_range(text, begin, byte_end))
             continue;
@@ -257,6 +325,7 @@ void collect_leading_zero_years(const MappedText& text,
 void collect_typed_continuations(const MappedText& text,
                                  const Utf8Document& document,
                                  const std::vector<SourceRange>& technical_ranges,
+                                 const std::vector<ContextYear>& years,
                                  WarningSink& warnings,
                                  TypedCandidates& candidates) {
     auto& rejected = candidates.rejected;
@@ -277,25 +346,6 @@ void collect_typed_continuations(const MappedText& text,
         else if (kind == CandidateSurfaceKind::Unit || kind == CandidateSurfaceKind::Currency)
             candidates.typed_cores.push_back(range);
     };
-    const auto protect_matches = [&](const std::regex& pattern,
-                                     const CandidateSurfaceKind kind,
-                                     const int admission_begin_group = 0,
-                                     const bool require_context_boundary = false,
-                                     const bool preserve_core = false) {
-        for (std::sregex_iterator it(text.text.begin(), text.text.end(), pattern), end; it != end;
-             ++it) {
-            const auto match_begin = static_cast<std::size_t>(it->position());
-            if (require_context_boundary && !has_context_boundary(text.text, match_begin))
-                continue;
-            const auto admission_begin = admission_begin_group > 0
-                                             ? static_cast<std::size_t>(it->position(
-                                                   static_cast<std::size_t>(admission_begin_group)))
-                                             : match_begin;
-            const auto core_end = match_begin + static_cast<std::size_t>(it->length());
-            protect_core(admission_begin, core_end, kind, preserve_core);
-        }
-    };
-
     const auto protect_typed = [&](const std::vector<SourceRange>& ranges,
                                    CandidateSurfaceKind kind) {
         if (ranges.empty())
@@ -306,17 +356,13 @@ void collect_typed_continuations(const MappedText& text,
     };
     protect_typed(scan_admission_measurements(document), CandidateSurfaceKind::Unit);
     protect_typed(scan_admission_currencies(document), CandidateSurfaceKind::Currency);
-    protect_matches(patterns().year_locative_context, CandidateSurfaceKind::Contextual, 3, true);
-    protect_matches(patterns().year_accusative_context, CandidateSurfaceKind::Contextual, 3, true);
-
-    // Attached nouns and year ranges are intentionally unsupported. Preserve
-    // each complete candidate before the ordinary number pass can rewrite a
-    // fragment; the shared scanner still owns any continuation after the core.
-    protect_matches(
-        patterns().year_locative_attached, CandidateSurfaceKind::Contextual, 3, true, true);
-    protect_matches(
-        patterns().year_accusative_attached, CandidateSurfaceKind::Contextual, 3, true, true);
-    protect_matches(patterns().year_range_context, CandidateSurfaceKind::Contextual, 3, true, true);
+    // The governor already owns the left edge. Attached nouns and year ranges
+    // are unsupported; admission still expands continuations of their cores.
+    for (const auto& year : years)
+        protect_core(year.year,
+                     year.end,
+                     CandidateSurfaceKind::Contextual,
+                     year.attached || year.form == YearForm::Range);
 
     auto technical = technical_ranges.begin();
     for (const auto& range : scan_unsupported_currency(document)) {
@@ -591,8 +637,15 @@ void collect_typed_rejections(const MappedText& text,
             candidates.rejected.insert({span.byte_begin, span.byte_end - span.byte_begin});
         }
     }
-    collect_leading_zero_years(text, document, technical_ranges, candidates.rejected);
-    collect_typed_continuations(text, document, technical_ranges, warnings, candidates);
+    auto years = context_years(text.text);
+    years.erase(std::remove_if(years.begin(),
+                               years.end(),
+                               [&](const ContextYear& year) {
+                                   return !has_context_boundary(text.text, year.begin);
+                               }),
+                years.end());
+    collect_leading_zero_years(text, document, technical_ranges, years, candidates.rejected);
+    collect_typed_continuations(text, document, technical_ranges, years, warnings, candidates);
 }
 
 MappedText normalize(MappedText text, WarningSink& warnings, ProtectedSpans protected_spans) {
@@ -638,55 +691,77 @@ MappedText normalize(MappedText text, WarningSink& warnings, ProtectedSpans prot
             return day_word + " " + months[month] + " " + year_genitive(static_cast<int>(year)) +
                    " года";
         });
-    text = replace_numeric_matches(
-        text, russian::patterns().year, [&](const std::smatch& match, const MappedText& source) {
-            long long year = 0;
-            if (!try_parse_long(match[1].str(), year)) {
-                add_warning(warnings,
-                            WarningCode::UnresolvedNumber,
-                            "Unable to parse Russian year",
-                            source,
-                            match);
-                return match.str();
+    {
+        constexpr std::string_view abbreviation = "г.";
+        std::optional<Utf8Document> document;
+        std::vector<SourceEdit> edits;
+        for (std::sregex_iterator it(text.text.begin(), text.text.end(), patterns().four_digits),
+             end;
+             it != end;
+             ++it) {
+            const auto begin = static_cast<std::size_t>(it->position());
+            const auto noun = skip_numeric_space(text.text, begin + 4);
+            if (text.text.compare(noun, abbreviation.size(), abbreviation) != 0)
+                continue;
+            const auto finish = noun + abbreviation.size();
+            if (overlaps_preserved_range(text, begin, finish))
+                continue;
+            if (!document)
+                document.emplace(text.text);
+            if (!document->valid)
+                break;
+            auto spoken = text.text.substr(begin, finish - begin);
+            if (scan_admission(*document, document->span_from_bytes(begin, finish)).complete()) {
+                long long year = 0;
+                if (try_parse_long(it->str(), year))
+                    spoken = year_locative(static_cast<int>(year)) + " году";
+                else
+                    warnings.add(WarningCode::UnresolvedNumber,
+                                 "Unable to parse Russian year",
+                                 text.source_range(begin, finish));
             }
-            return year_locative(static_cast<int>(year)) + " году";
-        });
-    text = replace_matches(
-        text,
-        russian::patterns().year_locative_context,
-        [&](const std::smatch& match, const MappedText& source) {
-            if (!has_context_boundary(source.text, static_cast<std::size_t>(match.position())))
-                return match.str();
-            long long year = 0;
-            if (!try_parse_context_year(match[3].str(), year)) {
-                const auto begin = static_cast<std::size_t>(match.position(3));
-                const auto end = static_cast<std::size_t>(match.position() + match.length());
-                warnings.add(WarningCode::UnresolvedNumber,
-                             "Unable to parse Russian locative year",
-                             source.source_range(begin, end));
-                return match.str();
+            edits.push_back({begin, finish, std::move(spoken)});
+        }
+        if (!edits.empty())
+            text = apply_source_edits(text, std::move(edits));
+    }
+    {
+        const auto years = context_years(text.text);
+        std::vector<SourceEdit> edits;
+        // Keep the original warning order, including for invalid signed years.
+        for (const auto form : {YearForm::Locative, YearForm::Accusative}) {
+            for (const auto& match : years) {
+                if (match.form != form || match.attached ||
+                    overlaps_preserved_range(text, match.begin, match.end))
+                    continue;
+                long long year = 0;
+                auto spoken = text.text.substr(match.begin, match.end - match.begin);
+                // An embedded governor is not inflected. Its unchanged match
+                // still maps to the complete source run for later diagnostics.
+                if (!has_context_boundary(text.text, match.begin)) {
+                    edits.push_back({match.begin, match.end, std::move(spoken)});
+                    continue;
+                }
+                if (try_parse_context_year(
+                        text.text.substr(match.year, match.year_end - match.year), year)) {
+                    const auto word = form == YearForm::Locative
+                                          ? year_locative(static_cast<int>(year))
+                                          : year_accusative(static_cast<int>(year));
+                    spoken = text.text.substr(match.begin, match.year - match.begin) + word +
+                             text.text.substr(match.year_end, match.end - match.year_end);
+                } else {
+                    warnings.add(WarningCode::UnresolvedNumber,
+                                 form == YearForm::Locative
+                                     ? "Unable to parse Russian locative year"
+                                     : "Unable to parse Russian accusative year",
+                                 text.source_range(match.year, match.end));
+                }
+                edits.push_back({match.begin, match.end, std::move(spoken)});
             }
-            return match[1].str() + match[2].str() + year_locative(static_cast<int>(year)) +
-                   match[4].str();
-        });
-    text = replace_matches(
-        text,
-        russian::patterns().year_accusative_context,
-        [&](const std::smatch& match, const MappedText& source) {
-            if (!has_context_boundary(source.text, static_cast<std::size_t>(match.position())))
-                return match.str();
-            long long year = 0;
-            if (!try_parse_context_year(match[3].str(), year)) {
-                const auto begin = static_cast<std::size_t>(match.position(3));
-                const auto end = static_cast<std::size_t>(match.position() + match.length());
-                warnings.add(WarningCode::UnresolvedNumber,
-                             "Unable to parse Russian accusative year",
-                             source.source_range(begin, end));
-                return match.str();
-            }
-            return match[1].str() + match[2].str() + year_accusative(static_cast<int>(year)) +
-                   match[4].str();
-        });
+        }
+        if (!edits.empty())
+            text = apply_source_edits(text, std::move(edits));
+    }
     {
         const Utf8Document genitive_document(text.text);
         const auto inflect = [&](std::size_t begin,

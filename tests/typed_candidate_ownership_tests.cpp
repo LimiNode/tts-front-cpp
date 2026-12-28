@@ -244,6 +244,20 @@ bool calendar_and_technical_neighbors(const Check& check) {
     const bool segment = check.mode == Mode::Segment;
     const bool ru = check.mode == Mode::Ru;
     const bool en = check.mode == Mode::En;
+    // An embedded governor remains literal, but its source run still owns
+    // the later Russian noun warning. Mixed admission owns the digits only.
+    const Diagnostic embedded =
+        en        ? Diagnostic{17, 1, generic}
+        : segment ? Diagnostic{4, 14, mixed}
+                  : Diagnostic{1, 17, "Unable to inflect a protected noun continuation"};
+    if (!check("xВ 2024 году9",
+               en ? "xВ two thousand twenty four году9" : "xВ 2024 году9",
+               {embedded},
+               !ru && !en) ||
+        !check("В 2024 году9",
+               en ? "В two thousand twenty four году9" : "В 2024 году9",
+               {{en ? 16u : 3u, en ? 1u : 14u, generic}}))
+        return false;
     // A year governor consumes ASCII regex whitespace, whereas an independent
     // mixed measurement requires a narrower left delimiter. Keep both rules.
     if (!check("В\v\f2024\v\fгоду",

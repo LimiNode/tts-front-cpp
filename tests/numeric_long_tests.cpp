@@ -12,6 +12,23 @@ bool check(const std::string& kind, const std::string& mode, bool cleanup) {
     if (mode == "segment")
         options.mixed_language_policy = tts_front::MixedLanguagePolicy::SegmentCandidates;
     options.cleanup_spacing = cleanup;
+    if (kind == "spacing") {
+        const std::string gap(100000, ' ');
+        const auto check_spacing = [&](const std::string& input, const std::string& expected) {
+            const auto result = tts_front::TextFrontend{}.process(input, options);
+            return result.original_text == input && result.normalized_text == expected &&
+                   result.pronunciation_text == expected && result.warnings.empty() &&
+                   result.dictionary_replacements.empty() && result.automatic_rewrites.empty();
+        };
+        if (mode == "ru")
+            return check_spacing("2024" + gap + "%", "две тысячи двадцать четыре процента") &&
+                   check_spacing("В" + gap + "2024 году",
+                                 "В" + (cleanup ? std::string(" ") : gap) +
+                                     "две тысячи двадцать четвёртом году");
+        return check_spacing("in" + gap + "2024", "in two thousand twenty four") &&
+               check_spacing("January" + gap + "2, 2024",
+                             "January second, two thousand twenty four");
+    }
     const bool version = kind == "version";
     const bool tail = kind == "tail";
     const bool decimal = kind == "decimal";
@@ -82,7 +99,7 @@ int main(int argc, char** argv) {
         return 2;
     const std::string kind(argv[1]), mode(argv[2]);
     if ((kind != "magnitude" && kind != "governed" && kind != "version" && kind != "tail" &&
-         kind != "decimal") ||
+         kind != "decimal" && kind != "spacing") ||
         (mode != "ru" && mode != "en" && mode != "auto" && mode != "segment"))
         return 2;
     for (bool cleanup : {false, true}) {

@@ -7,13 +7,9 @@ namespace tts_front::detail::russian {
 
 struct Patterns {
     const std::regex date{R"(\b(\d{1,2})\.(\d{1,2})\.(\d{4})(?![0-9]))"};
-    const std::regex year{R"(\b(\d{4})\s*г\.)"};
-    const std::regex year_locative_context{R"((В|в)(\s+)((?:\+|-|−)?\d{4})(\s+году))"};
-    const std::regex year_accusative_context{R"((За|за)(\s+)((?:\+|-|−)?\d{4})(\s+год))"};
-    const std::regex year_locative_attached{R"((В|в)(\s+)((?:\+|-|−)?\d{4})(год(?:у|а)?))"};
-    const std::regex year_accusative_attached{R"((За|за)(\s+)((?:\+|-|−)?\d{4})(год))"};
-    const std::regex year_range_context{
-        R"((С|с)(\s+)((?:\+|-|−)?\d{4})(\s+по\s+)((?:\+|-|−)?\d{4})(\s+год))"};
+    const std::regex four_digits{R"(\b\d{4})"};
+    const std::regex year_governor{R"(В|в|За|за|С|с)"};
+    const std::regex signed_year{R"((?:\+|-|−)?\d{4})"};
     const std::regex decimal_percent_suffix{R"((%)([^0-9]|$))"};
     static constexpr char rubles[] = "рублей|рубля|рубль|";
     static constexpr char measured[] =

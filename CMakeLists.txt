@@ -269,7 +269,7 @@ if(TTS_FRONT_BUILD_TESTS)
   add_executable(tts_front_numeric_long_tests tests/numeric_long_tests.cpp)
   tts_front_configure_target(tts_front_numeric_long_tests)
   target_link_libraries(tts_front_numeric_long_tests PRIVATE TtsFront::tts_front)
-  foreach(surface magnitude governed version tail decimal)
+  foreach(surface magnitude governed version tail decimal spacing)
     foreach(mode ru en auto segment)
       add_test(NAME tts_front_numeric_long_${surface}_${mode}
                COMMAND tts_front_numeric_long_tests ${surface} ${mode})
