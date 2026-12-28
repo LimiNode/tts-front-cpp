@@ -58,11 +58,9 @@ bool has_contextual_prefix(const MappedText& source,
             boundary -= suffix.size();
         }
         if (boundary > 0 && text[boundary - 1] == '\x02') {
-            const auto marker =
-                std::find_if(source.runs.begin(), source.runs.end(), [&](const MappedRun& run) {
-                    return run.output_end == boundary;
-                });
-            if (marker != source.runs.end() && !marker->direct_copy && marker->source.length != 0)
+            const auto marker = source.run_at(boundary - 1);
+            if (marker != source.runs.end() && marker->output_end == boundary &&
+                !marker->direct_copy && marker->source.length != 0)
                 return false;
         }
         auto previous = previous_codepoint(text, boundary);
@@ -455,21 +453,18 @@ bool preserve_adjacent_protected_continuation(MappedText& text,
         static_cast<unsigned char>(text.text[marker_begin]) != 0x01)
         return false;
     const auto candidate_source = text.source_range(begin, marker_begin);
-    for (const auto& run : text.runs) {
-        if (run.output_begin != marker_begin || run.direct_copy || run.source.length == 0)
-            continue;
-        const auto candidate_end = candidate_source.offset + candidate_source.length;
-        if (run.source.offset != candidate_end)
-            continue;
-        const auto protected_end = run.source.offset + run.source.length;
-        warnings.replace_warning(
-            WarningCode::UnresolvedNumber,
-            run.source,
-            "Unable to inflect a protected noun continuation",
-            SourceRange{candidate_source.offset, protected_end - candidate_source.offset});
-        return true;
-    }
-    return false;
+    const auto run = text.run_at(marker_begin);
+    if (run == text.runs.end() || run->output_begin != marker_begin || run->direct_copy ||
+        run->source.length == 0 ||
+        run->source.offset != candidate_source.offset + candidate_source.length)
+        return false;
+    const auto protected_end = run->source.offset + run->source.length;
+    warnings.replace_warning(
+        WarningCode::UnresolvedNumber,
+        run->source,
+        "Unable to inflect a protected noun continuation",
+        SourceRange{candidate_source.offset, protected_end - candidate_source.offset});
+    return true;
 }
 
 void normalize_bounded_nouns(MappedText& text,

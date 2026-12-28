@@ -14,13 +14,17 @@ MappedText MappedText::from_original(std::string_view original,
     return result;
 }
 
+std::vector<MappedRun>::const_iterator MappedText::run_at(std::size_t offset) const {
+    return std::lower_bound(
+        runs.begin(), runs.end(), offset, [](const MappedRun& candidate, std::size_t position) {
+            return candidate.output_end <= position;
+        });
+}
+
 SourceRange MappedText::source_range(std::size_t begin, std::size_t end) const {
     SourceRange result;
     bool has_source = false;
-    auto run = std::lower_bound(
-        runs.begin(), runs.end(), begin, [](const MappedRun& candidate, std::size_t position) {
-            return candidate.output_end <= position;
-        });
+    auto run = run_at(begin);
     for (; run != runs.end() && run->output_begin < end; ++run) {
         const auto overlap_begin = std::max(begin, run->output_begin);
         const auto overlap_end = std::min(end, run->output_end);
@@ -45,12 +49,7 @@ SourceRange MappedText::source_range(std::size_t begin, std::size_t end) const {
 }
 
 void MappedText::append_copy(const MappedText& source, std::size_t begin, std::size_t end) {
-    auto run = std::lower_bound(source.runs.begin(),
-                                source.runs.end(),
-                                begin,
-                                [](const MappedRun& candidate, std::size_t position) {
-                                    return candidate.output_end <= position;
-                                });
+    auto run = source.run_at(begin);
     for (; run != source.runs.end() && run->output_begin < end; ++run) {
         const auto overlap_begin = std::max(begin, run->output_begin);
         const auto overlap_end = std::min(end, run->output_end);
@@ -75,14 +74,7 @@ void MappedText::append_copy_with_cursor(const MappedText& source,
         return;
     if (run_cursor > source.runs.size() ||
         (run_cursor != 0 && source.runs[run_cursor - 1].output_end > begin)) {
-        run_cursor = static_cast<std::size_t>(
-            std::lower_bound(source.runs.begin(),
-                             source.runs.end(),
-                             begin,
-                             [](const MappedRun& candidate, std::size_t position) {
-                                 return candidate.output_end <= position;
-                             }) -
-            source.runs.begin());
+        run_cursor = static_cast<std::size_t>(source.run_at(begin) - source.runs.begin());
     }
     while (run_cursor < source.runs.size() && source.runs[run_cursor].output_end <= begin)
         ++run_cursor;

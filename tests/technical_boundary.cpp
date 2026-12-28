@@ -24,6 +24,17 @@ int main() {
         const auto source = MappedText::from_original(literal + nested + last, nullptr);
         if (technical::restore(source, table).text != literal + "v1.1e+x2 kg")
             return 1;
+        MappedText mapped;
+        mapped.append_copy(source, 0, literal.size());
+        mapped.append_generated(source, literal.size(), literal.size() + nested.size(), first);
+        mapped.append_generated(source, literal.size() + nested.size(), source.text.size(), last);
+        const auto boundary = literal.size() + first.size();
+        if (mapped.run_at(literal.size() - 1) != mapped.runs.begin() ||
+            mapped.run_at(literal.size()) != mapped.runs.begin() + 1 ||
+            mapped.run_at(boundary - 1) != mapped.runs.begin() + 1 ||
+            mapped.run_at(boundary) != mapped.runs.begin() + 2 ||
+            mapped.run_at(mapped.text.size()) != mapped.runs.end())
+            return 1;
     }
 
     const auto check_email_scanner = [](technical::Pattern pattern) {
