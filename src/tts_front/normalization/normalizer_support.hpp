@@ -1,17 +1,15 @@
 #pragma once
 
 #include "tts_front/core/mapped_text.hpp"
+#include "tts_front/core/numeric_scanner.hpp"
 #include "tts_front/normalization/admission.hpp"
 
 #include <algorithm>
 #include <iterator>
 #include <regex>
 #include <utility>
-#include <vector>
 
 namespace tts_front::detail {
-
-using CodePoint = Utf8CodePoint;
 
 template <typename Formatter>
 MappedText
@@ -43,13 +41,13 @@ replace_matches(const MappedText& input, const std::regex& pattern, Formatter fo
 template <typename Formatter>
 MappedText
 replace_numeric_matches(const MappedText& input, const std::regex& pattern, Formatter formatter) {
-    std::vector<CodePoint> points;
-    if (!decode_utf8(input.text, points))
+    const Utf8Document document(input.text);
+    if (!document.valid)
         return input;
     return replace_matches(input, pattern, [&](const std::smatch& match, const MappedText& source) {
         const auto begin = static_cast<std::size_t>(match.position());
         const auto end = begin + static_cast<std::size_t>(match.length());
-        if (!numeric_match_has_valid_boundaries(points, begin, end))
+        if (!scan_admission(document, document.span_from_bytes(begin, end)).complete())
             return match.str();
         return formatter(match, source);
     });

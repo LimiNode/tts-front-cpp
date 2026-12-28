@@ -37,17 +37,19 @@ bool is_phrase_dash(const Utf8Document& document,
     return point == document.points.size() || !text::is_digit(document.points[point].value);
 }
 
+bool is_field_separator(std::uint32_t value) {
+    return value == '.' || value == ',' || value == ':';
+}
+
 bool is_continuation_connector(const std::uint32_t value, const CandidateSurfaceKind kind) {
-    return value == '-' || value == '+' || value == '.' || value == ',' || value == ':' ||
-           value == '%' || text::is_range_connector(value) ||
-           (kind != CandidateSurfaceKind::Numeric &&
-            (value == '/' || value == '#' || value == '$' || value == '=' || value == '*'));
+    if (kind == CandidateSurfaceKind::Numeric)
+        return text::is_numeric_separator(value) && value != '/' && value != '=';
+    return text::is_numeric_separator(value) || value == '#' || value == '$' || value == '*';
 }
 
 bool is_spaced_connector(const std::uint32_t value, const CandidateSurfaceKind kind) {
-    return kind != CandidateSurfaceKind::Numeric &&
-           (value == '/' || value == '#' || value == '$' || value == '%' || value == '=' ||
-            value == '*' || value == '+' || value == '-' || text::is_range_connector(value));
+    return kind != CandidateSurfaceKind::Numeric && !is_field_separator(value) &&
+           is_continuation_connector(value, kind);
 }
 
 bool has_dollar_prefix(const Utf8Document& document, std::size_t begin) {
@@ -112,19 +114,13 @@ std::size_t scan_punctuated_continuation(const Utf8Document& document,
                                          AdmissionCursor* memo) {
     const auto& points = document.points;
     auto punctuation = begin;
-    while (punctuation < points.size() &&
-           (points[punctuation].value == '.' || points[punctuation].value == ',' ||
-            points[punctuation].value == ':'))
+    while (punctuation < points.size() && is_field_separator(points[punctuation].value))
         ++punctuation;
     if (punctuation == begin || punctuation >= points.size())
         return begin;
 
     const auto connector = points[punctuation].value;
-    const auto connector_allowed = connector == '/' || connector == '#' || connector == '$' ||
-                                   connector == '%' || connector == '=' || connector == '*' ||
-                                   connector == '+' || connector == '-' ||
-                                   text::is_range_connector(connector);
-    if (!connector_allowed || kind == CandidateSurfaceKind::Numeric)
+    if (!is_spaced_connector(connector, kind))
         return begin;
 
     auto next = punctuation + 1;
@@ -432,17 +428,61 @@ std::size_t scan_malformed_decimal_continuation(const Utf8Document& document,
     return document.span_from_codepoints(0, point).byte_end;
 }
 
+namespace {
+
+bool numeric_field_follows(const Utf8Document& document, std::size_t separator) {
+    const auto& points = document.points;
+    return separator + 1 < points.size() && text::is_numeric_separator(points[separator].value) &&
+           text::is_digit(points[separator + 1].value);
+}
+
+} // namespace
+
 NumericLeftBoundary numeric_left_boundary(const Utf8Document& document, std::size_t begin) {
     if (begin == 0)
         return NumericLeftBoundary::Independent;
     const auto previous = document.points[begin - 1].value;
-    if (text::is_letter(previous) || previous == '_' || previous == '.' || previous == ',' ||
-        previous == ':')
+    if (text::is_letter(previous) || previous == '_' || is_field_separator(previous))
         return NumericLeftBoundary::Embedded;
-    if (text::is_digit(previous) || text::is_combining_mark(previous) ||
+    if (text::is_lexical_numeric_boundary(previous) ||
         is_continuation_connector(previous, CandidateSurfaceKind::Contextual))
         return NumericLeftBoundary::Connected;
     return NumericLeftBoundary::Independent;
+}
+
+AdmissionResult scan_admission(const Utf8Document& document, SourceSpan match) {
+    const auto& points = document.points;
+    const auto end = match.codepoint_end;
+    auto first = match.codepoint_begin;
+    while (first < end && !text::is_digit(points[first].value))
+        ++first;
+    AdmissionResult result{CandidateSurfaceKind::Numeric, first, end, end};
+    if (first == end)
+        return result;
+
+    // Only a lexical edge or a separator between digits proves a fragment.
+    // Bare punctuation can still border a complete token in shielded text.
+    if (numeric_left_boundary(document, first) != NumericLeftBoundary::Independent) {
+        const auto previous = points[first - 1].value;
+        result.fragment = text::is_lexical_numeric_boundary(previous) ||
+                          (first > 1 && text::is_digit(points[first - 2].value) &&
+                           numeric_field_follows(document, first - 1)) ||
+                          (previous == '-' && first > 1 &&
+                           text::is_lexical_numeric_boundary(points[first - 2].value));
+    }
+    // A consumed unit or delimiter terminates the digit run itself.
+    if (end < points.size() && ((text::is_digit(points[end - 1].value) &&
+                                 text::is_lexical_numeric_boundary(points[end].value)) ||
+                                numeric_field_follows(document, end)))
+        result.fragment = true;
+    return result;
+}
+
+std::size_t scan_protected_connector_end(const Utf8Document& document, std::size_t point) {
+    while (point < document.points.size() && document.points[point].value < 0x80 &&
+           is_spaced_connector(document.points[point].value, CandidateSurfaceKind::Contextual))
+        ++point;
+    return document.span_from_codepoints(0, point).byte_end;
 }
 
 namespace {
@@ -509,8 +549,7 @@ std::size_t scan_candidate_continuation_impl(const Utf8Document& document,
     const auto& points = document.points;
     auto end = begin;
     const auto lexical = [&](std::size_t point) {
-        return text::is_letter(points[point].value) || text::is_digit(points[point].value) ||
-               text::is_combining_mark(points[point].value) || points[point].value == '_';
+        return text::is_lexical_numeric_boundary(points[point].value);
     };
     std::vector<std::size_t> pending;
     while (end < points.size()) {
@@ -539,7 +578,7 @@ std::size_t scan_candidate_continuation_impl(const Utf8Document& document,
         const bool connector = is_continuation_connector(value, kind);
         if (!connector || is_phrase_dash(document, end, kind))
             break;
-        const bool punctuation_connector = value == '.' || value == ',' || value == ':';
+        const bool punctuation_connector = is_field_separator(value);
         const bool technical_word_stem =
             kind == CandidateSurfaceKind::Technical &&
             (end > begin || (begin > 0 && (text::is_letter(points[begin - 1].value) ||
@@ -772,7 +811,7 @@ bool grouped_number_start(const Utf8Document& document,
     }
     // At a lexical separator a sign belongs to the group. After a digit
     // the same punctuation can belong to a decimal, version or clock.
-    if (previous != '.' && previous != ',' && previous != ':')
+    if (!is_field_separator(previous))
         return false;
     if (begin - segment_begin == 1)
         return true;
@@ -1227,6 +1266,39 @@ AdmissionResult scan_admission(const Utf8Document& document,
     if (cursor)
         cursor->check(document, kind);
     return scan_admission_impl(document, candidate, kind, cursor);
+}
+
+AdmissionResult scan_admission(const Utf8Document& document,
+                               SourceSpan core,
+                               CandidateSurfaceKind kind,
+                               AdmissionCursor* cursor) {
+    const auto& points = document.points;
+    auto begin = core.codepoint_begin;
+    const auto end = core.codepoint_end;
+    const bool prefixed = begin < end && kind == CandidateSurfaceKind::Currency &&
+                          text::is_currency_symbol(points[begin].value);
+    // A currency prefix followed by another field separator is not yet a full core.
+    if (prefixed && end < points.size() && is_field_separator(points[end].value))
+        return {kind, begin, end, end, AdmissionOutcome::None, true};
+    if (begin > 0 && (prefixed || kind == CandidateSurfaceKind::Date)) {
+        const auto sign = points[begin - 1].value;
+        if (sign == '+' || sign == '-' || sign == 0x2212 ||
+            (prefixed && text::is_range_connector(sign)))
+            --begin;
+    }
+    auto result = scan_admission(document, end, kind, cursor);
+    // A contextual core with an attached prefix is a boundary rejection.
+    // Its leading operator belongs to the same diagnostic as its tail.
+    if (begin > 0 && kind == CandidateSurfaceKind::Contextual) {
+        const auto previous = points[begin - 1].value;
+        result.fragment = !text::is_horizontal_space(previous) && previous != '\n' &&
+                          previous != '\r' && previous != '(';
+        if (previous == '/' || previous == '+' || previous == '-' ||
+            text::is_range_connector(previous))
+            --begin;
+    }
+    result.begin = begin;
+    return result;
 }
 
 bool NumericSurfaceIndex::contains(std::size_t point) const {

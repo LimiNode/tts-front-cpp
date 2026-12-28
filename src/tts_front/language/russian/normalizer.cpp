@@ -237,16 +237,14 @@ void collect_typed_continuations(const MappedText& text,
                                   const CandidateSurfaceKind kind,
                                   const bool preserve_core = false,
                                   AdmissionCursor* cursor = nullptr) {
-        const auto continuation_begin = codepoint_index_at_or_after(document, core_end);
-        const auto continuation_end =
-            scan_admission(document, continuation_begin, kind, cursor).end;
-        if (!preserve_core && continuation_end <= continuation_begin) {
-            if (kind == CandidateSurfaceKind::Unit || kind == CandidateSurfaceKind::Currency)
-                candidates.typed_cores.push_back({begin, core_end - begin});
-            return;
-        }
-        const auto finish = document.span_from_codepoints(0, continuation_end).byte_end;
-        rejected.insert({begin, finish - begin});
+        const auto admission =
+            scan_admission(document, document.span_from_bytes(begin, core_end), kind, cursor);
+        const auto span = document.span_from_codepoints(admission.begin, admission.end);
+        const SourceRange range{span.byte_begin, span.byte_end - span.byte_begin};
+        if (preserve_core || !admission.complete())
+            rejected.insert(range);
+        else if (kind == CandidateSurfaceKind::Unit || kind == CandidateSurfaceKind::Currency)
+            candidates.typed_cores.push_back(range);
     };
     const auto protect_matches = [&](const std::regex& pattern,
                                      const CandidateSurfaceKind kind,
@@ -374,15 +372,8 @@ std::string noun_number(const long long value, const NounGender gender) {
 
 bool preserve_adjacent_protected_continuation(MappedText& text,
                                               const std::size_t begin,
-                                              const std::size_t end,
+                                              const std::size_t marker_begin,
                                               WarningSink& warnings) {
-    auto marker_begin = end;
-    while (marker_begin < text.text.size() &&
-           (text.text[marker_begin] == '#' || text.text[marker_begin] == '/' ||
-            text.text[marker_begin] == '%' || text.text[marker_begin] == '+' ||
-            text.text[marker_begin] == '-' || text.text[marker_begin] == '=' ||
-            text.text[marker_begin] == '*' || text.text[marker_begin] == '$'))
-        ++marker_begin;
     if (marker_begin >= text.text.size() ||
         static_cast<unsigned char>(text.text[marker_begin]) != 0x01)
         return false;
@@ -431,9 +422,8 @@ void normalize_bounded_nouns(MappedText& text,
             continue;
         const auto candidate_point = point;
         point = std::max(point, candidate.end == 0 ? point : candidate.end - 1);
-        const auto candidate_span = document.span_from_codepoints(candidate_point, candidate.end);
         if (preserve_adjacent_protected_continuation(
-                text, begin, candidate_span.byte_end, warnings))
+                text, begin, scan_protected_connector_end(document, candidate.end), warnings))
             continue;
 
         auto noun_begin = candidate.numeric.end;
@@ -517,7 +507,9 @@ void normalize_bounded_nouns(MappedText& text,
                                  : noun_number(number_value, agreement->gender);
         const auto replacement = numeral + " " + selected_form;
         const auto replacement_end =
-            independent_punctuation ? candidate_span.byte_end : full_span.byte_end;
+            independent_punctuation
+                ? document.span_from_codepoints(candidate_point, candidate.end).byte_end
+                : full_span.byte_end;
         edits.push_back({begin, replacement_end, replacement});
     }
     text = apply_source_edits(text, std::move(edits));
@@ -560,24 +552,12 @@ void collect_typed_rejections(const MappedText& text,
                 valid_date(static_cast<int>(day), static_cast<int>(month), static_cast<int>(year));
             const auto match_begin = static_cast<std::size_t>(it->position());
             const auto match_end = match_begin + static_cast<std::size_t>(it->length());
-            const auto match_begin_point = codepoint_index_at_or_after(document, match_begin);
-            auto admission_begin = match_begin;
-            if (match_begin_point > 0) {
-                const auto previous = document.points[match_begin_point - 1].value;
-                if (previous == '+' || previous == '-' || previous == 0x2212)
-                    admission_begin = document.points[match_begin_point - 1].offset;
-            }
-            const auto continuation_begin = codepoint_index_at_or_after(document, match_end);
-            const auto continuation_end =
-                scan_admission(document, continuation_begin, CandidateSurfaceKind::Date).end;
-            const bool unsupported_prefix = admission_begin != match_begin;
-            const bool has_continuation = continuation_end != continuation_begin;
-            if (valid && !unsupported_prefix && !has_continuation)
+            const auto core = document.span_from_bytes(match_begin, match_end);
+            const auto admission = scan_admission(document, core, CandidateSurfaceKind::Date);
+            if (valid && admission.begin == core.codepoint_begin && admission.complete())
                 continue;
-            const auto finish = has_continuation
-                                    ? document.span_from_codepoints(0, continuation_end).byte_end
-                                    : match_end;
-            candidates.rejected.insert({admission_begin, finish - admission_begin});
+            const auto span = document.span_from_codepoints(admission.begin, admission.end);
+            candidates.rejected.insert({span.byte_begin, span.byte_end - span.byte_begin});
         }
     }
     collect_leading_zero_years(text, document, technical_ranges, candidates.rejected);

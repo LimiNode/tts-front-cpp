@@ -139,6 +139,19 @@ AdmissionResult scan_admission(const Utf8Document& document,
                                CandidateSurfaceKind kind,
                                AdmissionCursor* cursor = nullptr);
 
+// After protection a match may include a delimiter, sign or lexical suffix.
+// Check the remaining token edges without re-admitting the protected tails.
+AdmissionResult scan_admission(const Utf8Document& document, SourceSpan match);
+
+// Before protection, include any prefix belonging to this typed core and
+// resolve its continuation. Offsets in the result are codepoint indices.
+AdmissionResult scan_admission(const Utf8Document& document,
+                               SourceSpan core,
+                               CandidateSurfaceKind kind,
+                               AdmissionCursor* cursor = nullptr);
+
+std::size_t scan_protected_connector_end(const Utf8Document& document, std::size_t point);
+
 // Returns whether `begin` is the first codepoint of a signed or unsigned
 // numeric surface. Language and mixed-mode passes use this admission endpoint
 // instead of reimplementing digit/sign boundary checks.

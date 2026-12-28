@@ -143,10 +143,10 @@ void collect_local_number_candidates(const MappedText& input,
         const auto formatter = formatter_for(has_cyrillic);
         if (formatter == nullptr)
             continue;
-        const auto continuation =
-            scan_admission(document, word_end, CandidateSurfaceKind::Contextual, &cursor).end;
-        if (continuation > word_end) {
-            const auto finish = document.span_from_codepoints(0, continuation).byte_end;
+        const auto admission =
+            scan_admission(document, word_end, CandidateSurfaceKind::Contextual, &cursor);
+        if (admission.extended()) {
+            const auto finish = document.span_from_codepoints(0, admission.end).byte_end;
             candidates.reject_mixed({begin, finish - begin}, MixedRejection::Candidate);
             continue;
         }
@@ -194,8 +194,8 @@ void collect_candidates(const MappedText& input,
         // The malformed pass has already proposed the complete range;
         // leave this core byte-identical instead of rewriting its head.
         const auto continuation_begin = codepoint_index_at_or_after(document, finish);
-        if (scan_admission(document, continuation_begin, CandidateSurfaceKind::Contextual).end >
-            continuation_begin)
+        if (!scan_admission(document, continuation_begin, CandidateSurfaceKind::Contextual)
+                 .complete())
             continue;
         if (has_malformed_decimal_group_owner(document, begin)) {
             candidates.reject_mixed({begin, finish - begin}, MixedRejection::Unparsed);
@@ -228,31 +228,21 @@ void collect_malformed_candidates(const MappedText& input,
             technical_overlap && technical_index.ranges[technical_cursor].offset <= begin;
         if (overlaps_preserved_range(input, begin, finish))
             continue;
-        const auto continuation_begin = codepoint_index_at_or_after(document, finish);
-        const auto continuation =
-            scan_admission(document, continuation_begin, CandidateSurfaceKind::Contextual, &cursor)
-                .end;
-        const auto continued_end =
-            document.span_from_codepoints(continuation_begin, continuation).byte_end;
-        const auto candidate_end = continued_end > finish ? continued_end : finish;
-        const auto point_index = codepoint_index_at_or_after(document, begin);
-        const auto previous = point_index == 0 ? 0U : document.points[point_index - 1].value;
-        const bool valid_prefix = point_index == 0 || text::is_horizontal_space(previous) ||
-                                  previous == '\n' || previous == '\r' || previous == '(';
-        if (!valid_prefix) {
-            if (point_index != 0 && (previous == '/' || previous == '+' || previous == '-' ||
-                                     text::is_range_connector(previous)))
-                begin = document.points[point_index - 1].offset;
-        } else if (candidate_end == finish && !cursor.has_combining(point_index, continuation) &&
-                   rules.formatter(match.value))
+        const auto core = document.span_from_bytes(begin, finish);
+        const auto admission =
+            scan_admission(document, core, CandidateSurfaceKind::Contextual, &cursor);
+        const auto span = document.span_from_codepoints(admission.begin, admission.end);
+        if (admission.complete() && span.byte_end == finish &&
+            !cursor.has_combining(core.codepoint_begin, admission.end) &&
+            rules.formatter(match.value))
             continue;
-        const SourceRange range{begin, candidate_end - begin};
+        const SourceRange range{span.byte_begin, span.byte_end - span.byte_begin};
         if (candidate_inside_technical)
             technical_tails.push_back(range);
         else {
             // Retain the first language's reason for identical anchors.
             candidates.reject_mixed(
-                range, valid_prefix ? MixedRejection::Candidate : MixedRejection::Boundary);
+                range, admission.fragment ? MixedRejection::Boundary : MixedRejection::Candidate);
         }
     }
 }
