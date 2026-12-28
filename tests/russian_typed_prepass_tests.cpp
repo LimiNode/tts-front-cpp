@@ -59,9 +59,8 @@ int main() {
     russian.cleanup_spacing = false;
     if (!check("2\n₽", "2\n₽", 0, 5))
         return 3;
-    const std::string nbsp =
-        std::string("\xD0\xBF\xD0\xBE\xD1\x81\xD0\xBB\xD0\xB5 2\xE2\x80\xAF") +
-        "000 \xD1\x80\xD1\x83\xD0\xB1\xD0\xBB\xD0\xB5\xD0\xB9";
+    const std::string nbsp = std::string("\xD0\xBF\xD0\xBE\xD1\x81\xD0\xBB\xD0\xB5 2\xE2\x80\xAF") +
+                             "000 \xD1\x80\xD1\x83\xD0\xB1\xD0\xBB\xD0\xB5\xD0\xB9";
     const std::string nbsp_currency =
         std::string("\xD0\xB4\xD0\xBE 2\xC2\xA0") + "000 \xD1\x80\xD1\x83\xD0\xB1.";
     for (const auto& test : {std::pair{nbsp, std::pair<std::size_t, std::size_t>{11, 7}},

@@ -136,8 +136,7 @@ bool scan_structural_surface(const Utf8Document& document,
             if (is_admission_space(points[analysis.end_index].value) ||
                 points[analysis.end_index].value == '\t') {
                 auto probe = analysis.end_index + 1;
-                while (probe < points.size() &&
-                       is_admission_space(points[probe].value))
+                while (probe < points.size() && is_admission_space(points[probe].value))
                     ++probe;
                 if (probe < points.size() && points[probe].value == '(') {
                     auto digit_probe = probe + 1;
@@ -164,8 +163,8 @@ bool scan_structural_surface(const Utf8Document& document,
         if (is_admission_space(value) || value == '\n' || value == '\r') {
             auto probe = analysis.end_index + 1;
             while (probe < points.size() &&
-                   (is_admission_space(points[probe].value) ||
-                    points[probe].value == '\n' || points[probe].value == '\r'))
+                   (is_admission_space(points[probe].value) || points[probe].value == '\n' ||
+                    points[probe].value == '\r'))
                 ++probe;
             if (probe < points.size() &&
                 (points[probe].value == '%' || text::is_range_connector(points[probe].value))) {
@@ -275,8 +274,7 @@ bool requires_preservation(const StructuralFacts& analysis, const PreservationFa
         (facts.comma_group_followed_by_word && !facts.supported_comma_group) ||
         facts.unsupported_numeric_connector || facts.invalid_percent ||
         facts.malformed_comma_group || analysis.malformed_grouped || analysis.nonbreaking_grouped ||
-        analysis.malformed_compound ||
-        (facts.currency_prefix && facts.invalid_currency_prefix);
+        analysis.malformed_compound || (facts.currency_prefix && facts.invalid_currency_prefix);
     const bool supported_dotted_date = facts.supported_dotted_date && !facts.embedded;
     const bool supported_comma_group =
         facts.supported_comma_group && !facts.embedded && !facts.attached_lexical_suffix &&
@@ -660,8 +658,7 @@ MappedText protect_numeric_candidates(MappedText text,
         if (initial_digit_count > 9 && analysis.end_index < points.size() &&
             is_admission_space(points[analysis.end_index].value)) {
             auto probe = analysis.end_index;
-            while (probe < points.size() &&
-                   is_admission_space(points[probe].value))
+            while (probe < points.size() && is_admission_space(points[probe].value))
                 ++probe;
             while (probe < points.size() && text::is_letter(points[probe].value))
                 ++probe;
@@ -809,8 +806,8 @@ MappedText protect_numeric_candidates(MappedText text,
             while (grouped_end < points.size()) {
                 auto probe = grouped_end;
                 while (probe < points.size() &&
-                       (is_admission_space(points[probe].value) ||
-                        points[probe].value == '\n' || points[probe].value == '\r'))
+                       (is_admission_space(points[probe].value) || points[probe].value == '\n' ||
+                        points[probe].value == '\r'))
                     ++probe;
                 const auto group_begin = probe;
                 while (probe < points.size() && text::is_digit(points[probe].value))
