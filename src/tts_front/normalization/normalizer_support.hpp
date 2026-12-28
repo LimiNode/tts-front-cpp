@@ -6,10 +6,28 @@
 
 #include <algorithm>
 #include <iterator>
+#include <optional>
 #include <regex>
 #include <utility>
 
 namespace tts_front::detail {
+
+// A pass only needs a codepoint index when it finds an unprotected match.
+// The view and its index must not outlive the pass's immutable input.
+class MatchDocument {
+  public:
+    explicit MatchDocument(const MappedText& input) : bytes(input.text) {}
+
+    const Utf8Document& get() {
+        if (!decoded)
+            decoded.emplace(bytes);
+        return *decoded;
+    }
+
+  private:
+    std::string_view bytes;
+    std::optional<Utf8Document> decoded;
+};
 
 struct Quantity {
     NumericLiteral number;
@@ -96,16 +114,15 @@ replace_matches(const MappedText& input, const std::regex& pattern, Formatter fo
 }
 
 template <typename Formatter>
-MappedText replace_numeric_matches(const MappedText& input,
-                                   const Utf8Document& document,
-                                   const std::regex& pattern,
-                                   Formatter formatter) {
-    if (!document.valid)
-        return input;
+MappedText
+replace_numeric_matches(const MappedText& input, const std::regex& pattern, Formatter formatter) {
+    MatchDocument pass(input);
     return replace_matches(input, pattern, [&](const std::smatch& match, const MappedText& source) {
         const auto begin = static_cast<std::size_t>(match.position());
         const auto end = begin + static_cast<std::size_t>(match.length());
-        if (!scan_admission(document, document.span_from_bytes(begin, end)).complete())
+        const auto& document = pass.get();
+        if (!document.valid ||
+            !scan_admission(document, document.span_from_bytes(begin, end)).complete())
             return match.str();
         return formatter(match, source);
     });
@@ -113,23 +130,18 @@ MappedText replace_numeric_matches(const MappedText& input,
 
 template <typename Formatter>
 MappedText
-replace_numeric_matches(const MappedText& input, const std::regex& pattern, Formatter formatter) {
-    return replace_numeric_matches(input, Utf8Document(input.text), pattern, std::move(formatter));
-}
-
-template <typename Formatter>
-MappedText
 replace_percentages(const MappedText& input, std::string_view separators, Formatter format) {
-    const Utf8Document document(input.text);
-    if (!document.valid)
-        return input;
+    MatchDocument pass(input);
     std::vector<SourceEdit> edits;
     std::size_t cursor = 0;
-    while (const auto token = next_numeric_literal(document.bytes, cursor, separators)) {
-        const auto end = percent_end(document.bytes, token->end);
+    while (const auto token = next_numeric_literal(input.text, cursor, separators)) {
+        const auto end = percent_end(input.text, token->end);
         cursor = end ? end : token->integer_end;
         if (!end || overlaps_preserved_range(input, token->begin, end))
             continue;
+        const auto& document = pass.get();
+        if (!document.valid)
+            return input;
         const auto admission =
             scan_admission(document, document.span_from_bytes(token->begin, end));
         edits.push_back({token->begin,
@@ -143,17 +155,18 @@ replace_percentages(const MappedText& input, std::string_view separators, Format
 
 template <typename Formatter>
 MappedText replace_generic_numbers(const MappedText& input, Formatter format) {
-    const Utf8Document document(input.text);
-    if (!document.valid)
-        return input;
+    MatchDocument pass(input);
     std::vector<SourceEdit> edits;
     std::size_t cursor = 0;
-    while (const auto token = next_generic_number(document.bytes, cursor)) {
+    while (const auto token = next_generic_number(input.text, cursor)) {
         const auto begin = token->offset;
         const auto match = begin == 0 ? 0 : begin - 1;
         cursor = begin + token->length;
         if (overlaps_preserved_range(input, match, cursor))
             continue;
+        const auto& document = pass.get();
+        if (!document.valid)
+            return input;
         // The delimiter belongs to the source mapping, not the warning.
         const auto admission = scan_admission(document, document.span_from_bytes(match, cursor));
         auto replacement = admission.complete()

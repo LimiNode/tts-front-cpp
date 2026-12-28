@@ -34,15 +34,16 @@ template <typename Visitor> void scan_dollars(std::string_view input, Visitor vi
 }
 
 MappedText replace_dollars(const MappedText& input, WarningSink& warnings, bool decimal) {
-    const Utf8Document document(input.text);
-    if (!document.valid)
-        return input;
+    MatchDocument pass(input);
     std::vector<SourceEdit> edits;
     scan_dollars(input.text, [&](NumericLiteral token) {
         if (token.decimal() != decimal)
             return;
         const auto begin = token.begin - 1;
         if (overlaps_preserved_range(input, begin, token.end))
+            return;
+        const auto& document = pass.get();
+        if (!document.valid)
             return;
         auto result = input.text.substr(begin, token.end - begin);
         if (scan_admission(document, document.span_from_bytes(begin, token.end)).complete()) {
@@ -65,9 +66,7 @@ template <typename Formatter>
 MappedText
 replace_delimited_numbers(const MappedText& input, DelimitedForm form, Formatter format) {
     const bool is_ordinal = form == DelimitedForm::Ordinal;
-    const Utf8Document document(input.text);
-    if (!document.valid)
-        return input;
+    MatchDocument pass(input);
     std::vector<SourceEdit> edits;
     std::size_t cursor = 0;
     while (const auto token = next_delimited_literal(
@@ -88,6 +87,9 @@ replace_delimited_numbers(const MappedText& input, DelimitedForm form, Formatter
         const auto match = token->begin == 0 ? 0 : token->begin - 1;
         if (overlaps_preserved_range(input, match, cursor))
             continue;
+        const auto& document = pass.get();
+        if (!document.valid)
+            return input;
         const auto admission = scan_admission(document, document.span_from_bytes(match, cursor));
         auto result = admission.complete()
                           ? input.text.substr(match, token->begin - match) + format(*token, cursor)

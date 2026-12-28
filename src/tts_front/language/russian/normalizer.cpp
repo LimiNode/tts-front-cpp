@@ -152,14 +152,12 @@ std::vector<GovernedNumber> governed_numbers(const std::string& input,
 }
 
 MappedText protect_unsupported_genitive_candidates(MappedText text, WarningSink& warnings) {
-    const Utf8Document document(text.text);
-    if (!document.valid)
-        return text;
+    MatchDocument pass(text);
     for (const auto& match : governed_numbers(text.text, patterns().genitive_governor, ".,")) {
         const auto number_begin = match.number.begin;
         if (!has_genitive_prefix(text, number_begin))
             continue;
-        const auto unsupported_end = unsupported_genitive_end(document, number_begin);
+        const auto unsupported_end = unsupported_genitive_end(pass.get(), number_begin);
         if (unsupported_end > number_begin &&
             !overlaps_preserved_range(text, number_begin, unsupported_end))
             warnings.add(WarningCode::UnresolvedNumber,
@@ -688,7 +686,7 @@ MappedText normalize(MappedText text, WarningSink& warnings, ProtectedSpans prot
         });
     {
         constexpr std::string_view abbreviation = "г.";
-        std::optional<Utf8Document> document;
+        MatchDocument pass(text);
         std::vector<SourceEdit> edits;
         for (std::sregex_iterator it(text.text.begin(), text.text.end(), patterns().four_digits),
              end;
@@ -701,12 +699,11 @@ MappedText normalize(MappedText text, WarningSink& warnings, ProtectedSpans prot
             const auto finish = noun + abbreviation.size();
             if (overlaps_preserved_range(text, begin, finish))
                 continue;
-            if (!document)
-                document.emplace(text.text);
-            if (!document->valid)
+            const auto& document = pass.get();
+            if (!document.valid)
                 break;
             auto spoken = text.text.substr(begin, finish - begin);
-            if (scan_admission(*document, document->span_from_bytes(begin, finish)).complete()) {
+            if (scan_admission(document, document.span_from_bytes(begin, finish)).complete()) {
                 long long year = 0;
                 if (try_parse_long(it->str(), year))
                     spoken = year_locative(static_cast<int>(year)) + " году";
@@ -758,46 +755,45 @@ MappedText normalize(MappedText text, WarningSink& warnings, ProtectedSpans prot
             text = apply_source_edits(text, std::move(edits));
     }
     {
-        const Utf8Document genitive_document(text.text);
-        const auto inflect = [&](std::size_t begin,
-                                 NumericLiteral number,
-                                 const MappedText& source) {
-            const auto token = source.text.substr(number.begin, number.end - number.begin);
-            const auto number_begin = number.begin;
-            if (!has_genitive_prefix(source, number_begin))
-                return source.text.substr(begin, number.end - begin);
-            const auto unsupported_end = unsupported_genitive_end(genitive_document, number_begin);
-            if (unsupported_end > number_begin) {
-                warnings.add(WarningCode::UnresolvedNumber,
-                             "Unable to inflect a compound numeric surface",
-                             source.source_range(number_begin, unsupported_end));
-                return source.text.substr(begin, number.end - begin);
-            }
-            if (token.find('.') != std::string::npos || token.find(',') != std::string::npos) {
-                warnings.add(WarningCode::UnresolvedNumber,
-                             "Unable to inflect a genitive decimal",
-                             source.source_range(number_begin, number_begin + token.size()));
-                return source.text.substr(begin, number.end - begin);
-            }
-            long long value = 0;
-            if (!try_parse_long(token, value))
-                return source.text.substr(begin, number.end - begin);
-            // Agreement of compound genitives depends on the governed noun
-            // ("двадцати одного узла", "двадцати одной попытки", ...).
-            // Values ending in one require noun gender ("одного" versus
-            // "одной"), except for the fixed teens form "одиннадцати".
-            // Preserve the genuinely ambiguous forms until a noun-aware
-            // inflector exists; the remaining compound genitives are
-            // gender-neutral enough for the supported plural contexts.
-            const auto absolute = std::llabs(value);
-            if (genitive_requires_noun_gender(value) || absolute > 999) {
-                warnings.add(WarningCode::UnresolvedNumber,
-                             "Unable to inflect compound genitive",
-                             source.source_range(number.begin, number.end));
-                return source.text.substr(begin, number.end - begin);
-            }
-            return source.text.substr(begin, number.begin - begin) + genitive_number(value);
-        };
+        MatchDocument pass(text);
+        const auto inflect =
+            [&](std::size_t begin, NumericLiteral number, const MappedText& source) {
+                const auto token = source.text.substr(number.begin, number.end - number.begin);
+                const auto number_begin = number.begin;
+                if (!has_genitive_prefix(source, number_begin))
+                    return source.text.substr(begin, number.end - begin);
+                const auto unsupported_end = unsupported_genitive_end(pass.get(), number_begin);
+                if (unsupported_end > number_begin) {
+                    warnings.add(WarningCode::UnresolvedNumber,
+                                 "Unable to inflect a compound numeric surface",
+                                 source.source_range(number_begin, unsupported_end));
+                    return source.text.substr(begin, number.end - begin);
+                }
+                if (token.find('.') != std::string::npos || token.find(',') != std::string::npos) {
+                    warnings.add(WarningCode::UnresolvedNumber,
+                                 "Unable to inflect a genitive decimal",
+                                 source.source_range(number_begin, number_begin + token.size()));
+                    return source.text.substr(begin, number.end - begin);
+                }
+                long long value = 0;
+                if (!try_parse_long(token, value))
+                    return source.text.substr(begin, number.end - begin);
+                // Agreement of compound genitives depends on the governed noun
+                // ("двадцати одного узла", "двадцати одной попытки", ...).
+                // Values ending in one require noun gender ("одного" versus
+                // "одной"), except for the fixed teens form "одиннадцати".
+                // Preserve the genuinely ambiguous forms until a noun-aware
+                // inflector exists; the remaining compound genitives are
+                // gender-neutral enough for the supported plural contexts.
+                const auto absolute = std::llabs(value);
+                if (genitive_requires_noun_gender(value) || absolute > 999) {
+                    warnings.add(WarningCode::UnresolvedNumber,
+                                 "Unable to inflect compound genitive",
+                                 source.source_range(number.begin, number.end));
+                    return source.text.substr(begin, number.end - begin);
+                }
+                return source.text.substr(begin, number.begin - begin) + genitive_number(value);
+            };
         std::vector<SourceEdit> edits;
         for (const auto& match : governed_numbers(text.text, patterns().genitive_governor, ".,")) {
             if (!overlaps_preserved_range(text, match.prefix, match.number.end))
@@ -865,10 +861,11 @@ MappedText normalize(MappedText text, WarningSink& warnings, ProtectedSpans prot
                plural_form(n, "процент", "процента", "процентов");
     });
     {
-        const Utf8Document document(text.text);
+        MatchDocument pass(text);
         text =
             replace_quantities(text, {{}, patterns().currency_suffix}, [&](const Quantity& match) {
                 const auto& token = match.number;
+                const auto& document = pass.get();
                 if (!document.valid ||
                     !scan_admission(document, document.span_from_bytes(token.begin, match.end))
                          .complete() ||
@@ -969,19 +966,22 @@ MappedText normalize(MappedText text, WarningSink& warnings, ProtectedSpans prot
         }
     }
     {
-        const Utf8Document document(text.text);
-        const DecimalGroupIndex decimals(document);
+        MatchDocument pass(text);
+        std::optional<DecimalGroupIndex> decimals;
         const auto format = [&](const NumericLiteral& token, std::size_t end) {
+            const auto& document = pass.get();
             const auto original = [&] { return text.text.substr(token.begin, end - token.begin); };
             if (!scan_admission(document, document.span_from_bytes(token.begin, end)).complete() ||
                 has_genitive_prefix(text, token.begin))
                 return original();
-            const auto malformed_end = decimals.continuation_end(end);
+            if (!decimals)
+                decimals.emplace(document);
+            const auto malformed_end = decimals->continuation_end(end);
             if (malformed_end > end) {
                 warnings.add(WarningCode::UnresolvedNumber,
                              "Unable to parse Russian decimal",
                              text.source_range(token.begin, malformed_end));
-                const auto continuation_end = decimals.continuation_end(malformed_end);
+                const auto continuation_end = decimals->continuation_end(malformed_end);
                 if (continuation_end > malformed_end)
                     warnings.preserve(text.source_range(token.begin, continuation_end));
                 return original();
@@ -1007,7 +1007,7 @@ MappedText normalize(MappedText text, WarningSink& warnings, ProtectedSpans prot
             if (!token->decimal())
                 continue;
             cursor += cursor < text.text.size();
-            if (document.valid && !overlaps_preserved_range(text, token->begin, cursor))
+            if (!overlaps_preserved_range(text, token->begin, cursor) && pass.get().valid)
                 edits.push_back({token->begin, cursor, format(*token, cursor)});
         }
         text = apply_source_edits(text, std::move(edits));
