@@ -298,6 +298,48 @@ std::optional<SourceRange> next_generic_number(std::string_view input, std::size
     return std::nullopt;
 }
 
+std::optional<NumericLiteral> next_mixed_literal(std::string_view input,
+                                                 std::size_t from,
+                                                 std::string_view separators,
+                                                 std::string_view extra_prefixes,
+                                                 MixedSearch search) {
+    const auto anchored = [&](std::size_t begin) {
+        if (begin == 0)
+            return true;
+        if (begin <= from)
+            return false;
+        const auto before = input[begin - 1];
+        if (search == MixedSearch::Malformed)
+            return !text::is_digit(before) && before != '.' && before != ',';
+        return before == ' ' || before == '\t' || before == '\r' || before == '\n' || before == '(';
+    };
+    auto cursor = from;
+    while (auto token = next_numeric_literal(input, cursor, separators)) {
+        const auto digits = token->begin + (input[token->begin] == '-');
+        cursor = token->integer_end;
+        if (digits > from && extra_prefixes.find(input[digits - 1]) != input.npos)
+            token->begin = digits - 1;
+        if (!anchored(token->begin)) {
+            if (token->begin == digits || !anchored(digits))
+                continue;
+            token->begin = digits;
+        }
+        if (input[token->begin] == '$' && search == MixedSearch::Candidate &&
+            token->end < input.size()) {
+            const auto next = input[token->end];
+            if (text::is_digit(next) || (next >= 'A' && next <= 'Z') ||
+                (next >= 'a' && next <= 'z') || next == '_') {
+                if (!token->decimal())
+                    continue;
+                // A dot is a legal terminator of the integer dollar core.
+                token->end = token->integer_end;
+            }
+        }
+        return token;
+    }
+    return std::nullopt;
+}
+
 NumericSurface scan_numeric_prefix(const Utf8Document& document, std::size_t begin) {
     NumericSurface surface;
     surface.digits_begin = begin;

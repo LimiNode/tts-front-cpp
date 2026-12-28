@@ -90,6 +90,15 @@ def numeric_path_inputs():
         ('', '%', ' %', '%2', ' %; 3', 'kg', ' mm', ' руб.', ' кѓ', ' kmABC', ' MB'))]
 
 
+def mixed_field_inputs():
+    return [''.join(parts) for parts in product(
+        ('', 'Report: план ', 'Тест English (', 'x-', '4.', '4,', '2 ', 'Aж:'),
+        ('', '-', '+', '−', '$', '-$', '$-', '++'),
+        ('1', '00', '2.34', '3,45', '2,345.12', '1234,567', '2.3.4', '2,001,234'),
+        ('', 'st', 'nd; 3rd', ' kg', '\tmm', 'mα', ' MB', 'kgXYя', 'кѓ', ' руб.',
+         ' руб...x', '_id'))]
+
+
 if __name__ == '__main__':
     dest = Path(sys.argv[1])
     dest.mkdir(parents=True, exist_ok=True)
@@ -99,7 +108,8 @@ if __name__ == '__main__':
                                     ('owners-2352', ownership_inputs(), 2352),
                                     ('boundaries', boundary_inputs(), 11520),
                                     ('structure', structural_inputs(), 3072),
-                                    ('numeric-paths', numeric_path_inputs(), 2772)):
+                                    ('numeric-paths', numeric_path_inputs(), 2772),
+                                    ('mixed-fields', mixed_field_inputs(), 6144)):
         assert len(inputs) == len(set(inputs)) == expected
         data = b''.join(text.encode().hex().encode() + b'\n' for text in inputs)
         path = dest / (label + '.hex')

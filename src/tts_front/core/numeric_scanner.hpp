@@ -47,6 +47,14 @@ std::optional<NumericLiteral> next_delimited_literal(std::string_view input,
                                                      std::string_view separators,
                                                      std::string_view excluded_delimiters);
 std::optional<SourceRange> next_generic_number(std::string_view input, std::size_t from);
+enum class MixedSearch { Candidate, Malformed };
+// In mixed text a supported core consumes a separator; malformed discovery
+// also sees embedded forms. A sign can itself serve as that separator.
+std::optional<NumericLiteral> next_mixed_literal(std::string_view input,
+                                                 std::size_t from,
+                                                 std::string_view separators,
+                                                 std::string_view extra_prefixes,
+                                                 MixedSearch search);
 // Formatter shapes, not ownership bounds. The comma shape also accepts a
 // dotted fraction. As with other literals, the caller admits the whole span.
 enum class DigitGrouping { Space, Comma };

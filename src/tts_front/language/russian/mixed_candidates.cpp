@@ -1,6 +1,7 @@
 #include "tts_front/core/numeric_scanner.hpp"
 #include "tts_front/core/text/codepoint_classification.hpp"
 #include "tts_front/core/utf8_document.hpp"
+#include "tts_front/language/mixed_numeric.hpp"
 #include "tts_front/language/russian.hpp"
 #include "tts_front/language/russian/admission.hpp"
 #include "tts_front/language/russian/formatters.hpp"
@@ -19,35 +20,33 @@
 namespace tts_front::detail::russian {
 namespace {
 
-const std::regex& candidate_pattern() {
-    static const std::regex pattern{
-        R"((^|[ \t\r\n(])(-?[0-9]+(?:,[0-9]+)?[ \t]*(?:рублей|рубля|рубль|руб\.?|километров|километра|километр|км|килограммов|килограмма|килограмм|кг|сантиметров|сантиметра|сантиметр|см|миллиметров|миллиметра|миллиметр|мм|ГБ|МБ|GB|MB|м))(?=[^А-Яа-яЁёA-Za-z0-9_]|$))"};
-    return pattern;
+MixedQuantityPattern candidate_pattern() {
+    static const std::regex units{
+        R"((?:рублей|рубля|рубль|руб\.?|километров|километра|километр|км|килограммов|килограмма|килограмм|кг|сантиметров|сантиметра|сантиметр|см|миллиметров|миллиметра|миллиметр|мм|ГБ|МБ|GB|MB|м)(?=[^А-Яа-яЁёA-Za-z0-9_]|$))"};
+    return {",", {}, units};
 }
 
-const std::regex& malformed_pattern() {
-    static const std::regex pattern{
-        R"((?:^|[^0-9.,])(-?[0-9]+(?:,[0-9]+)?[ \t]*(?:рублей|рубля|рубль|руб\.?(?![А-Яа-яЁё])|километров|километра|километр|км|килограммов|килограмма|килограмм|кг|сантиметров|сантиметра|сантиметр|см|миллиметров|миллиметра|миллиметр|мм|ГБ|МБ|GB|MB|м(?![А-Яа-яЁёA-Za-z]))[A-Za-zА-Яа-яЁё]*))"};
-    return pattern;
-}
-
-const std::regex& measurement_pattern() {
-    static const std::regex pattern{
-        R"((-?[0-9]+)(?:,([0-9]+))?[ \t]*(рублей|рубля|рубль|руб\.?|километров|километра|километр|км|килограммов|килограмма|килограмм|кг|сантиметров|сантиметра|сантиметр|см|миллиметров|миллиметра|миллиметр|мм|ГБ|МБ|GB|MB|м))"};
-    return pattern;
+MixedQuantityPattern malformed_pattern() {
+    static const std::regex units{
+        R"((?:рублей|рубля|рубль|руб\.?(?![А-Яа-яЁё])|километров|километра|километр|км|килограммов|килограмма|килограмм|кг|сантиметров|сантиметра|сантиметр|см|миллиметров|миллиметра|миллиметр|мм|ГБ|МБ|GB|MB|м(?![А-Яа-яЁёA-Za-z])))"};
+    return {",", {}, units};
 }
 
 std::optional<std::string> format(std::string_view candidate) {
-    std::smatch match;
-    const std::string value(candidate);
-    if (!std::regex_match(value, match, measurement_pattern()))
+    const auto match = parse_mixed_quantity(candidate, candidate_pattern());
+    if (!match)
         return std::nullopt;
+    const auto& token = match->number;
+    const auto number_text =
+        std::string(candidate.substr(token.begin, token.integer_end - token.begin));
     long long integer = 0;
-    if (!try_parse_long(match[1].str(), integer))
+    if (!try_parse_long(number_text, integer))
         return std::nullopt;
-    const auto number_text = match[1].str();
-    const auto fraction = match[2].str();
-    const auto unit = match[3].str();
+    const auto fraction = token.decimal()
+                              ? std::string(candidate.substr(token.integer_end + 1,
+                                                             token.end - token.integer_end - 1))
+                              : std::string();
+    const auto unit = match->unit;
     const auto signed_zero_prefix =
         integer == 0 && !number_text.empty() && number_text.front() == '-' ? std::string("минус ")
                                                                            : std::string();
@@ -110,25 +109,16 @@ std::optional<std::string> format_number(std::string_view candidate,
 }
 
 std::vector<MixedCandidateMatch> scan_candidate_matches(std::string_view text) {
-    std::vector<MixedCandidateMatch> matches;
-    using Iterator = std::regex_iterator<std::string_view::const_iterator>;
-    for (Iterator it(text.begin(), text.end(), candidate_pattern()), end; it != end; ++it) {
-        const auto begin = static_cast<std::size_t>(it->position(2));
-        matches.push_back({begin,
-                           begin + static_cast<std::size_t>(it->length(2)),
-                           text.substr(begin, static_cast<std::size_t>(it->length(2)))});
-    }
-    return matches;
+    return scan_mixed_quantities(text, candidate_pattern(), MixedSearch::Candidate);
 }
 
-std::vector<MixedCandidateMatch> scan_malformed_matches(std::string_view text) {
-    std::vector<MixedCandidateMatch> matches;
-    const Utf8Document document(text);
+std::vector<MixedCandidateMatch> scan_malformed_matches(const Utf8Document& document) {
+    const auto text = document.bytes;
+    auto matches = scan_mixed_quantities(text, malformed_pattern(), MixedSearch::Malformed);
     AdmissionCursor cursor(document);
-    using Iterator = std::regex_iterator<std::string_view::const_iterator>;
-    for (Iterator it(text.begin(), text.end(), malformed_pattern()), end; it != end; ++it) {
-        const auto begin = static_cast<std::size_t>(it->position(1));
-        auto match_end = begin + static_cast<std::size_t>(it->length(1));
+    for (auto& match : matches) {
+        const auto begin = match.begin;
+        auto& match_end = match.end;
         if (document.valid) {
             const auto point = codepoint_index_at_or_after(document, begin);
             const auto surface =
@@ -145,13 +135,13 @@ std::vector<MixedCandidateMatch> scan_malformed_matches(std::string_view text) {
                     match_end = std::max(match_end, classified_end);
             }
         }
-        matches.push_back({begin, match_end, text.substr(begin, match_end - begin)});
+        match.value = text.substr(begin, match_end - begin);
     }
     for (const auto& range : scan_unsupported_currency(document)) {
         matches.push_back(
             {range.offset, range.offset + range.length, text.substr(range.offset, range.length)});
     }
-    // The regex admission above cannot see combining marks. Scan every full
+    // The lexical matcher above cannot see combining marks. Scan every full
     // numeric start once so signs and dot/comma decimals receive the same
     // short-unit boundary as integer candidates.
     if (document.valid) {
@@ -202,7 +192,7 @@ std::vector<MixedCandidateMatch> scan_malformed_matches(std::string_view text) {
                     });
             }),
         matches.end());
-    // Regex and typed scans may discover the same malformed surface from
+    // Lexical and typed scans may discover the same malformed surface from
     // different anchors (for example the currency tail and the full
     // combining-unit candidate).  Canonicalize overlaps before admission so
     // only the widest atomic span reaches the mixed pipeline.

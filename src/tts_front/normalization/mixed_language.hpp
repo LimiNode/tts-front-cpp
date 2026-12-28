@@ -44,7 +44,7 @@ using MixedNumberFormatter = std::optional<std::string> (*)(std::string_view tok
 
 struct MixedLanguageRules {
     MixedCandidateScanner scan_candidates;
-    MixedCandidateScanner scan_malformed;
+    std::vector<MixedCandidateMatch> (*scan_malformed)(const Utf8Document&);
     MixedCandidateFormatter formatter;
     MixedNumberFormatter number_formatter;
 };

@@ -220,7 +220,7 @@ void collect_malformed_candidates(const MappedText& input,
     const auto& document = candidates.document;
     std::size_t technical_cursor = 0;
     AdmissionCursor cursor(document);
-    for (const auto& match : rules.scan_malformed(input.text)) {
+    for (const auto& match : rules.scan_malformed(document)) {
         auto begin = match.begin;
         const auto finish = match.end;
         const bool technical_overlap =

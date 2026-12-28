@@ -63,6 +63,7 @@ add_library(tts_front
     src/tts_front/normalization/mixed_language.cpp
     src/tts_front/normalization/normalizer_support.cpp
     src/tts_front/normalization/language_detection.cpp
+    src/tts_front/language/mixed_numeric.cpp
     src/tts_front/language/english/numbers.cpp
     src/tts_front/language/english/admission.cpp
     src/tts_front/language/english/patterns.cpp
