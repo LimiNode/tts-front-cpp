@@ -154,44 +154,31 @@ std::vector<MixedCandidateMatch> scan_malformed_matches(const Utf8Document& docu
             if (!range)
                 continue;
             const auto range_end = range->offset + range->length;
-            const auto present = std::any_of(matches.begin(), matches.end(), [&](auto& match) {
-                const auto overlaps = match.begin < range_end && range->offset < match.end;
-                if (overlaps) {
-                    match.begin = std::min(match.begin, range->offset);
-                    match.end = std::max(match.end, range_end);
-                    match.value = text.substr(match.begin, match.end - match.begin);
-                    return true;
-                }
-                return false;
-            });
-            if (!present)
-                matches.push_back(
-                    {range->offset, range_end, text.substr(range->offset, range->length)});
+            matches.push_back(
+                {range->offset, range_end, text.substr(range->offset, range->length)});
         }
     }
     const auto supported = scan_candidate_matches(text);
-    matches.erase(
-        std::remove_if(
-            matches.begin(),
-            matches.end(),
-            [&](const MixedCandidateMatch& malformed) {
-                return std::any_of(
-                    supported.begin(), supported.end(), [&](const MixedCandidateMatch& candidate) {
-                        if (candidate.begin != malformed.begin || candidate.end >= malformed.end)
-                            return false;
-                        const auto extra =
-                            text.substr(candidate.end, malformed.end - candidate.end);
-                        if (extra.empty() || !std::all_of(extra.begin(), extra.end(), [](char c) {
-                                return c == '.';
-                            }))
-                            return false;
-                        if (malformed.end == text.size())
-                            return true;
-                        const auto next = static_cast<unsigned char>(text[malformed.end]);
-                        return std::isspace(next) != 0 || std::ispunct(next) != 0;
-                    });
-            }),
-        matches.end());
+    const auto terminal_dots = [&](const MixedCandidateMatch& malformed) {
+        const auto candidate =
+            std::lower_bound(supported.begin(),
+                             supported.end(),
+                             malformed.begin,
+                             [](const MixedCandidateMatch& match, std::size_t begin) {
+                                 return match.begin < begin;
+                             });
+        if (candidate == supported.end() || candidate->begin != malformed.begin ||
+            candidate->end >= malformed.end)
+            return false;
+        const auto extra = text.substr(candidate->end, malformed.end - candidate->end);
+        if (!std::all_of(extra.begin(), extra.end(), [](char c) { return c == '.'; }))
+            return false;
+        if (malformed.end == text.size())
+            return true;
+        const auto next = static_cast<unsigned char>(text[malformed.end]);
+        return std::isspace(next) != 0 || std::ispunct(next) != 0;
+    };
+    matches.erase(std::remove_if(matches.begin(), matches.end(), terminal_dots), matches.end());
     // Lexical and typed scans may discover the same malformed surface from
     // different anchors (for example the currency tail and the full
     // combining-unit candidate).  Canonicalize overlaps before admission so
