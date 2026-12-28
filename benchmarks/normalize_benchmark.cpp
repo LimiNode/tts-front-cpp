@@ -51,7 +51,7 @@ void benchmark_technical_contiguous_numeric_scaling() {
         tts_front::detail::WarningSink warning_sink{warnings, {}};
         auto mapped =
             tts_front::detail::MappedText::from_original(text, &warning_sink.preserved_ranges);
-        std::vector<tts_front::detail::ProtectedSpan> protected_spans;
+        tts_front::detail::ProtectedSpans protected_spans;
         const auto begin = std::chrono::steady_clock::now();
         mapped = tts_front::detail::technical::protect_numeric_candidates(
             std::move(mapped), warning_sink, protected_spans);
@@ -77,7 +77,7 @@ void benchmark_currency_prefix_scaling() {
         tts_front::detail::WarningSink warning_sink{warnings, {}};
         auto mapped =
             tts_front::detail::MappedText::from_original(text, &warning_sink.preserved_ranges);
-        std::vector<tts_front::detail::ProtectedSpan> protected_spans;
+        tts_front::detail::ProtectedSpans protected_spans;
         const auto begin = std::chrono::steady_clock::now();
         mapped = tts_front::detail::technical::protect_numeric_candidates(
             std::move(mapped), warning_sink, protected_spans);

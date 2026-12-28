@@ -160,8 +160,7 @@ void collect_typed_rejections(const MappedText& text, TypedCandidates& candidate
     protect_matches(patterns().currency_grouped, CandidateSurfaceKind::Currency, -1);
 }
 
-MappedText
-normalize(MappedText text, WarningSink& warnings, std::vector<ProtectedSpan> protected_spans) {
+MappedText normalize(MappedText text, WarningSink& warnings, ProtectedSpans protected_spans) {
     if (std::regex_search(text.text, english::patterns().date)) {
         text = replace_matches(
             text,

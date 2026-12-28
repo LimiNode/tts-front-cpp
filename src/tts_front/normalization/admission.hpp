@@ -55,8 +55,7 @@ struct TypedCandidates {
 
     void reject_mixed(SourceRange range, MixedRejection reason);
     void build_groups(const std::vector<SourceRange>& technical_barriers);
-    void
-    apply(MappedText& text, WarningSink& warnings, std::vector<ProtectedSpan>& protected_spans);
+    void apply(MappedText& text, WarningSink& warnings, ProtectedSpans& protected_spans);
 
   private:
     SourceRangeIndex signed_colon_ranges;
@@ -72,7 +71,7 @@ MappedText protect_signed_colon_candidates(MappedText text,
 
 MappedText protect_malformed_numeric_candidates(MappedText text,
                                                 WarningSink& warnings,
-                                                std::vector<ProtectedSpan>& protected_spans,
+                                                ProtectedSpans& protected_spans,
                                                 const AdmissionRules& rules);
 MappedText collapse_grouped_numbers(const MappedText& input);
 } // namespace tts_front::detail

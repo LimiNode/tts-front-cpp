@@ -15,6 +15,16 @@
 int main() {
     using namespace tts_front;
     using namespace tts_front::detail;
+    {
+        const std::string literal = "\x01tts_front_protected_a\x02";
+        ProtectedSpans table;
+        const auto first = table.add(literal, "1e+x");
+        const auto nested = table.add(first, "v1." + first);
+        const auto last = table.add(nested, "2 kg");
+        const auto source = MappedText::from_original(literal + nested + last, nullptr);
+        if (technical::restore(source, table).text != literal + "v1.1e+x2 kg")
+            return 1;
+    }
 
     const auto check_email_scanner = [](technical::Pattern pattern) {
         for (const auto* prefix : {"", " ", "_", "1", "x", ".", "+", "ж", "́"}) {
@@ -83,10 +93,11 @@ int main() {
             ranges.front().length != email.size() ||
             !technical::scan_pronunciation_candidates(email).empty())
             return false;
-        std::vector<ProtectedSpan> protected_spans;
+        ProtectedSpans protected_spans;
         const auto protected_text =
             technical::protect(MappedText::from_original(email, nullptr), protected_spans);
-        return protected_spans.size() == 1 && protected_spans.front().value == email &&
+        return protected_spans.entries().size() == 1 &&
+               protected_spans.entries().front().value == email &&
                technical::restore(protected_text, protected_spans).text == email;
     };
     const auto check_long_ascii_email = [] {
@@ -101,10 +112,11 @@ int main() {
             ranges.front().length != email.size() ||
             !technical::scan_pronunciation_candidates(email).empty())
             return false;
-        std::vector<ProtectedSpan> protected_spans;
+        ProtectedSpans protected_spans;
         const auto protected_text =
             technical::protect(MappedText::from_original(email, nullptr), protected_spans);
-        return protected_spans.size() == 1 && protected_spans.front().value == email &&
+        return protected_spans.entries().size() == 1 &&
+               protected_spans.entries().front().value == email &&
                technical::restore(protected_text, protected_spans).text == email;
     };
 
@@ -114,7 +126,7 @@ int main() {
         std::vector<TextWarning> warnings;
         WarningSink warning_sink{warnings, {}};
         auto text = MappedText::from_original(input, &warning_sink.preserved_ranges);
-        std::vector<ProtectedSpan> protected_spans;
+        ProtectedSpans protected_spans;
         text =
             technical::protect_numeric_candidates(std::move(text), warning_sink, protected_spans);
         text = technical::protect(std::move(text), protected_spans);
@@ -128,7 +140,7 @@ int main() {
         std::vector<TextWarning> warnings;
         WarningSink warning_sink{warnings, {}};
         auto text = MappedText::from_original(input, &warning_sink.preserved_ranges);
-        std::vector<ProtectedSpan> protected_spans;
+        ProtectedSpans protected_spans;
         text =
             technical::protect_numeric_candidates(std::move(text), warning_sink, protected_spans);
         text = technical::protect(std::move(text), protected_spans);

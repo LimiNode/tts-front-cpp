@@ -62,7 +62,7 @@ namespace {
 
 MappedText protect_numeric_candidates(MappedText text,
                                       WarningSink& warnings,
-                                      std::vector<ProtectedSpan>& protected_spans,
+                                      ProtectedSpans& protected_spans,
                                       const AdmissionRules& rules,
                                       const std::vector<SourceRange>* technical_ranges,
                                       SourceRangeIndex* signed_colon_ranges = nullptr) {
@@ -297,14 +297,14 @@ MappedText protect_signed_colon_candidates(MappedText text,
                                            WarningSink& warnings,
                                            const std::vector<SourceRange>& technical_ranges,
                                            SourceRangeIndex* admitted_ranges) {
-    std::vector<ProtectedSpan> unused;
+    ProtectedSpans unused;
     return protect_numeric_candidates(
         std::move(text), warnings, unused, {}, &technical_ranges, admitted_ranges);
 }
 
 MappedText protect_malformed_numeric_candidates(MappedText text,
                                                 WarningSink& warnings,
-                                                std::vector<ProtectedSpan>& protected_spans,
+                                                ProtectedSpans& protected_spans,
                                                 const AdmissionRules& rules) {
     return protect_numeric_candidates(std::move(text), warnings, protected_spans, rules, nullptr);
 }

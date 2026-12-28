@@ -49,11 +49,25 @@ struct ProtectedSpan {
     std::string value;
 };
 
-std::string marker_for(std::string_view text, std::size_t index);
+// Reserve literal markers before the first edit. All subsequent shielding
+// passes share a monotonic ID sequence, including nested technical spans.
+class ProtectedSpans {
+  public:
+    std::string add(std::string_view input, std::string value);
+    const std::vector<ProtectedSpan>& entries() const {
+        return spans;
+    }
+
+  private:
+    std::vector<ProtectedSpan> spans;
+    std::unordered_set<std::string> reserved;
+    std::size_t next = 0;
+};
+
 void add_protected_candidate(const MappedText& text,
                              const NumericCandidate& candidate,
                              WarningSink& warnings,
-                             std::vector<ProtectedSpan>& protected_spans,
+                             ProtectedSpans& protected_spans,
                              std::vector<SourceEdit>& edits);
 
 bool overlaps_preserved_range(const MappedText& text, std::size_t begin, std::size_t end);

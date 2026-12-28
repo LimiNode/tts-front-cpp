@@ -190,7 +190,7 @@ TextFrontendResult TextFrontend::process(std::string_view input,
                                                        warning_sink,
                                                        technical_index->admission_barriers,
                                                        &signed_colon_ranges);
-        std::vector<detail::ProtectedSpan> protected_spans;
+        detail::ProtectedSpans protected_spans;
         {
             detail::TypedCandidates candidates(text.text, std::move(signed_colon_ranges));
             const bool segmented =

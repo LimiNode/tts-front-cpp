@@ -203,7 +203,7 @@ std::optional<SourceRange> scan_combining_suffix(const Utf8Document& document,
 
 MappedText protect_combining_suffix_candidates(MappedText text,
                                                WarningSink& warnings,
-                                               std::vector<ProtectedSpan>& protected_spans) {
+                                               ProtectedSpans& protected_spans) {
     const Utf8Document document(text.text);
     if (!document.valid)
         return text;

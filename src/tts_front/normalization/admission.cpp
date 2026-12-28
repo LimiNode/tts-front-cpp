@@ -35,7 +35,7 @@ void TypedCandidates::reject_mixed(SourceRange range, MixedRejection reason) {
 
 void TypedCandidates::apply(MappedText& text,
                             WarningSink& warnings,
-                            std::vector<ProtectedSpan>& protected_spans) {
+                            ProtectedSpans& protected_spans) {
     rejected.extend_overlaps(groups);
     std::vector<SourceEdit> edits;
     for (const auto& range : rejected) {

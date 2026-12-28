@@ -49,6 +49,6 @@ std::size_t scan_admission_currency_at(const Utf8Document& document, std::size_t
 
 MappedText protect_combining_suffix_candidates(MappedText text,
                                                WarningSink& warnings,
-                                               std::vector<ProtectedSpan>& protected_spans);
+                                               ProtectedSpans& protected_spans);
 
 } // namespace tts_front::detail::russian

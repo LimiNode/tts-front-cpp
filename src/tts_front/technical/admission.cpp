@@ -41,7 +41,7 @@ const TechnicalPatternCatalog& technical_pattern_catalog() {
 
 } // namespace
 
-MappedText protect(MappedText text, std::vector<ProtectedSpan>& protected_spans) {
+MappedText protect(MappedText text, ProtectedSpans& protected_spans) {
     for (const auto pattern : technical_pattern_catalog()) {
         const Utf8Document document(text.text);
         const auto scientific_index = build_numeric_surface_index(document);
@@ -88,8 +88,7 @@ MappedText protect(MappedText text, std::vector<ProtectedSpan>& protected_spans)
                 (value.front() == 'e' || value.front() == 'E'))
                 continue;
             output.append_copy_with_cursor(text, cursor, begin, run_cursor);
-            const auto marker = marker_for(text.text, protected_spans.size());
-            protected_spans.push_back({marker, value});
+            const auto marker = protected_spans.add(text.text, value);
             output.append_generated(text, begin, finish, marker);
             cursor = finish;
         }
@@ -98,7 +97,8 @@ MappedText protect(MappedText text, std::vector<ProtectedSpan>& protected_spans)
     }
     return text;
 }
-MappedText restore(MappedText text, const std::vector<ProtectedSpan>& protected_spans) {
+MappedText restore(MappedText text, const ProtectedSpans& table) {
+    const auto& protected_spans = table.entries();
     if (protected_spans.empty() || text.text.empty())
         return text;
 
@@ -184,7 +184,7 @@ MappedText restore(MappedText text, const std::vector<ProtectedSpan>& protected_
 // rewrite only the leading numeric fragment.
 MappedText protect_numeric_candidates(MappedText text,
                                       WarningSink& warnings,
-                                      std::vector<ProtectedSpan>& protected_spans) {
+                                      ProtectedSpans& protected_spans) {
     // Admit grouped percentage tails attached to a technical identifier before
     // technical shielding hides the identifier itself.  Otherwise a token such
     // as `x$+1,234%` would leave `,234%` visible to the generic normalizer.

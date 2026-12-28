@@ -20,7 +20,6 @@ void collect_typed_rejections(const MappedText& text,
                               WarningSink& warnings,
                               const std::vector<SourceRange>& technical_ranges);
 
-MappedText
-normalize(MappedText text, WarningSink& warnings, std::vector<ProtectedSpan> protected_spans);
+MappedText normalize(MappedText text, WarningSink& warnings, ProtectedSpans protected_spans);
 
 } // namespace tts_front::detail::russian

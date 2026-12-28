@@ -400,7 +400,7 @@ bool preserve_adjacent_protected_continuation(MappedText& text,
 
 void normalize_bounded_nouns(MappedText& text,
                              WarningSink& warnings,
-                             std::vector<ProtectedSpan>& protected_spans) {
+                             ProtectedSpans& protected_spans) {
     const Utf8Document document(text.text);
     if (!document.valid)
         return;
@@ -567,8 +567,7 @@ void collect_typed_rejections(const MappedText& text,
     collect_typed_continuations(text, document, technical_ranges, warnings, candidates);
 }
 
-MappedText
-normalize(MappedText text, WarningSink& warnings, std::vector<ProtectedSpan> protected_spans) {
+MappedText normalize(MappedText text, WarningSink& warnings, ProtectedSpans protected_spans) {
     text = protect_combining_suffix_candidates(std::move(text), warnings, protected_spans);
     text = protect_unsupported_genitive_candidates(std::move(text), warnings);
     text = technical::protect_numeric_candidates(std::move(text), warnings, protected_spans);
