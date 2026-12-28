@@ -68,7 +68,7 @@ void result(std::ostream& out, const tts_front::TextFrontendResult& value) {
 } // namespace
 
 int main(int argc, char** argv) {
-    if (argc != 2)
+    if (argc != 2 && argc != 3)
         return 2;
     std::ofstream out(argv[1], std::ios::binary);
     if (!out)
@@ -90,8 +90,10 @@ int main(int argc, char** argv) {
                     options.mixed_language_policy =
                         tts_front::MixedLanguagePolicy::SegmentCandidates;
                 options.cleanup_spacing = cleanup;
-                options.dictionary = &dictionary;
-                options.expand_initialisms = true;
+                if (argc == 2) {
+                    options.dictionary = &dictionary;
+                    options.expand_initialisms = true;
+                }
                 options.diagnostics = true;
                 out << family << '|' << mode << '|' << cleanup << '|';
                 try {
@@ -106,6 +108,29 @@ int main(int argc, char** argv) {
             }
         }
     };
+
+    // Optional ordered hex input from generate_typed_ownership_probes.py.
+    // Keep diagnostics enabled, without the built-in replay's dictionary or initialisms.
+    if (argc == 3) {
+        std::ifstream inputs(argv[2]);
+        std::string hex;
+        constexpr std::string_view digits = "0123456789abcdef";
+        while (std::getline(inputs, hex)) {
+            if (hex.size() % 2 != 0)
+                return 2;
+            std::string input;
+            for (std::size_t i = 0; i < hex.size(); i += 2) {
+                const auto high = digits.find(hex[i]);
+                const auto low = digits.find(hex[i + 1]);
+                if (high == digits.npos || low == digits.npos)
+                    return 2;
+                input += static_cast<char>(high * 16 + low);
+            }
+            probe("replay", input);
+        }
+        std::cerr << "rows=" << rows << '\n';
+        return inputs.eof() && rows && out ? 0 : 1;
+    }
 
     constexpr std::array units = {
         "километров", "километра", "километр", "км",          "килограммов",

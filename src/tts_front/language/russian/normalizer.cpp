@@ -20,36 +20,6 @@
 namespace tts_front::detail::russian {
 namespace {
 
-std::uint32_t previous_codepoint(const std::string_view value, const std::size_t boundary) {
-    if (boundary == 0)
-        return 0;
-    auto begin = boundary - 1;
-    while (begin > 0 && (static_cast<unsigned char>(value[begin]) & 0xc0) == 0x80)
-        --begin;
-    const auto length = utf8_sequence_length(static_cast<unsigned char>(value[begin]));
-    if (length == 0 || begin + length > boundary)
-        return 0;
-    auto codepoint = static_cast<std::uint32_t>(static_cast<unsigned char>(value[begin]) &
-                                                (length == 2   ? 0x1f
-                                                 : length == 3 ? 0x0f
-                                                 : length == 4 ? 0x07
-                                                               : 0x7f));
-    for (std::size_t offset = 1; offset < length; ++offset)
-        codepoint = (codepoint << 6) | (static_cast<unsigned char>(value[begin + offset]) & 0x3f);
-    return codepoint;
-}
-
-bool has_context_boundary(const std::string_view value, const std::size_t begin) {
-    const auto previous = previous_codepoint(value, begin);
-    return !text::is_letter(previous) && !text::is_digit(previous) && previous != '_' &&
-           !text::is_combining_mark(previous);
-}
-
-bool is_context_space(const std::uint32_t value) {
-    return value == ' ' || value == '\t' || value == '\n' || value == '\r' || value == '\v' ||
-           value == '\f' || text::is_nonbreaking_space(value);
-}
-
 bool has_contextual_prefix(const MappedText& source,
                            const std::size_t position,
                            const std::initializer_list<std::string_view> suffixes,
@@ -58,27 +28,28 @@ bool has_contextual_prefix(const MappedText& source,
     auto end = position;
     while (end > 0) {
         const auto previous = previous_codepoint(text, end);
-        if (!is_context_space(previous))
+        if (!text::is_context_space(previous.value))
             break;
-        auto begin = end - 1;
-        while (begin > 0 && (static_cast<unsigned char>(text[begin]) & 0xc0) == 0x80)
-            --begin;
-        end = begin;
+        end = previous.offset;
     }
     const auto has_suffix = [&](const std::string_view suffix) {
         auto boundary = end;
         if (ignore_case_and_stress) {
             // Match only the governor, not a whole prefix; stress stays in the source.
-            const Utf8Document expected(suffix);
             const auto lower = [](const std::uint32_t value) {
                 return value >= 0x0410 && value <= 0x042f ? value + 0x20 : value;
             };
-            for (auto point = expected.points.rbegin(); point != expected.points.rend(); ++point) {
-                while (previous_codepoint(text, boundary) == 0x0301)
-                    boundary -= 2;
-                if (lower(previous_codepoint(text, boundary)) != point->value)
+            for (auto index = suffix.size(); index > 0;) {
+                const auto expected = previous_codepoint(suffix, index);
+                auto actual = previous_codepoint(text, boundary);
+                while (actual.value == 0x0301) {
+                    boundary = actual.offset;
+                    actual = previous_codepoint(text, boundary);
+                }
+                if (lower(actual.value) != expected.value)
                     return false;
-                boundary -= point->length;
+                boundary = actual.offset;
+                index = expected.offset;
             }
         } else {
             if (end < suffix.size() ||
@@ -95,14 +66,9 @@ bool has_contextual_prefix(const MappedText& source,
                 return false;
         }
         auto previous = previous_codepoint(text, boundary);
-        while (text::is_combining_mark(previous) && boundary > 0) {
-            auto begin = boundary - 1;
-            while (begin > 0 && (static_cast<unsigned char>(text[begin]) & 0xc0) == 0x80)
-                --begin;
-            boundary = begin;
-            previous = previous_codepoint(text, boundary);
-        }
-        return !text::is_letter(previous) && !text::is_digit(previous) && previous != '_';
+        while (text::is_combining_mark(previous.value))
+            previous = previous_codepoint(text, previous.offset);
+        return !text::is_lexical_numeric_boundary(previous.value);
     };
     return std::any_of(suffixes.begin(), suffixes.end(), has_suffix);
 }
@@ -271,16 +237,17 @@ void collect_typed_continuations(const MappedText& text,
                                   const CandidateSurfaceKind kind,
                                   const bool preserve_core = false,
                                   AdmissionCursor* cursor = nullptr) {
-        const auto continuation_begin = codepoint_index_at_or_after(document, core_end);
-        const auto continuation_end =
-            scan_admission(document, continuation_begin, kind, cursor).end;
-        if (!preserve_core && continuation_end <= continuation_begin) {
-            if (kind == CandidateSurfaceKind::Unit || kind == CandidateSurfaceKind::Currency)
-                candidates.typed_cores.push_back({begin, core_end - begin});
-            return;
-        }
-        const auto finish = document.span_from_codepoints(0, continuation_end).byte_end;
-        rejected.insert({begin, finish - begin});
+        // Typed matchers already own the left edge (including the year
+        // governor's whitespace). Only the continuation remains unclassified.
+        // The standalone mixed-core prefix test is not a second admission.
+        const auto core = document.span_from_bytes(begin, core_end);
+        const auto admission = scan_admission(document, core.codepoint_end, kind, cursor);
+        const auto span = document.span_from_codepoints(core.codepoint_begin, admission.end);
+        const SourceRange range{span.byte_begin, span.byte_end - span.byte_begin};
+        if (preserve_core || !admission.complete())
+            rejected.insert(range);
+        else if (kind == CandidateSurfaceKind::Unit || kind == CandidateSurfaceKind::Currency)
+            candidates.typed_cores.push_back(range);
     };
     const auto protect_matches = [&](const std::regex& pattern,
                                      const CandidateSurfaceKind kind,
@@ -408,15 +375,8 @@ std::string noun_number(const long long value, const NounGender gender) {
 
 bool preserve_adjacent_protected_continuation(MappedText& text,
                                               const std::size_t begin,
-                                              const std::size_t end,
+                                              const std::size_t marker_begin,
                                               WarningSink& warnings) {
-    auto marker_begin = end;
-    while (marker_begin < text.text.size() &&
-           (text.text[marker_begin] == '#' || text.text[marker_begin] == '/' ||
-            text.text[marker_begin] == '%' || text.text[marker_begin] == '+' ||
-            text.text[marker_begin] == '-' || text.text[marker_begin] == '=' ||
-            text.text[marker_begin] == '*' || text.text[marker_begin] == '$'))
-        ++marker_begin;
     if (marker_begin >= text.text.size() ||
         static_cast<unsigned char>(text.text[marker_begin]) != 0x01)
         return false;
@@ -465,9 +425,8 @@ void normalize_bounded_nouns(MappedText& text,
             continue;
         const auto candidate_point = point;
         point = std::max(point, candidate.end == 0 ? point : candidate.end - 1);
-        const auto candidate_span = document.span_from_codepoints(candidate_point, candidate.end);
         if (preserve_adjacent_protected_continuation(
-                text, begin, candidate_span.byte_end, warnings))
+                text, begin, scan_protected_connector_end(document, candidate.end), warnings))
             continue;
 
         auto noun_begin = candidate.numeric.end;
@@ -551,7 +510,9 @@ void normalize_bounded_nouns(MappedText& text,
                                  : noun_number(number_value, agreement->gender);
         const auto replacement = numeral + " " + selected_form;
         const auto replacement_end =
-            independent_punctuation ? candidate_span.byte_end : full_span.byte_end;
+            independent_punctuation
+                ? document.span_from_codepoints(candidate_point, candidate.end).byte_end
+                : full_span.byte_end;
         edits.push_back({begin, replacement_end, replacement});
     }
     text = apply_source_edits(text, std::move(edits));
@@ -594,24 +555,12 @@ void collect_typed_rejections(const MappedText& text,
                 valid_date(static_cast<int>(day), static_cast<int>(month), static_cast<int>(year));
             const auto match_begin = static_cast<std::size_t>(it->position());
             const auto match_end = match_begin + static_cast<std::size_t>(it->length());
-            const auto match_begin_point = codepoint_index_at_or_after(document, match_begin);
-            auto admission_begin = match_begin;
-            if (match_begin_point > 0) {
-                const auto previous = document.points[match_begin_point - 1].value;
-                if (previous == '+' || previous == '-' || previous == 0x2212)
-                    admission_begin = document.points[match_begin_point - 1].offset;
-            }
-            const auto continuation_begin = codepoint_index_at_or_after(document, match_end);
-            const auto continuation_end =
-                scan_admission(document, continuation_begin, CandidateSurfaceKind::Date).end;
-            const bool unsupported_prefix = admission_begin != match_begin;
-            const bool has_continuation = continuation_end != continuation_begin;
-            if (valid && !unsupported_prefix && !has_continuation)
+            const auto core = document.span_from_bytes(match_begin, match_end);
+            const auto admission = scan_admission(document, core, CandidateSurfaceKind::Date);
+            if (valid && admission.begin == core.codepoint_begin && admission.complete())
                 continue;
-            const auto finish = has_continuation
-                                    ? document.span_from_codepoints(0, continuation_end).byte_end
-                                    : match_end;
-            candidates.rejected.insert({admission_begin, finish - admission_begin});
+            const auto span = document.span_from_codepoints(admission.begin, admission.end);
+            candidates.rejected.insert({span.byte_begin, span.byte_end - span.byte_begin});
         }
     }
     collect_leading_zero_years(text, document, technical_ranges, candidates.rejected);

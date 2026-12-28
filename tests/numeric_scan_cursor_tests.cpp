@@ -10,6 +10,34 @@ namespace {
 
 using namespace tts_front::detail;
 
+bool check_edges() {
+    const auto match = [](std::string_view input, std::string_view token) {
+        const Utf8Document document(input);
+        const auto begin = input.find(token);
+        return scan_admission(document, document.span_from_bytes(begin, begin + token.size()))
+            .complete();
+    };
+    if (!match("1. 2 задачи", "2") || match("1.2 задачи", "2") || match("2/3", "2") ||
+        match("2/3", "3") || match("A-1", "1") || match("1́", "1") || match("2кг", "2") ||
+        !match("2кг", "2кг") || !match("№2,−2 000 ₽", "№2") ||
+        !match("−2\u202f000 кг", "−2\u202f000"))
+        return false;
+    const Utf8Document currency("−$1,234");
+    const auto amount = scan_admission(
+        currency, currency.span_from_codepoints(1, 3), CandidateSurfaceKind::Currency);
+    const auto full = scan_admission(
+        currency, currency.span_from_codepoints(1, 7), CandidateSurfaceKind::Currency);
+    const Utf8Document contextual("a/2 kg; 4");
+    const auto connected = scan_admission(
+        contextual, contextual.span_from_codepoints(2, 6), CandidateSurfaceKind::Contextual);
+    const Utf8Document date("-01.01.2020");
+    const auto calendar =
+        scan_admission(date, date.span_from_codepoints(1, 11), CandidateSurfaceKind::Date);
+    return amount.fragment && !amount.complete() && full.complete() && full.begin == 0 &&
+           full.end == 7 && connected.fragment && connected.begin == 1 && connected.end == 6 &&
+           calendar.begin == 0 && calendar.end == 11;
+}
+
 bool equal(const CandidateSurface& a, const CandidateSurface& b) {
     return a.kind == b.kind && a.begin == b.begin && a.core_end == b.core_end && a.end == b.end &&
            a.has_combining == b.has_combining && a.numeric.digits_begin == b.numeric.digits_begin &&
@@ -58,6 +86,23 @@ bool check(const std::string& input) {
 } // namespace
 
 int main() {
+    if (!check_edges()) {
+        std::cerr << "numeric match or typed prefix admission failed\n";
+        return 1;
+    }
+    const Utf8Document sample("aё́\u00a0\u202f\U0001f600");
+    for (const auto& point : sample.points) {
+        const auto previous = previous_codepoint(sample.bytes, point.offset + point.length);
+        if (previous.offset != point.offset || previous.length != point.length ||
+            previous.value != point.value)
+            return 1;
+        for (auto byte = point.offset + 1; byte < point.offset + point.length; ++byte)
+            if (previous_codepoint(sample.bytes, byte).length != 0)
+                return 1;
+    }
+    if (!sample.valid || previous_codepoint(sample.bytes, 0).length != 0 ||
+        previous_codepoint("\xc0\x80", 2).length != 0)
+        return 1;
     constexpr std::string_view alphabet = "1ex+-.% ";
     std::size_t count = 1, cases = 0;
     for (std::size_t length = 0; length <= 5; ++length) {

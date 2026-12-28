@@ -15,10 +15,7 @@ MappedText cleanup_spacing(const MappedText& input) {
     bool pending_space = false;
     std::size_t space_begin = 0;
     for (const auto& point : points) {
-        const bool space = point.value == ' ' || point.value == '\t' || point.value == '\n' ||
-                           point.value == '\r' || point.value == '\v' || point.value == '\f' ||
-                           point.value == 0x00a0 || point.value == 0x202f;
-        if (space) {
+        if (text::is_context_space(point.value)) {
             if (!pending_space && !result.text.empty())
                 space_begin = point.offset;
             pending_space = !result.text.empty();

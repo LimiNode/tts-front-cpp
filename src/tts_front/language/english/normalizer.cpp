@@ -69,19 +69,19 @@ collect_calendar_ranges(const MappedText& text, TypedCandidates& candidates, boo
     const auto admit = [&](std::size_t begin, std::size_t end, bool valid) {
         const SourceRange core{begin, end - begin};
         const auto point = codepoint_index_at_or_after(document, end);
-        const auto continuation = scan_admission(document, point, CandidateSurfaceKind::Date).end;
-        if (!admit_calendar && continuation != point)
+        const auto admission = scan_admission(document, point, CandidateSurfaceKind::Date);
+        if (!admit_calendar && admission.extended())
             return;
         // Even a rejected calendar core has a known syntactic boundary.
         // A following independent triple cannot make its year a group head.
         candidates.grouping_barriers.insert(core);
         if (!admit_calendar)
             return;
-        if (valid && continuation == point && !candidates.rejected.overlaps(core)) {
+        if (valid && admission.complete() && !candidates.rejected.overlaps(core)) {
             accepted.insert(core);
             return;
         }
-        const auto finish = document.span_from_codepoints(0, continuation).byte_end;
+        const auto finish = document.span_from_codepoints(0, admission.end).byte_end;
         candidates.rejected.insert({begin, finish - begin});
     };
     for (std::sregex_iterator it(text.text.begin(), text.text.end(), patterns().date), end;
@@ -138,28 +138,16 @@ void collect_typed_rejections(const MappedText& text, TypedCandidates& candidate
                                       : match_begin + static_cast<std::size_t>(it->length());
             if (calendar.overlaps({match_begin, core_end - match_begin}))
                 continue;
-            const auto match_begin_point = codepoint_index_at_or_after(document, match_begin);
-            auto admission_begin = match_begin;
-            if (kind == CandidateSurfaceKind::Currency && match_begin_point > 0) {
-                const auto previous = document.points[match_begin_point - 1].value;
-                if (previous == '+' || previous == '-' || text::is_range_connector(previous))
-                    admission_begin =
-                        document.span_from_codepoints(0, match_begin_point - 1).byte_end;
-            }
-            const auto continuation_begin = codepoint_index_at_or_after(document, core_end);
-            if (kind == CandidateSurfaceKind::Currency &&
-                continuation_begin < document.points.size() &&
-                (document.points[continuation_begin].value == ',' ||
-                 document.points[continuation_begin].value == '.' ||
-                 document.points[continuation_begin].value == ':'))
+            const auto admission =
+                scan_admission(document, document.span_from_bytes(match_begin, core_end), kind);
+            if (admission.fragment)
                 continue;
-            const auto continuation_end = scan_admission(document, continuation_begin, kind).end;
-            if (continuation_end <= continuation_begin) {
-                candidates.typed_cores.push_back({admission_begin, core_end - admission_begin});
-                continue;
-            }
-            const auto finish = document.span_from_codepoints(0, continuation_end).byte_end;
-            rejected.insert({admission_begin, finish - admission_begin});
+            const auto span = document.span_from_codepoints(admission.begin, admission.end);
+            const SourceRange range{span.byte_begin, span.byte_end - span.byte_begin};
+            if (admission.complete())
+                candidates.typed_cores.push_back(range);
+            else
+                rejected.insert(range);
         }
     };
 

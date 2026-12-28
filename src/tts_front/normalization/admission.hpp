@@ -37,9 +37,6 @@ struct AdmissionRules {
     CandidateValidityClassifier classify_candidate = nullptr;
 };
 
-bool numeric_match_has_valid_boundaries(const std::vector<Utf8CodePoint>& points,
-                                        std::size_t begin,
-                                        std::size_t end);
 bool try_parse_long(std::string_view token, long long& value);
 bool valid_date(int day, int month, int year);
 

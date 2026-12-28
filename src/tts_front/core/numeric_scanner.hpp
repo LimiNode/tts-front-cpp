@@ -139,10 +139,59 @@ AdmissionResult scan_admission(const Utf8Document& document,
                                CandidateSurfaceKind kind,
                                AdmissionCursor* cursor = nullptr);
 
+// After protection a match may include a delimiter, sign or lexical suffix.
+// Check the remaining token edges without re-admitting the protected tails.
+AdmissionResult scan_admission(const Utf8Document& document, SourceSpan match);
+
+// Before protection, include any prefix belonging to this typed core and
+// resolve its continuation. Offsets in the result are codepoint indices.
+AdmissionResult scan_admission(const Utf8Document& document,
+                               SourceSpan core,
+                               CandidateSurfaceKind kind,
+                               AdmissionCursor* cursor = nullptr);
+
+std::size_t scan_protected_connector_end(const Utf8Document& document, std::size_t point);
+
+// Neutral scan, split only where a language must classify a surface.
+// Indices are codepoints in the original document, not normalized bytes.
+struct NumericStructure {
+    std::size_t begin = 0;
+    std::size_t prefix_begin = 0;
+    std::size_t currency_symbol = 0;
+    bool signed_currency = false;
+    bool phone = false;
+    bool embedded = false;
+    bool dotted_decimal = false;
+    bool dotted_suffix = false;
+    std::size_t end_index = 0;
+    std::size_t separators = 0;
+    bool has_percent = false;
+    bool percent_attached_to_numeric = false;
+    bool has_range_connector = false;
+    bool has_unsupported_numeric_connector = false;
+    bool malformed_grouped = false;
+    bool nonbreaking_grouped = false;
+    bool malformed_compound = false;
+    bool grouped_seen = false;
+};
+
+std::optional<NumericStructure> scan_numeric_structure(const Utf8Document& document,
+                                                       std::size_t begin);
+// Resolve percent/technical tails and return the lexical suffix for classification.
+SourceSpan scan_numeric_postfix(const Utf8Document& document,
+                                NumericStructure& structure,
+                                bool rejected_percentage);
+void finish_numeric_structure(const Utf8Document& document,
+                              NumericStructure& structure,
+                              SourceSpan suffix,
+                              bool known_stem,
+                              bool valid_suffix);
+
 // Returns whether `begin` is the first codepoint of a signed or unsigned
 // numeric surface. Language and mixed-mode passes use this admission endpoint
 // instead of reimplementing digit/sign boundary checks.
 bool is_numeric_surface_start(const Utf8Document& document, std::size_t begin);
+bool has_context_boundary(std::string_view input, std::size_t byte_begin);
 bool has_malformed_decimal_group_owner(const Utf8Document& document, std::size_t begin);
 std::size_t scan_malformed_decimal_continuation(const Utf8Document& document,
                                                 std::size_t decimal_end);

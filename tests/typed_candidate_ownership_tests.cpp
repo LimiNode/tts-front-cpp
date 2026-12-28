@@ -33,6 +33,17 @@ struct Check {
                     bool ambiguous = false,
                     std::string_view cleaned = {},
                     std::string_view pronunciation = {}) const {
+        const auto clean = cleaned.empty() ? std::string_view(expected) : cleaned;
+        const auto raw_ok = expect(input, false, expected, warnings, ambiguous, pronunciation);
+        return expect(input, true, clean, warnings, ambiguous, pronunciation) && raw_ok;
+    }
+
+    bool expect(const std::string& input,
+                bool cleanup,
+                std::string_view target,
+                std::vector<Diagnostic> warnings,
+                bool ambiguous = false,
+                std::string_view pronunciation = {}) const {
         TextFrontendOptions options;
         options.language = mode == Mode::Ru   ? Language::Russian
                            : mode == Mode::En ? Language::English
@@ -42,35 +53,65 @@ struct Check {
         if (ambiguous)
             warnings.insert(warnings.begin(),
                             {0, input.size(), mode == Mode::Segment ? segmented : dominant});
-        bool passed = true;
-        for (const bool cleanup : {false, true}) {
-            options.cleanup_spacing = cleanup;
-            const auto result = frontend.process(input, options);
-            const auto target = cleanup && !cleaned.empty() ? cleaned : std::string_view(expected);
-            const auto pronounced = pronunciation.empty() ? target : pronunciation;
-            bool ok = result.original_text == input && result.normalized_text == target &&
-                      result.pronunciation_text == pronounced &&
-                      result.warnings.size() == warnings.size();
-            for (std::size_t i = 0; ok && i < warnings.size(); ++i) {
-                const auto& actual = result.warnings[i];
-                const auto& gold = warnings[i];
-                const auto code = ambiguous && i == 0 ? WarningCode::AmbiguousNormalization
-                                                      : WarningCode::UnresolvedNumber;
-                ok = actual.code == code && actual.message == gold.message &&
-                     actual.offset == gold.offset && actual.length == gold.length;
-            }
-            if (!ok) {
-                std::cerr << "mode=" << static_cast<int>(mode) << " cleanup=" << cleanup
-                          << " input=" << input << " normalized=" << result.normalized_text
-                          << " pronunciation=" << result.pronunciation_text << '\n';
-                for (const auto& w : result.warnings)
-                    std::cerr << w.offset << ':' << w.length << ' ' << w.message << '\n';
-                passed = false;
-            }
+
+        options.cleanup_spacing = cleanup;
+        const auto result = frontend.process(input, options);
+        const auto pronounced = pronunciation.empty() ? target : pronunciation;
+        bool ok = result.original_text == input && result.normalized_text == target &&
+                  result.pronunciation_text == pronounced &&
+                  result.warnings.size() == warnings.size();
+        for (std::size_t i = 0; ok && i < warnings.size(); ++i) {
+            const auto& actual = result.warnings[i];
+            const auto& gold = warnings[i];
+            const auto code = ambiguous && i == 0 ? WarningCode::AmbiguousNormalization
+                                                  : WarningCode::UnresolvedNumber;
+            ok = actual.code == code && actual.message == gold.message &&
+                 actual.offset == gold.offset && actual.length == gold.length;
         }
-        return passed;
+        if (!ok) {
+            std::cerr << "mode=" << static_cast<int>(mode) << " cleanup=" << cleanup
+                      << " input=" << input << " normalized=" << result.normalized_text
+                      << " pronunciation=" << result.pronunciation_text << '\n';
+            for (const auto& w : result.warnings)
+                std::cerr << w.offset << ':' << w.length << ' ' << w.message << '\n';
+        }
+        return ok;
     }
 };
+
+bool nonbreaking_groups(const Check& check) {
+    const auto message = check.mode == Mode::Segment ? mixed : generic;
+    for (const auto* space : {"\u00a0", "\u202f"}) {
+        const auto group = std::string("2") + space + "000";
+        for (const auto* sign : {"", "+", "-", "−"}) {
+            const auto quantity = sign + group + " кѓ";
+            for (const auto* tail : {"", ";", "."}) {
+                if (!check(quantity + tail,
+                           quantity + tail,
+                           {{0, quantity.size(), message}},
+                           false,
+                           std::string(sign) + "2 000 кѓ" + tail))
+                    return false;
+            }
+        }
+        const auto marked = group + " кѓ";
+        if (!check(marked + " слово",
+                   marked + " слово",
+                   {{0, marked.size(), message}},
+                   false,
+                   "2 000 кѓ слово"))
+            return false;
+        const auto input = "до " + group + " руб.";
+        const auto suffix = check.mode == Mode::En ? 7u : check.mode == Mode::Segment ? 8u : 0u;
+        const std::vector<Diagnostic> rejected = {{5, group.size() + suffix, message}};
+        if (!check.expect(input, false, input, rejected))
+            return false;
+        if (check.mode == Mode::En ? !check.expect(input, true, "до 2 000 руб.", rejected)
+                                   : !check.expect(input, true, "до две тысячи рублей.", {}))
+            return false;
+    }
+    return true;
+}
 
 bool order(const Check& check) {
     const auto message = check.mode == Mode::Segment ? mixed : generic;
@@ -202,6 +243,31 @@ bool intersections(const Check& check) {
 bool calendar_and_technical_neighbors(const Check& check) {
     const bool segment = check.mode == Mode::Segment;
     const bool ru = check.mode == Mode::Ru;
+    const bool en = check.mode == Mode::En;
+    // A year governor consumes ASCII regex whitespace, whereas an independent
+    // mixed measurement requires a narrower left delimiter. Keep both rules.
+    if (!check("В\v\f2024\v\fгоду",
+               en ? "В\v\ftwo thousand twenty four\v\fгоду"
+                  : "В\v\fдве тысячи двадцать четвёртом\v\fгоду",
+               {},
+               false,
+               en ? "В two thousand twenty four году" : "В две тысячи двадцать четвёртом году") ||
+        !check("за\v\f2024\v\fгод.",
+               en ? "за\v\ftwo thousand twenty four\v\fгод."
+                  : "за\v\fдве тысячи двадцать четвёртый\v\fгод.",
+               {},
+               false,
+               en ? "за two thousand twenty four год." : "за две тысячи двадцать четвёртый год.") ||
+        !check("В\v\f2024\v\fгоду/4",
+               en ? "В\v\ftwo thousand twenty four\v\fгоду/4" : "В\v\f2024\v\fгоду/4",
+               {{en ? 19u : 4u, en ? 1u : 16u, generic}},
+               false,
+               en ? "В two thousand twenty four году/4" : "В 2024 году/4"))
+        return false;
+    const std::string standalone = "Тест English\v\f5kg";
+    if (segment && (!check.expect(standalone, false, standalone, {{18, 3, boundary}}, true) ||
+                    !check.expect(standalone, true, "Тест English five kilograms", {}, true)))
+        return false;
     const auto message = segment ? mixed : generic;
     const std::string attached = "Тест 5 кг/-02.01.2020/2/4";
     if (!check(attached, attached, {{9, 22, message}}) ||
@@ -663,7 +729,7 @@ int main() {
     bool ok = true;
     for (const auto mode : {Mode::Ru, Mode::En, Mode::Auto, Mode::Segment}) {
         const Check check{mode, {}};
-        if (!order(check) || !money(check) || !intersections(check) ||
+        if (!nonbreaking_groups(check) || !order(check) || !money(check) || !intersections(check) ||
             !calendar_and_technical_neighbors(check))
             return 1;
         ok = grouped_owner_boundaries(check) && ok;

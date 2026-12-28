@@ -1,5 +1,3 @@
-#include "tts_front/core/text/codepoint_classification.hpp"
-#include "tts_front/core/utf8.hpp"
 #include "tts_front/normalization.hpp"
 #include "tts_front/normalization/admission.hpp"
 
@@ -7,11 +5,8 @@
 #include <cctype>
 #include <regex>
 #include <string>
-#include <vector>
 
 namespace tts_front::detail {
-
-using CodePoint = Utf8CodePoint;
 
 namespace {
 
@@ -25,8 +20,8 @@ const std::regex& grouped_number_pattern() {
 MappedText collapse_grouped_numbers(const MappedText& input) {
     MappedText output;
     output.preserved_ranges = input.preserved_ranges;
-    std::vector<Utf8CodePoint> points;
-    if (!decode_utf8(input.text, points))
+    const Utf8Document document(input.text);
+    if (!document.valid)
         return input;
     std::size_t cursor = 0;
     for (std::sregex_iterator it(input.text.begin(), input.text.end(), grouped_number_pattern()),
@@ -37,7 +32,7 @@ MappedText collapse_grouped_numbers(const MappedText& input) {
         const auto finish = begin + static_cast<std::size_t>(it->length());
         const auto number_begin = begin + it->length(1);
         if (overlaps_preserved_range(input, begin, finish) ||
-            !numeric_match_has_valid_boundaries(points, begin, finish)) {
+            !scan_admission(document, document.span_from_bytes(begin, finish)).complete()) {
             output.append_copy(input, cursor, finish);
             cursor = finish;
             continue;

@@ -76,9 +76,14 @@ struct AdmissionResult {
     std::size_t base_end = 0;
     std::size_t end = 0;
     AdmissionOutcome outcome = AdmissionOutcome::None;
+    bool fragment = false;
 
     bool extended() const {
         return end > base_end;
+    }
+
+    bool complete() const {
+        return !fragment && !extended();
     }
 };
 

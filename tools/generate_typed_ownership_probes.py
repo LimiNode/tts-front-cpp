@@ -51,12 +51,46 @@ def ownership_inputs():
     return list(dict.fromkeys(''.join(parts) for parts in product(heads, gaps, tails)))
 
 
+def calendar_field_inputs():
+    forms = ('В{w}{y}{w}году', 'за{w}{y}{w}год.', 'в{w}{y}года', 'За{w}{y}год',
+             'С{w}{y}{w}по{w}2024{w}год', 'с{w}2023{w}по{w}{y}{w}год',
+             '{y}{w}г.', 'January{w}2,{w}{y}', 'February{w}29,{w}{y}',
+             'in{w}{y}', 'FrOm{w}{y}{w}TO{w}2024', 'from{w}2020{w}to{w}{y}')
+    return [p + form.format(w=w, y=y) + s
+            for (p, s), w, y, form in product(
+                (('', ''), ('x', '9'), ('Тест English ', ' 100 mm'), ('́', '/4; 5')),
+                ('', ' ', '  ', '\t', '\r\n', '\v\f', '\u00a0', '\u202f'),
+                ('2024', '2023', '0999', '2100', '+2024', '-2024', '−2024', '12345'),
+                forms)]
+
+
+def boundary_inputs():
+    return [''.join(parts) for parts in product(
+        ('', 'после ', 'до ', 'Report: план ', 'RTX 4090 ', '1. ', 'x', 'ж́'),
+        ('', '+', '-', '−'),
+        ('2', '2 000', '2\u00a0000', '2\u202f000', '2,000', '2.5'),
+        ('', ' руб.', ' кг', ' kg', ' ₽'),
+        ('', '́', '́ слово', 'x', 'я', '.', '/4', ' /4', ' #4', '; 3', ' — текст', ' next'))]
+
+
+def structural_inputs():
+    return [''.join(parts) for parts in product(
+        ('', 'Report: план ', 'https://x/1 ', 'user@host.com ', 'id=', '(', '$', '− $ '),
+        ('', '+', '-', '−'),
+        ('7 (123) 456-78-90', '12 34', '12 / 34', '2%', '1.2%', '01.02.2020', '12:30',
+         '1e+2x', '1e+x', '2,5 кг', '1234567890 ₽', '2 руб...foo'),
+        ('', ')', ' /4', '́а', '́ word', '; 3', '\n4', '… 4'))]
+
+
 if __name__ == '__main__':
     dest = Path(sys.argv[1])
     dest.mkdir(parents=True, exist_ok=True)
     for label, inputs, expected in (('extra', extra_inputs(), 1360),
                                     ('stress', stress_inputs(), 10768),
-                                    ('owners-2352', ownership_inputs(), 2352)):
+                                    ('calendar-fields', calendar_field_inputs(), 3072),
+                                    ('owners-2352', ownership_inputs(), 2352),
+                                    ('boundaries', boundary_inputs(), 11520),
+                                    ('structure', structural_inputs(), 3072)):
         assert len(inputs) == len(set(inputs)) == expected
         data = b''.join(text.encode().hex().encode() + b'\n' for text in inputs)
         path = dest / (label + '.hex')
