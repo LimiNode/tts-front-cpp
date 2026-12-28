@@ -176,7 +176,9 @@ struct NumericStructure {
 };
 
 std::optional<NumericStructure> scan_numeric_structure(const Utf8Document& document,
-                                                       std::size_t begin);
+                                                       std::size_t begin,
+                                                       NumericScanCursor& numeric,
+                                                       AdmissionCursor& contextual);
 // Resolve percent/technical tails and return the lexical suffix for classification.
 SourceSpan scan_numeric_postfix(const Utf8Document& document,
                                 NumericStructure& structure,

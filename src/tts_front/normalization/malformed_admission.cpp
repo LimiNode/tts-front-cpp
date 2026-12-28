@@ -88,6 +88,8 @@ MappedText protect_numeric_candidates(MappedText text,
     // every codepoint; this keeps the candidate admission pass linear.
     bool inside_marker = false;
     SignedColonOwnerCursor colon_owner;
+    NumericScanCursor numeric(document);
+    AdmissionCursor contextual(document);
     for (std::size_t index = 0; index < points.size();) {
         if (points[index].value == 0x01) {
             inside_marker = true;
@@ -151,7 +153,7 @@ MappedText protect_numeric_candidates(MappedText text,
             continue;
         }
 
-        auto structure_scan = scan_numeric_structure(document, index);
+        auto structure_scan = scan_numeric_structure(document, index, numeric, contextual);
         if (!structure_scan) {
             ++index;
             continue;
