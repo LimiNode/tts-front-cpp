@@ -758,22 +758,20 @@ MappedText normalize(MappedText text, WarningSink& warnings, ProtectedSpans prot
             }
             return *formatted + punctuation;
         });
-    text = replace_numeric_matches(
-        text, russian::patterns().percent, [&](const std::smatch& match, const MappedText& source) {
-            if (has_genitive_prefix(source, static_cast<std::size_t>(match.position())))
-                return match.str();
-            long long n = 0;
-            if (!try_parse_long(match[1].str(), n)) {
-                add_warning(warnings,
-                            WarningCode::UnresolvedNumber,
-                            "Unable to parse Russian percent",
-                            source,
-                            match);
-                return match.str();
-            }
-            return number_for_token(match[1].str(), n) + " " +
-                   plural_form(n, "процент", "процента", "процентов");
-        });
+    text = replace_percentages(text, {}, [&](NumericLiteral token, std::size_t end) {
+        const auto value = text.text.substr(token.begin, token.end - token.begin);
+        if (has_genitive_prefix(text, token.begin))
+            return text.text.substr(token.begin, end - token.begin);
+        long long n = 0;
+        if (!try_parse_long(value, n)) {
+            warnings.add(WarningCode::UnresolvedNumber,
+                         "Unable to parse Russian percent",
+                         text.source_range(token.begin, end));
+            return text.text.substr(token.begin, end - token.begin);
+        }
+        return number_for_token(value, n) + " " +
+               plural_form(n, "процент", "процента", "процентов");
+    });
     text = replace_numeric_matches(
         text,
         russian::patterns().currency,

@@ -33,6 +33,9 @@ std::size_t skip_numeric_space(std::string_view input, std::size_t begin);
 std::optional<NumericLiteral>
 next_numeric_literal(std::string_view input, std::size_t from, std::string_view separators = {});
 std::optional<SourceRange> next_generic_number(std::string_view input, std::size_t from);
+// For an already recognized magnitude, admit intervening ASCII whitespace
+// and return the exclusive byte end, or zero when no percent sign follows.
+std::size_t percent_end(std::string_view input, std::size_t magnitude_end);
 
 // One immutable document and surface kind per pass. The candidate and
 // language-core admission grammars must not share their final tail outcomes.

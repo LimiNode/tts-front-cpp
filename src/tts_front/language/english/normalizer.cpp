@@ -253,24 +253,21 @@ MappedText normalize(MappedText text, WarningSink& warnings, ProtectedSpans prot
             }
             return match[1].str() + ordinal(value);
         });
-    text = replace_numeric_matches(
-        text, english::patterns().percent, [&](const std::smatch& match, const MappedText& source) {
-            const auto value = match[1].str();
-            const auto dot = value.find('.');
-            long long integer = 0;
-            if (!try_parse_long(dot == std::string::npos ? value : value.substr(0, dot), integer)) {
-                add_warning(warnings,
-                            WarningCode::UnresolvedNumber,
-                            "Unable to parse English percent",
-                            source,
-                            match);
-                return match.str();
-            }
-            return (dot == std::string::npos ? number_for_token(value, integer)
-                                             : number_for_token(value.substr(0, dot), integer) +
-                                                   " point " + digits(value.substr(dot + 1))) +
-                   " percent";
-        });
+    text = replace_percentages(text, ".", [&](NumericLiteral token, std::size_t end) {
+        const auto value = text.text.substr(token.begin, token.integer_end - token.begin);
+        long long integer = 0;
+        if (!try_parse_long(value, integer)) {
+            warnings.add(WarningCode::UnresolvedNumber,
+                         "Unable to parse English percent",
+                         text.source_range(token.begin, end));
+            return text.text.substr(token.begin, end - token.begin);
+        }
+        auto spoken = number_for_token(value, integer);
+        if (token.decimal())
+            spoken += " point " + digits(text.text.substr(token.integer_end + 1,
+                                                          token.end - token.integer_end - 1));
+        return spoken + " percent";
+    });
     text = replace_numeric_matches(
         text, english::patterns().time, [&](const std::smatch& match, const MappedText& source) {
             long long h = 0, m = 0;

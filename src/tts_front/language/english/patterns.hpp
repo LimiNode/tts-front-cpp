@@ -22,7 +22,6 @@ struct Patterns {
     // intact; it is not a formatting rule.
     const std::regex currency_grouped{R"(\$[0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]+)?)"};
     const std::regex ordinal{R"((^|[^A-Za-z0-9-])(-?[0-9]+)(st|nd|rd|th)\b)"};
-    const std::regex percent{R"((-?[0-9]+(?:\.[0-9]+)?)\s*%)"};
     const std::regex time{R"(\b(\d{1,2}):(\d{2})\b)"};
     const std::regex decimal{R"((^|[^$A-Za-z0-9])(-?\d+\.\d+))"};
     const std::regex measurement{

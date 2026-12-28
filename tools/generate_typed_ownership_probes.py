@@ -82,6 +82,14 @@ def structural_inputs():
         ('', ')', ' /4', '́а', '́ word', '; 3', '\n4', '… 4'))]
 
 
+def numeric_path_inputs():
+    return [''.join(parts) for parts in product(
+        ('', 'после ', 'из ', 'до ', 'Режим Test ', 'x-', '0.', 'Цена: ', 'Уже́ English '),
+        ('', '+', '-', '−'),
+        ('1', '2.23', '3,10', '12,3456', '012', '1234,2 000', '1e+2x'),
+        ('', '%', ' %', '%2', ' %; 3', 'kg', ' mm', ' руб.', ' кѓ', ' kmABC', ' MB'))]
+
+
 if __name__ == '__main__':
     dest = Path(sys.argv[1])
     dest.mkdir(parents=True, exist_ok=True)
@@ -90,7 +98,8 @@ if __name__ == '__main__':
                                     ('calendar-fields', calendar_field_inputs(), 3072),
                                     ('owners-2352', ownership_inputs(), 2352),
                                     ('boundaries', boundary_inputs(), 11520),
-                                    ('structure', structural_inputs(), 3072)):
+                                    ('structure', structural_inputs(), 3072),
+                                    ('numeric-paths', numeric_path_inputs(), 2772)):
         assert len(inputs) == len(set(inputs)) == expected
         data = b''.join(text.encode().hex().encode() + b'\n' for text in inputs)
         path = dest / (label + '.hex')

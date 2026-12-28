@@ -123,9 +123,15 @@ bool check(const std::string& input) {
 
 int main() {
     const std::string magnitude(100000, '7');
-    const auto signed_integer = next_generic_number(" (" + std::string("-") + magnitude + ")", 0);
+    const auto signed_integer = next_generic_number(" (-" + magnitude + ")", 0);
     if (!signed_integer || signed_integer->offset != 2 || signed_integer->length != 100001 ||
         next_generic_number(magnitude + ".1", 0))
+        return 1;
+    const auto decimal = magnitude + "." + magnitude + "\t%";
+    const auto token = next_numeric_literal(decimal, 0, ".");
+    if (!token || token->integer_end != magnitude.size() || !token->decimal() ||
+        percent_end(decimal, token->end) != decimal.size() ||
+        percent_end(magnitude, magnitude.size()) != 0)
         return 1;
     if (!check_edges() || !check_decimal_fields()) {
         std::cerr << "numeric match or typed prefix admission failed\n";

@@ -61,6 +61,30 @@ replace_numeric_matches(const MappedText& input, const std::regex& pattern, Form
 }
 
 template <typename Formatter>
+MappedText
+replace_percentages(const MappedText& input, std::string_view separators, Formatter format) {
+    const Utf8Document document(input.text);
+    if (!document.valid)
+        return input;
+    std::vector<SourceEdit> edits;
+    std::size_t cursor = 0;
+    while (const auto token = next_numeric_literal(document.bytes, cursor, separators)) {
+        const auto end = percent_end(document.bytes, token->end);
+        cursor = end ? end : token->integer_end;
+        if (!end || overlaps_preserved_range(input, token->begin, end))
+            continue;
+        const auto admission =
+            scan_admission(document, document.span_from_bytes(token->begin, end));
+        edits.push_back({token->begin,
+                         end,
+                         admission.complete()
+                             ? format(*token, end)
+                             : input.text.substr(token->begin, end - token->begin)});
+    }
+    return apply_source_edits(input, std::move(edits));
+}
+
+template <typename Formatter>
 MappedText replace_generic_numbers(const MappedText& input, Formatter format) {
     const Utf8Document document(input.text);
     if (!document.valid)

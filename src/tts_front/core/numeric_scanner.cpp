@@ -210,6 +210,11 @@ next_numeric_literal(std::string_view input, std::size_t from, std::string_view 
     return NumericLiteral{begin, integer_end, end};
 }
 
+std::size_t percent_end(std::string_view input, std::size_t magnitude_end) {
+    const auto suffix = skip_numeric_space(input, magnitude_end);
+    return suffix < input.size() && input[suffix] == '%' ? suffix + 1 : 0;
+}
+
 std::optional<SourceRange> next_generic_number(std::string_view input, std::size_t from) {
     auto cursor = from;
     while (const auto token = next_numeric_literal(input, cursor)) {
