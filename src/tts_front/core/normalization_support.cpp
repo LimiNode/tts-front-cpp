@@ -59,7 +59,7 @@ void WarningSink::replace_warning(const WarningCode code,
 void add_protected_candidate(const MappedText& text,
                              const NumericCandidate& candidate,
                              WarningSink& warnings,
-                             std::vector<ProtectedSpan>& protected_spans,
+                             ProtectedSpans& protected_spans,
                              std::vector<SourceEdit>& edits) {
     const auto begin = candidate.span.byte_begin;
     const auto end = candidate.span.byte_end;
@@ -67,23 +67,37 @@ void add_protected_candidate(const MappedText& text,
         return;
     if (!edits.empty() && begin < edits.back().end)
         return;
-    const auto marker = marker_for(text.text, protected_spans.size());
     warnings.add(WarningCode::UnresolvedNumber,
                  "Unsupported numeric-like candidate preserved verbatim",
                  text.source_range(begin, end));
-    protected_spans.push_back({marker, text.text.substr(begin, end - begin)});
+    const auto marker = protected_spans.add(text.text, text.text.substr(begin, end - begin));
     edits.push_back({begin, end, marker});
 }
 
-std::string marker_for(std::string_view text, std::size_t index) {
-    std::string suffix;
+std::string ProtectedSpans::add(std::string_view input, std::string value) {
+    constexpr std::string_view prefix = "\x01tts_front_protected_";
+    if (spans.empty()) {
+        auto begin = input.find(prefix);
+        while (begin != input.npos) {
+            auto end = begin + prefix.size();
+            while (end < input.size() && input[end] >= 'a' && input[end] <= 'z')
+                ++end;
+            if (end < input.size() && input[end] == '\x02')
+                reserved.emplace(input.substr(begin, end + 1 - begin));
+            begin = input.find(prefix, end);
+        }
+    }
+    std::string marker;
     do {
-        suffix.push_back(static_cast<char>('a' + (index % 26)));
-        index /= 26;
-    } while (index != 0);
-    std::string marker = "\x01tts_front_protected_" + suffix + "\x02";
-    while (text.find(marker) != std::string::npos)
-        marker.insert(marker.size() - 1, "x");
+        marker = prefix;
+        auto id = next++;
+        do {
+            marker.push_back(static_cast<char>('a' + id % 26));
+            id /= 26;
+        } while (id != 0);
+        marker.push_back('\x02');
+    } while (reserved.count(marker) != 0);
+    spans.push_back({marker, std::move(value)});
     return marker;
 }
 

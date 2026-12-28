@@ -15,6 +15,57 @@ NumericSurfaceIndex build_numeric_surface_index(const Utf8Document& document);
 // Reads only an optional sign and contiguous digits, without walking a tail.
 NumericSurface scan_numeric_prefix(const Utf8Document& document, std::size_t begin);
 
+// Lossless byte fields for language matchers. A digit run has one possible
+// suffix, so a failed match resumes at integer_end (the fractional digits may
+// start their own match). Admission of a matched span remains separate.
+struct NumericLiteral {
+    std::size_t begin;
+    std::size_t integer_end;
+    std::size_t end;
+
+    bool decimal() const {
+        return end != integer_end;
+    }
+
+    std::string_view integer(std::string_view input) const {
+        return input.substr(begin, integer_end - begin);
+    }
+
+    std::string_view fraction(std::string_view input) const {
+        return decimal() ? input.substr(integer_end + 1, end - integer_end - 1)
+                         : std::string_view{};
+    }
+};
+
+std::size_t scan_digits_end(std::string_view input, std::size_t begin);
+std::size_t skip_numeric_space(std::string_view input, std::size_t begin);
+std::optional<NumericLiteral>
+next_numeric_literal(std::string_view input, std::size_t from, std::string_view separators = {});
+// A leading delimiter is consumed by these formatters but does not belong
+// to the number. The returned byte range excludes it.
+std::optional<NumericLiteral> next_delimited_literal(std::string_view input,
+                                                     std::size_t from,
+                                                     std::string_view separators,
+                                                     std::string_view excluded_delimiters);
+std::optional<SourceRange> next_generic_number(std::string_view input, std::size_t from);
+enum class MixedSearch { Candidate, Malformed };
+// In mixed text a supported core consumes a separator; malformed discovery
+// also sees embedded forms. A sign can itself serve as that separator.
+std::optional<NumericLiteral> next_mixed_literal(std::string_view input,
+                                                 std::size_t from,
+                                                 std::string_view separators,
+                                                 std::string_view extra_prefixes,
+                                                 MixedSearch search);
+// Formatter shapes, not ownership bounds. The comma shape also accepts a
+// dotted fraction. As with other literals, the caller admits the whole span.
+enum class DigitGrouping { Space, Comma };
+std::size_t grouped_literal_end(std::string_view input, std::size_t digits, DigitGrouping grouping);
+std::optional<SourceRange>
+next_grouped_literal(std::string_view input, std::size_t from, DigitGrouping grouping);
+// For an already recognized magnitude, admit intervening ASCII whitespace
+// and return the exclusive byte end, or zero when no percent sign follows.
+std::size_t percent_end(std::string_view input, std::size_t magnitude_end);
+
 // One immutable document and surface kind per pass. The candidate and
 // language-core admission grammars must not share their final tail outcomes.
 struct NumericScanCursor {
@@ -176,7 +227,9 @@ struct NumericStructure {
 };
 
 std::optional<NumericStructure> scan_numeric_structure(const Utf8Document& document,
-                                                       std::size_t begin);
+                                                       std::size_t begin,
+                                                       NumericScanCursor& numeric,
+                                                       AdmissionCursor& contextual);
 // Resolve percent/technical tails and return the lexical suffix for classification.
 SourceSpan scan_numeric_postfix(const Utf8Document& document,
                                 NumericStructure& structure,
@@ -192,9 +245,22 @@ void finish_numeric_structure(const Utf8Document& document,
 // instead of reimplementing digit/sign boundary checks.
 bool is_numeric_surface_start(const Utf8Document& document, std::size_t begin);
 bool has_context_boundary(std::string_view input, std::size_t byte_begin);
-bool has_malformed_decimal_group_owner(const Utf8Document& document, std::size_t begin);
-std::size_t scan_malformed_decimal_continuation(const Utf8Document& document,
-                                                std::size_t decimal_end);
+// Track overwide decimal heads once per immutable input. Mixed recognition
+// asks whether one preceded a core; a decimal match needs the local field only.
+class DecimalGroupIndex {
+  public:
+    explicit DecimalGroupIndex(const Utf8Document& input);
+    bool precedes(std::size_t byte_begin) const;
+    std::size_t continuation_end(std::size_t byte_end) const;
+
+  private:
+    const Utf8Document& document;
+    struct Field {
+        std::size_t begin;
+        std::size_t end;
+    };
+    std::vector<Field> fields;
+};
 
 // Embedded starts belong to a word or a numeric separator. Connected
 // starts may expose malformed tails but cannot own a local rewrite.

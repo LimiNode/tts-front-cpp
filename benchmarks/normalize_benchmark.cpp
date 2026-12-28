@@ -51,7 +51,7 @@ void benchmark_technical_contiguous_numeric_scaling() {
         tts_front::detail::WarningSink warning_sink{warnings, {}};
         auto mapped =
             tts_front::detail::MappedText::from_original(text, &warning_sink.preserved_ranges);
-        std::vector<tts_front::detail::ProtectedSpan> protected_spans;
+        tts_front::detail::ProtectedSpans protected_spans;
         const auto begin = std::chrono::steady_clock::now();
         mapped = tts_front::detail::technical::protect_numeric_candidates(
             std::move(mapped), warning_sink, protected_spans);
@@ -77,7 +77,7 @@ void benchmark_currency_prefix_scaling() {
         tts_front::detail::WarningSink warning_sink{warnings, {}};
         auto mapped =
             tts_front::detail::MappedText::from_original(text, &warning_sink.preserved_ranges);
-        std::vector<tts_front::detail::ProtectedSpan> protected_spans;
+        tts_front::detail::ProtectedSpans protected_spans;
         const auto begin = std::chrono::steady_clock::now();
         mapped = tts_front::detail::technical::protect_numeric_candidates(
             std::move(mapped), warning_sink, protected_spans);
@@ -310,11 +310,12 @@ bool benchmark_technical_ownership_scaling() {
                 text.push_back(' ');
             text += "Тест RTX 4090 and";
         }
-        const auto technical_index = tts_front::detail::build_technical_range_index(text);
+        const tts_front::detail::Utf8Document document(text);
+        const auto technical_index = tts_front::detail::build_technical_range_index(document);
         const auto candidates = tts_front::detail::technical::scan_pronunciation_candidates(text);
         const auto begin = std::chrono::steady_clock::now();
         const auto owner_index =
-            tts_front::detail::build_local_language_owner_index(text, technical_index);
+            tts_front::detail::build_local_language_owner_index(document, technical_index);
         std::size_t owned = 0;
         for (const auto& candidate : candidates) {
             if (tts_front::detail::detect_local_language(
@@ -628,7 +629,7 @@ bool benchmark_russian_typed_scaling() {
                 return count == 2 * size;
             }
             if (load == "mixed-malformed") {
-                const auto matches = mixed_language_rules().scan_malformed(input);
+                const auto matches = mixed_language_rules().scan_malformed(document);
                 if (matches.size() != size)
                     return false;
                 for (std::size_t index = 0; index != matches.size(); ++index) {
@@ -864,11 +865,10 @@ bool benchmark_signed_colon_scaling() {
             const auto& input = inputs[size];
             std::vector<tts_front::TextWarning> warnings;
             WarningSink sink{warnings, {}};
-            const auto index = build_technical_range_index(input);
-            const auto output = protect_signed_colon_candidates(
-                MappedText::from_original(input, &sink.preserved_ranges),
-                sink,
-                index.admission_barriers);
+            const Utf8Document document(input);
+            const auto index = build_technical_range_index(document);
+            const auto output = MappedText::from_original(input, &sink.preserved_ranges);
+            protect_signed_colon_candidates(output, document, sink, index.admission_barriers);
             const auto source = output.source_range(0, output.text.size());
             const auto expected_warnings = signed_candidates ? counts[size] : 0u;
             if (output.text != input || source.offset != 0 || source.length != input.size() ||

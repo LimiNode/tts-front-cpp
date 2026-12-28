@@ -204,9 +204,12 @@ std::size_t scan_nonterminal_ellipsis(const std::vector<Utf8CodePoint>& points, 
 } // namespace
 
 std::optional<NumericStructure> scan_numeric_structure(const Utf8Document& document,
-                                                       std::size_t index) {
+                                                       std::size_t index,
+                                                       NumericScanCursor& numeric,
+                                                       AdmissionCursor& contextual) {
     const auto& points = document.points;
-    const auto candidate_surface = scan_candidate_surface(document, index);
+    const auto candidate_surface =
+        scan_candidate_surface(document, index, CandidateSurfaceKind::Numeric, &numeric);
     if (!candidate_surface.valid())
         return std::nullopt;
     const auto& surface = candidate_surface.numeric;
@@ -271,33 +274,27 @@ std::optional<NumericStructure> scan_numeric_structure(const Utf8Document& docum
     // after a connector or lexical short-unit surface. This keeps
     // `2 ú1`, `2 ú/1`, and `2 /́3` atomic without affecting ordinary
     // decomposed words such as `2 café`.
-    const auto contextual_end =
-        scan_admission(document, candidate_surface, CandidateSurfaceKind::Contextual).end;
-    const auto combining_connector_surface = [&] {
-        const auto first =
-            points.begin() + static_cast<std::ptrdiff_t>(candidate_surface.numeric.end);
-        const auto last = points.begin() + static_cast<std::ptrdiff_t>(candidate_surface.end);
-        const auto has_combining = std::any_of(
-            first, last, [](const auto& point) { return text::is_combining_mark(point.value); });
-        const auto has_connector = std::any_of(first, last, [](const auto& point) {
-            return point.value == '/' || point.value == '#' || point.value == '$' ||
-                   point.value == '%' || point.value == '=' || point.value == '*' ||
-                   text::is_range_connector(point.value);
-        });
-        return has_combining && has_connector;
-    }();
-    if (combining_connector_surface && candidate_surface.end > analysis.end_index) {
-        analysis.malformed_compound = true;
-        analysis.end_index = candidate_surface.end;
-    }
-    if (contextual_end > candidate_surface.end) {
-        const auto has_combining =
-            std::any_of(points.begin() + static_cast<std::ptrdiff_t>(candidate_surface.numeric.end),
-                        points.begin() + static_cast<std::ptrdiff_t>(contextual_end),
-                        [](const auto& point) { return text::is_combining_mark(point.value); });
-        if (has_combining) {
+    if (numeric.has_combining(surface.end, points.size())) {
+        const auto contextual_end =
+            scan_admission(
+                document, candidate_surface, CandidateSurfaceKind::Contextual, &contextual)
+                .end;
+        if (contextual_end > candidate_surface.end &&
+            numeric.has_combining(surface.end, contextual_end)) {
             analysis.malformed_compound = true;
             analysis.end_index = contextual_end;
+        } else if (candidate_surface.end > analysis.end_index &&
+                   numeric.has_combining(surface.end, candidate_surface.end) &&
+                   std::any_of(points.begin() + static_cast<std::ptrdiff_t>(surface.end),
+                               points.begin() + static_cast<std::ptrdiff_t>(candidate_surface.end),
+                               [](const auto& point) {
+                                   return point.value == '/' || point.value == '#' ||
+                                          point.value == '$' || point.value == '%' ||
+                                          point.value == '=' || point.value == '*' ||
+                                          text::is_range_connector(point.value);
+                               })) {
+            analysis.malformed_compound = true;
+            analysis.end_index = candidate_surface.end;
         }
     }
     // Signed numeric candidates are already fail-closed when their
@@ -306,11 +303,7 @@ std::optional<NumericStructure> scan_numeric_structure(const Utf8Document& docum
     // the mark outside the diagnostic (for example `+2.5 ú`).
     if ((positive || negative) && analysis.end_index < points.size()) {
         const auto suffix = scan_lexical_suffix(document, analysis.end_index);
-        const auto has_combining =
-            std::any_of(points.begin() + static_cast<std::ptrdiff_t>(suffix.continuation_begin),
-                        points.begin() + static_cast<std::ptrdiff_t>(suffix.end),
-                        [](const auto& point) { return text::is_combining_mark(point.value); });
-        if (has_combining) {
+        if (numeric.has_combining(suffix.continuation_begin, suffix.end)) {
             analysis.malformed_compound = true;
             analysis.end_index = suffix.end;
             const auto continuation = scan_candidate_continuation(
@@ -318,12 +311,9 @@ std::optional<NumericStructure> scan_numeric_structure(const Utf8Document& docum
             analysis.end_index = std::max(analysis.end_index, continuation);
         }
     }
-    const auto numeric_continuation = scan_candidate_continuation(
-        document, candidate_surface.numeric.end, CandidateSurfaceKind::Numeric);
-    const auto numeric_has_combining =
-        std::any_of(points.begin() + static_cast<std::ptrdiff_t>(candidate_surface.numeric.end),
-                    points.begin() + static_cast<std::ptrdiff_t>(numeric_continuation),
-                    [](const auto& point) { return text::is_combining_mark(point.value); });
+    const auto numeric_continuation =
+        scan_candidate_continuation(document, surface.end, CandidateSurfaceKind::Numeric, &numeric);
+    const auto numeric_has_combining = numeric.has_combining(surface.end, numeric_continuation);
     if (numeric_has_combining) {
         analysis.malformed_compound = true;
         analysis.end_index = std::max(analysis.end_index, numeric_continuation);

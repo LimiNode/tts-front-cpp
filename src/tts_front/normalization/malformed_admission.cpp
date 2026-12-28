@@ -6,6 +6,7 @@
 #include "tts_front/normalization/admission.hpp"
 
 #include <algorithm>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -60,27 +61,30 @@ bool valid_date(int day, int month, int year) {
 
 namespace {
 
-MappedText protect_numeric_candidates(MappedText text,
-                                      WarningSink& warnings,
-                                      std::vector<ProtectedSpan>& protected_spans,
-                                      const AdmissionRules& rules,
-                                      const std::vector<SourceRange>* technical_ranges,
-                                      SourceRangeIndex* signed_colon_ranges = nullptr) {
-    Utf8Document document(text.text);
-    if (!document.valid)
-        return text;
-    if (technical_ranges) {
+std::vector<SourceEdit> numeric_candidate_edits(const MappedText& text,
+                                                const Utf8Document& source_document,
+                                                WarningSink& warnings,
+                                                ProtectedSpans& protected_spans,
+                                                const AdmissionRules& rules,
+                                                const std::vector<SourceRange>* technical_ranges,
+                                                SourceRangeIndex* signed_colon_ranges = nullptr) {
+    if (!source_document.valid)
+        return {};
+    std::optional<Utf8Document> masked;
+    if (technical_ranges && !technical_ranges->empty()) {
+        auto& surface = masked.emplace(source_document);
         // Opaque classification barriers keep scanner endpoints outside
         // technical ranges without changing original bytes or source offsets.
         std::size_t point = 0;
         for (const auto& range : *technical_ranges) {
-            while (point < document.points.size() && document.points[point].offset < range.offset)
+            while (point < surface.points.size() && surface.points[point].offset < range.offset)
                 ++point;
-            while (point < document.points.size() &&
-                   document.points[point].offset < range.offset + range.length)
-                document.points[point++].value = 0;
+            while (point < surface.points.size() &&
+                   surface.points[point].offset < range.offset + range.length)
+                surface.points[point++].value = 0;
         }
     }
+    const auto& document = masked ? *masked : source_document;
     const auto& points = document.points;
     std::vector<SourceEdit> edits;
     // Protected spans are emitted as well-formed control-byte markers. Carry
@@ -88,6 +92,8 @@ MappedText protect_numeric_candidates(MappedText text,
     // every codepoint; this keeps the candidate admission pass linear.
     bool inside_marker = false;
     SignedColonOwnerCursor colon_owner;
+    NumericScanCursor numeric(document);
+    AdmissionCursor contextual(document);
     for (std::size_t index = 0; index < points.size();) {
         if (points[index].value == 0x01) {
             inside_marker = true;
@@ -151,7 +157,7 @@ MappedText protect_numeric_candidates(MappedText text,
             continue;
         }
 
-        auto structure_scan = scan_numeric_structure(document, index);
+        auto structure_scan = scan_numeric_structure(document, index, numeric, contextual);
         if (!structure_scan) {
             ++index;
             continue;
@@ -286,25 +292,32 @@ MappedText protect_numeric_candidates(MappedText text,
         }
         index = analysis.end_index;
     }
-    return apply_source_edits(text, std::move(edits));
+    return edits;
 }
 
 } // namespace
 
-MappedText protect_signed_colon_candidates(MappedText text,
-                                           WarningSink& warnings,
-                                           const std::vector<SourceRange>& technical_ranges,
-                                           SourceRangeIndex* admitted_ranges) {
-    std::vector<ProtectedSpan> unused;
-    return protect_numeric_candidates(
-        std::move(text), warnings, unused, {}, &technical_ranges, admitted_ranges);
+void protect_signed_colon_candidates(const MappedText& text,
+                                     const Utf8Document& document,
+                                     WarningSink& warnings,
+                                     const std::vector<SourceRange>& technical_ranges,
+                                     SourceRangeIndex* admitted_ranges) {
+    ProtectedSpans unused;
+    // This pass only records warnings and ownership. Its technical mask
+    // modifies the copied point values, never the document used for typing.
+    numeric_candidate_edits(
+        text, document, warnings, unused, {}, &technical_ranges, admitted_ranges);
 }
 
 MappedText protect_malformed_numeric_candidates(MappedText text,
                                                 WarningSink& warnings,
-                                                std::vector<ProtectedSpan>& protected_spans,
+                                                ProtectedSpans& protected_spans,
                                                 const AdmissionRules& rules) {
-    return protect_numeric_candidates(std::move(text), warnings, protected_spans, rules, nullptr);
+    auto edits = numeric_candidate_edits(
+        text, Utf8Document(text.text), warnings, protected_spans, rules, nullptr);
+    if (edits.empty())
+        return text;
+    return apply_source_edits(text, std::move(edits));
 }
 
 } // namespace tts_front::detail

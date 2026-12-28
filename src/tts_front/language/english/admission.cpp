@@ -1,5 +1,4 @@
 #include "tts_front/language/english.hpp"
-#include "tts_front/language/english/patterns.hpp"
 
 #include <array>
 #include <string>
@@ -47,10 +46,10 @@ void classify_surface(std::string_view unit,
 CandidateValidity classify_candidate(std::string_view candidate, const CandidateStructure&) {
     if (candidate.find(',') == std::string_view::npos)
         return {CandidateValidityState::NotApplicable, CandidateSurfaceClass::Unknown};
-    const auto& language_patterns = patterns();
-    const std::string candidate_text(candidate);
-    if (std::regex_match(candidate_text, language_patterns.comma_grouped_value) ||
-        std::regex_match(candidate_text, language_patterns.comma_grouped_percent))
+    if (candidate.back() == '%')
+        candidate.remove_suffix(1);
+    if (grouped_literal_end(candidate, candidate.front() == '-' ? 1 : 0, DigitGrouping::Comma) ==
+        candidate.size())
         return {CandidateValidityState::Supported, CandidateSurfaceClass::CommaGrouped};
     return {CandidateValidityState::Malformed, CandidateSurfaceClass::CommaGrouped};
 }

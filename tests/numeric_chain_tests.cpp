@@ -8,15 +8,21 @@ int main(int argc, char** argv) {
     const std::string kind(argv[1]), mode(argv[2]);
     if ((kind != "plain" && kind != "mixed" && kind != "marked" && kind != "numbers" &&
          kind != "slash" && kind != "percent" && kind != "digits" && kind != "word" &&
-         kind != "digit_prefix" && kind != "sentence") ||
+         kind != "digit_prefix" && kind != "sentence" && kind != "complete" &&
+         kind != "complete_mixed" && kind != "complete_mark") ||
         (mode != "ru" && mode != "en" && mode != "auto" && mode != "segment"))
         return 2;
-    const std::string prefix = kind == "mixed" || kind == "marked" ? "Уже́ English " : "";
+    const std::string prefix =
+        kind == "mixed" || kind == "marked" || kind == "complete_mixed" ? "Уже́ English " : "";
     std::string input(prefix);
-    const auto count = kind == "plain" || !prefix.empty() ? 25000u : 16000u;
+    const bool complete = kind == "complete" || kind == "complete_mixed";
+    const bool exponent = complete || kind == "complete_mark";
+    const auto count = exponent ? 20000u : (kind == "plain" || !prefix.empty() ? 25000u : 16000u);
     for (std::size_t i = 0; i != count; ++i)
-        input += "1e+x";
-    if (kind == "marked")
+        input += exponent ? "1e+2x" : "1e+x";
+    if (kind == "complete_mark")
+        input += "́";
+    else if (kind == "marked")
         input += " кѓ";
     else if (kind == "numbers") {
         for (std::size_t i = 0; i != count; ++i)
@@ -52,7 +58,7 @@ int main(int argc, char** argv) {
             result.pronunciation_text.find_first_of("\x01\x02") != std::string::npos)
             return 1;
         const bool ambiguous = !prefix.empty() && (mode == "auto" || mode == "segment");
-        if (result.warnings.size() != (ambiguous ? 2u : 1u))
+        if (result.warnings.size() != (complete ? count : 1u) + (ambiguous ? 1u : 0u))
             return 1;
         if (ambiguous) {
             const auto& warning = result.warnings.front();
@@ -63,6 +69,19 @@ int main(int argc, char** argv) {
                          ? "Mixed Cyrillic/Latin input uses segmented candidate normalization"
                          : "Mixed Cyrillic/Latin input uses dominant-language normalization"))
                 return 1;
+        }
+        if (complete) {
+            // Each pair of complete exponents owns two distinct diagnostics.
+            // A final combining mark instead makes the entire chain atomic.
+            for (std::size_t i = 0; i != count; ++i) {
+                const auto& part = result.warnings[i + (ambiguous ? 1 : 0)];
+                const auto offset = prefix.size() + (i / 2) * 10 + (i % 2 ? 7 : 0);
+                if (part.code != tts_front::WarningCode::UnresolvedNumber ||
+                    part.offset != offset || part.length != (i % 2 ? 2u : 6u) ||
+                    part.message != "Unsupported numeric-like candidate preserved verbatim")
+                    return 1;
+            }
+            continue;
         }
         const auto& warning = result.warnings.back();
         if (warning.code != tts_front::WarningCode::UnresolvedNumber ||

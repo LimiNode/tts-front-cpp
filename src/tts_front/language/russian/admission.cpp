@@ -3,11 +3,9 @@
 #include "tts_front/core/text/codepoint_classification.hpp"
 #include "tts_front/core/utf8_document.hpp"
 #include "tts_front/language/russian.hpp"
-#include "tts_front/language/russian/patterns.hpp"
 
 #include <algorithm>
 #include <array>
-#include <regex>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -203,7 +201,7 @@ std::optional<SourceRange> scan_combining_suffix(const Utf8Document& document,
 
 MappedText protect_combining_suffix_candidates(MappedText text,
                                                WarningSink& warnings,
-                                               std::vector<ProtectedSpan>& protected_spans) {
+                                               ProtectedSpans& protected_spans) {
     const Utf8Document document(text.text);
     if (!document.valid)
         return text;
@@ -247,22 +245,18 @@ GenitiveSurfaceAdmission classify_genitive_surface(const Utf8Document& document,
 
     const auto text = document.bytes;
     const auto begin = document.points[point].offset;
-    const auto& percent_pattern = patterns().admission_percent;
-    const auto percent_length = [&](const std::string_view suffix) {
-        std::cmatch match;
-        return std::regex_search(suffix.data(),
-                                 suffix.data() + suffix.size(),
-                                 match,
-                                 percent_pattern,
-                                 std::regex_constants::match_continuous)
-                   ? static_cast<std::size_t>(match.length())
-                   : std::size_t{0};
+    const auto percentage = [](const Utf8Document& source, std::size_t start) {
+        const auto numeric = scan_numeric_prefix(source, start);
+        if (!numeric.valid() ||
+            (numeric.sign != NumericSign::None && numeric.sign != NumericSign::Minus))
+            return std::size_t{0};
+        const auto end = decimal_number_end(source, numeric);
+        return percent_end(source.bytes, source.span_from_codepoints(start, end).byte_end);
     };
     const auto match_byte_end = [](const Utf8Document& source, const std::size_t end) {
         return end != 0 ? source.span_from_codepoints(0, end).byte_end : 0;
     };
-    const auto direct_percent = percent_length(text.substr(begin));
-    auto percent_end = direct_percent != 0 ? begin + direct_percent : 0;
+    auto percent_end = percentage(document, point);
     auto measurement_end = match_byte_end(document, scan_admission_measurement_at(document, point));
     auto currency_end = match_byte_end(document, scan_admission_currency_at(document, point));
 
@@ -290,7 +284,7 @@ GenitiveSurfaceAdmission classify_genitive_surface(const Utf8Document& document,
                 };
                 const auto measurement = scan_admission_measurement_at(projected, 0);
                 const auto currency = scan_admission_currency_at(projected, 0);
-                percent_end = std::max(percent_end, source_end(percent_length(compact.c_str())));
+                percent_end = std::max(percent_end, source_end(percentage(projected, 0)));
                 measurement_end =
                     std::max(measurement_end, source_end(match_byte_end(projected, measurement)));
                 currency_end =

@@ -23,6 +23,7 @@ struct MappedText {
 
     static MappedText from_original(std::string_view original,
                                     const SourceRangeIndex* preserved_ranges);
+    std::vector<MappedRun>::const_iterator run_at(std::size_t offset) const;
     SourceRange source_range(std::size_t begin, std::size_t end) const;
     void append_copy(const MappedText& source, std::size_t begin, std::size_t end);
     void append_copy_with_cursor(const MappedText& source,

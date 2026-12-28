@@ -44,19 +44,20 @@ using MixedNumberFormatter = std::optional<std::string> (*)(std::string_view tok
 
 struct MixedLanguageRules {
     MixedCandidateScanner scan_candidates;
-    MixedCandidateScanner scan_malformed;
+    std::vector<MixedCandidateMatch> (*scan_malformed)(const Utf8Document&);
     MixedCandidateFormatter formatter;
     MixedNumberFormatter number_formatter;
 };
 
-TechnicalRangeIndex build_technical_range_index(std::string_view text);
+TechnicalRangeIndex build_technical_range_index(const Utf8Document& document);
 
 /// Build bounded lexical runs once for local technical-token ownership.
 LocalLanguageOwnerIndex
-build_local_language_owner_index(std::string_view text, const TechnicalRangeIndex& technical_index);
+build_local_language_owner_index(const Utf8Document& document,
+                                 const TechnicalRangeIndex& technical_index);
 
 /// Detect the dominant language while excluding recognized technical spans.
-Language detect_mixed_language(std::string_view text,
+Language detect_mixed_language(const Utf8Document& document,
                                bool& has_cyrillic,
                                bool& has_latin,
                                const TechnicalRangeIndex& technical_index);

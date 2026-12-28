@@ -16,6 +16,26 @@ std::string plural_form(long long value, const char* one, const char* few, const
         return few;
     return many;
 }
+
+std::string measurement_unit(std::string_view unit, long long value, bool fractional) {
+    const auto form = [&](const char* one, const char* few, const char* many) {
+        return fractional ? std::string(few) : plural_form(value, one, few, many);
+    };
+    if (unit == "кг" || unit.find("килограмм") == 0)
+        return form("килограмм", "килограмма", "килограммов");
+    if (unit == "км" || unit.find("километр") == 0)
+        return form("километр", "километра", "километров");
+    if (unit == "см" || unit.find("сантиметр") == 0)
+        return form("сантиметр", "сантиметра", "сантиметров");
+    if (unit == "мм" || unit.find("миллиметр") == 0)
+        return form("миллиметр", "миллиметра", "миллиметров");
+    if (unit == "м")
+        return form("метр", "метра", "метров");
+    if (unit == "ГБ" || unit == "GB")
+        return form("гигабайт", "гигабайта", "гигабайт");
+    return form("мегабайт", "мегабайта", "мегабайт");
+}
+
 std::string feminine_number(long long value) {
     const auto absolute = std::llabs(value);
     const auto suffix = absolute % 100;
@@ -342,14 +362,14 @@ std::string year_accusative(int year) {
     }
     return year_prefix(thousands) + " " + year_ordinal(rest, YearCase::Accusative);
 }
-std::string decimal(long long integer, const std::string& fraction) {
+std::string decimal(long long integer, std::string_view fraction) {
     const auto denominator = fraction.size() == 1   ? "десятая"
                              : fraction.size() == 2 ? "сотая"
                                                     : "тысячная";
     const auto denominator_plural = fraction.size() == 1   ? "десятых"
                                     : fraction.size() == 2 ? "сотых"
                                                            : "тысячных";
-    const auto fractional = std::stoll(fraction);
+    const auto fractional = std::stoll(std::string(fraction));
     const auto category = std::llabs(fractional) % 100;
     const auto denominator_word = category % 10 == 1 && !(category >= 11 && category <= 14)
                                       ? denominator
@@ -360,14 +380,14 @@ std::string decimal(long long integer, const std::string& fraction) {
            feminine_number(fractional) + " " + denominator_word;
 }
 
-std::string decimal_genitive(long long integer, const std::string& fraction) {
+std::string decimal_genitive(long long integer, std::string_view fraction) {
     const auto denominator = fraction.size() == 1   ? "десятая"
                              : fraction.size() == 2 ? "сотая"
                                                     : "тысячная";
     const auto denominator_plural = fraction.size() == 1   ? "десятых"
                                     : fraction.size() == 2 ? "сотых"
                                                            : "тысячных";
-    const auto fractional = std::stoll(fraction);
+    const auto fractional = std::stoll(std::string(fraction));
     const auto category = std::llabs(fractional) % 100;
     const auto denominator_word = category % 10 == 1 && !(category >= 11 && category <= 14)
                                       ? denominator

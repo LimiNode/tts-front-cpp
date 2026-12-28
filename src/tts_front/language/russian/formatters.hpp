@@ -19,8 +19,11 @@ std::string year_ordinal(int value, YearCase grammatical_case);
 std::string year_locative(int year);
 std::string year_genitive(int year);
 std::string year_accusative(int year);
-std::string decimal(long long integer, const std::string& fraction);
-std::string decimal_genitive(long long integer, const std::string& fraction);
+std::string decimal(long long integer, std::string_view fraction);
+std::string decimal_genitive(long long integer, std::string_view fraction);
+// Admitted measurements use singular genitive for decimals and the
+// ordinary one/few/many agreement for integers.
+std::string measurement_unit(std::string_view unit, long long value, bool fractional);
 // Formats a supported Russian monetary decimal as major/minor units. The
 // fraction must contain one or two decimal digits; unsupported precision is
 // reported by returning nullopt so callers can preserve the source surface.

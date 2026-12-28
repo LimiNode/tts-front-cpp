@@ -3,12 +3,78 @@
 #include <array>
 #include <iostream>
 #include <random>
+#include <regex>
 #include <string>
 #include <string_view>
 
 namespace {
 
 using namespace tts_front::detail;
+
+bool check_generic(const std::string& input) {
+    // Frozen small-input reference only. Never feed an unbounded run to it.
+    static const std::regex baseline{R"((^|[^A-Za-z0-9_,.:])(-?\d+)(?![0-9]*[.,:][0-9]))"};
+    std::size_t next = 0;
+    for (std::sregex_iterator it(input.begin(), input.end(), baseline), end; it != end; ++it) {
+        const auto token = next_generic_number(input, next);
+        if (!token || token->offset != static_cast<std::size_t>(it->position(2)) ||
+            token->length != static_cast<std::size_t>(it->length(2)))
+            return false;
+        next = token->offset + token->length;
+    }
+    return !next_generic_number(input, next);
+}
+
+bool check_decimal_fields() {
+    // Both endpoints of the first fractional field see the same overwide
+    // owner. A later short field must not borrow it, even on a reverse query.
+    const std::string input = "1234,12 345; 123,12 345; 2024,2 000/−4 001 руб.";
+    const Utf8Document document(input);
+    const DecimalGroupIndex fields(document);
+    const auto second = input.find("123,") + 7;
+    const auto last = input.find("000");
+    if (fields.precedes(4) || !fields.precedes(5) || !fields.precedes(second) ||
+        fields.continuation_end(last) != last + 3 || fields.continuation_end(second) != second ||
+        fields.continuation_end(7) != 11 || fields.continuation_end(8) != 11)
+        return false;
+    const Utf8Document adjacent("1234.5678:9 001; 2");
+    const DecimalGroupIndex nested(adjacent);
+    return nested.continuation_end(12) == 15 && nested.continuation_end(9) == 9;
+}
+
+bool check_groups() {
+    static const std::regex commas{R"((^|[^0-9])(-?\d{1,3}(?:,\d{3})+(?:\.\d+)?))"};
+    static const std::regex spaces{R"((^|[^0-9])(-?\d{1,3}(?:\s+\d{3})+)(?![0-9]))"};
+    for (auto shape : {DigitGrouping::Space, DigitGrouping::Comma}) {
+        const auto& pattern = shape == DigitGrouping::Space ? spaces : commas;
+        const std::string separator = shape == DigitGrouping::Space ? "\r\n\t " : ",";
+        for (const auto prefix : {"", "-", "x", "2-", "-+", "−", "\u202f", "9 001"}) {
+            for (const auto head : {"1", "12", "123", "1234"}) {
+                for (const auto tail : {"", "5", ".1", ",234", " 5678", ",1234", "-1 000"}) {
+                    const auto input = std::string(prefix) + head + separator + "345" + tail;
+                    std::size_t next = 0;
+                    for (std::sregex_iterator it(input.begin(), input.end(), pattern), end;
+                         it != end;
+                         ++it) {
+                        const auto token = next_grouped_literal(input, next, shape);
+                        if (!token || token->offset != static_cast<std::size_t>(it->position(2)) ||
+                            token->length != static_cast<std::size_t>(it->length(2)))
+                            return false;
+                        next = token->offset + token->length;
+                    }
+                    if (next_grouped_literal(input, next, shape))
+                        return false;
+                }
+            }
+        }
+        std::string input = "1";
+        for (std::size_t i = 0; i < 25000; ++i)
+            input += separator + "234";
+        if (grouped_literal_end(input, 0, shape) != input.size())
+            return false;
+    }
+    return true;
+}
 
 bool check_edges() {
     const auto match = [](std::string_view input, std::string_view token) {
@@ -48,6 +114,10 @@ bool equal(const CandidateSurface& a, const CandidateSurface& b) {
 }
 
 bool check(const std::string& input) {
+    if (input.size() < 512 && !check_generic(input)) {
+        std::cerr << "generic match parity: " << input << '\n';
+        return false;
+    }
     const Utf8Document document(input);
     NumericScanCursor tokens(document);
     for (std::size_t point = 0; point <= document.points.size(); ++point) {
@@ -86,7 +156,18 @@ bool check(const std::string& input) {
 } // namespace
 
 int main() {
-    if (!check_edges()) {
+    const std::string magnitude(100000, '7');
+    const auto signed_integer = next_generic_number(" (-" + magnitude + ")", 0);
+    if (!signed_integer || signed_integer->offset != 2 || signed_integer->length != 100001 ||
+        next_generic_number(magnitude + ".1", 0))
+        return 1;
+    const auto decimal = magnitude + "." + magnitude + "\t%";
+    const auto token = next_numeric_literal(decimal, 0, ".");
+    if (!token || token->integer_end != magnitude.size() || !token->decimal() ||
+        percent_end(decimal, token->end) != decimal.size() ||
+        percent_end(magnitude, magnitude.size()) != 0)
+        return 1;
+    if (!check_edges() || !check_decimal_fields() || !check_groups()) {
         std::cerr << "numeric match or typed prefix admission failed\n";
         return 1;
     }

@@ -10,6 +10,7 @@
 #include <array>
 #include <cctype>
 #include <functional>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -41,15 +42,23 @@ const TechnicalPatternCatalog& technical_pattern_catalog() {
 
 } // namespace
 
-MappedText protect(MappedText text, std::vector<ProtectedSpan>& protected_spans) {
+MappedText protect(MappedText text, ProtectedSpans& protected_spans) {
+    std::optional<Utf8Document> decoded;
+    NumericSurfaceIndex scientific_index;
     for (const auto pattern : technical_pattern_catalog()) {
-        const Utf8Document document(text.text);
-        const auto scientific_index = build_numeric_surface_index(document);
+        const auto ranges = scan_pattern_ranges(text.text, pattern);
+        if (ranges.empty())
+            continue;
+        if (!decoded) {
+            decoded.emplace(text.text);
+            scientific_index = build_numeric_surface_index(*decoded);
+        }
+        const auto& document = *decoded;
         MappedText output;
         output.preserved_ranges = text.preserved_ranges;
         std::size_t cursor = 0;
         std::size_t run_cursor = 0;
-        for (const auto& range : scan_pattern_ranges(text.text, pattern)) {
+        for (const auto& range : ranges) {
             const auto begin = range.offset;
             const auto finish = begin + range.length;
             const auto match_point = codepoint_index_at_or_after(document, begin);
@@ -88,17 +97,20 @@ MappedText protect(MappedText text, std::vector<ProtectedSpan>& protected_spans)
                 (value.front() == 'e' || value.front() == 'E'))
                 continue;
             output.append_copy_with_cursor(text, cursor, begin, run_cursor);
-            const auto marker = marker_for(text.text, protected_spans.size());
-            protected_spans.push_back({marker, value});
+            const auto marker = protected_spans.add(text.text, value);
             output.append_generated(text, begin, finish, marker);
             cursor = finish;
         }
+        if (cursor == 0)
+            continue;
         output.append_copy_with_cursor(text, cursor, text.text.size(), run_cursor);
+        decoded.reset(); // Subsequent patterns run on the new marker text.
         text = std::move(output);
     }
     return text;
 }
-MappedText restore(MappedText text, const std::vector<ProtectedSpan>& protected_spans) {
+MappedText restore(MappedText text, const ProtectedSpans& table) {
+    const auto& protected_spans = table.entries();
     if (protected_spans.empty() || text.text.empty())
         return text;
 
@@ -184,16 +196,17 @@ MappedText restore(MappedText text, const std::vector<ProtectedSpan>& protected_
 // rewrite only the leading numeric fragment.
 MappedText protect_numeric_candidates(MappedText text,
                                       WarningSink& warnings,
-                                      std::vector<ProtectedSpan>& protected_spans) {
+                                      ProtectedSpans& protected_spans) {
     // Admit grouped percentage tails attached to a technical identifier before
     // technical shielding hides the identifier itself.  Otherwise a token such
     // as `x$+1,234%` would leave `,234%` visible to the generic normalizer.
-    {
+    Utf8Document document(text.text);
+    const auto percentages = scan_pattern_ranges(text.text, Pattern::NumericPercent);
+    if (!percentages.empty()) {
         std::vector<SourceEdit> edits;
         std::size_t cursor = 0;
-        const Utf8Document document(text.text);
         const auto scientific_index = build_numeric_surface_index(document);
-        for (const auto& range : scan_pattern_ranges(text.text, Pattern::NumericPercent)) {
+        for (const auto& range : percentages) {
             const auto begin = range.offset;
             if (begin < cursor)
                 continue;
@@ -315,10 +328,12 @@ MappedText protect_numeric_candidates(MappedText text,
             add_protected_candidate(text, candidate, warnings, protected_spans, edits);
             cursor = finish;
         }
-        text = apply_source_edits(text, std::move(edits));
+        if (!edits.empty()) {
+            text = apply_source_edits(text, std::move(edits));
+            document = Utf8Document(text.text);
+        }
     }
 
-    Utf8Document document(text.text);
     if (!document.valid)
         return text;
     // Earlier admissions are opaque to both starts and extensions. Keep the
@@ -481,11 +496,12 @@ MappedText protect_numeric_candidates(MappedText text,
     return apply_source_edits(text, std::move(edits));
 }
 
-std::vector<SourceRange> scan_protected_ranges(const std::string_view text,
+std::vector<SourceRange> scan_protected_ranges(const Utf8Document& document,
                                                std::vector<SourceRange>* admission_barriers) {
     std::vector<SourceRange> ranges;
-    const Utf8Document document(admission_barriers ? text : std::string_view{});
-    const auto numeric_index = build_numeric_surface_index(document);
+    const auto text = document.bytes;
+    const auto numeric_index =
+        admission_barriers ? build_numeric_surface_index(document) : NumericSurfaceIndex{};
     for (const auto pattern : technical_pattern_catalog()) {
         for (const auto& range : scan_pattern_ranges(text, pattern)) {
             ranges.push_back(range);

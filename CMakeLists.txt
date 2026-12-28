@@ -63,11 +63,11 @@ add_library(tts_front
     src/tts_front/normalization/mixed_language.cpp
     src/tts_front/normalization/normalizer_support.cpp
     src/tts_front/normalization/language_detection.cpp
+    src/tts_front/language/mixed_numeric.cpp
     src/tts_front/language/english/numbers.cpp
     src/tts_front/language/english/admission.cpp
     src/tts_front/language/english/patterns.cpp
     src/tts_front/language/english/normalizer.cpp
-    src/tts_front/language/english/grouped_numbers.cpp
     src/tts_front/language/english/mixed_candidates.cpp
     src/tts_front/language/english/technical_pronunciation.cpp
     src/tts_front/language/russian/numbers.cpp
@@ -259,17 +259,23 @@ if(TTS_FRONT_BUILD_TESTS)
   add_executable(tts_front_numeric_chain_tests tests/numeric_chain_tests.cpp)
   tts_front_configure_target(tts_front_numeric_chain_tests)
   target_link_libraries(tts_front_numeric_chain_tests PRIVATE TtsFront::tts_front)
-  foreach(surface plain mixed marked numbers slash percent digit_prefix word sentence)
+  foreach(surface plain mixed marked numbers slash percent digits digit_prefix word sentence complete complete_mixed complete_mark)
     foreach(mode ru en auto segment)
       add_test(NAME tts_front_numeric_chain_${surface}_${mode}
                COMMAND tts_front_numeric_chain_tests ${surface} ${mode})
       set_tests_properties(tts_front_numeric_chain_${surface}_${mode} PROPERTIES TIMEOUT 30)
     endforeach()
   endforeach()
-  # A single 16k digit run reaches the independent recursive EN measurement
-  # regex. Keep the full RU and scanner checks and digit-leading neighbors in all modes.
-  add_test(NAME tts_front_numeric_chain_digits_ru COMMAND tts_front_numeric_chain_tests digits ru)
-  set_tests_properties(tts_front_numeric_chain_digits_ru PROPERTIES TIMEOUT 30)
+  add_executable(tts_front_numeric_long_tests tests/numeric_long_tests.cpp)
+  tts_front_configure_target(tts_front_numeric_long_tests)
+  target_link_libraries(tts_front_numeric_long_tests PRIVATE TtsFront::tts_front)
+  foreach(surface magnitude governed version tail decimal spacing)
+    foreach(mode ru en auto segment)
+      add_test(NAME tts_front_numeric_long_${surface}_${mode}
+               COMMAND tts_front_numeric_long_tests ${surface} ${mode})
+      set_tests_properties(tts_front_numeric_long_${surface}_${mode} PROPERTIES TIMEOUT 30)
+    endforeach()
+  endforeach()
   foreach(surface letters url identifier invalid_identifier mixed_url mixed_identifier)
     foreach(mode ru en auto segment)
       add_test(NAME tts_front_long_${surface}_${mode}

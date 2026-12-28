@@ -181,6 +181,165 @@ void NumericScanCursor::check(const Utf8Document& document, const CandidateSurfa
     surface_kind = kind;
 }
 
+std::size_t scan_digits_end(std::string_view input, std::size_t begin) {
+    while (begin < input.size() && text::is_digit(input[begin]))
+        ++begin;
+    return begin;
+}
+
+std::size_t skip_numeric_space(std::string_view input, std::size_t begin) {
+    while (begin < input.size() &&
+           (input[begin] == ' ' || (input[begin] >= '\t' && input[begin] <= '\r')))
+        ++begin;
+    return begin;
+}
+
+std::optional<NumericLiteral>
+next_numeric_literal(std::string_view input, std::size_t from, std::string_view separators) {
+    auto digits = from;
+    while (digits < input.size() && !text::is_digit(input[digits]))
+        ++digits;
+    if (digits >= input.size())
+        return std::nullopt;
+    const auto integer_end = scan_digits_end(input, digits);
+    auto end = integer_end;
+    if (end + 1 < input.size() && separators.find(input[end]) != separators.npos &&
+        text::is_digit(input[end + 1]))
+        end = scan_digits_end(input, end + 1);
+    const auto begin = digits > from && input[digits - 1] == '-' ? digits - 1 : digits;
+    return NumericLiteral{begin, integer_end, end};
+}
+
+std::size_t
+grouped_literal_end(std::string_view input, std::size_t digits, DigitGrouping grouping) {
+    const auto first = scan_digits_end(input, digits);
+    if (first == digits || first - digits > 3)
+        return 0;
+    auto end = first;
+    while (end < input.size()) {
+        const auto start = grouping == DigitGrouping::Comma ? end + (input[end] == ',')
+                                                            : skip_numeric_space(input, end);
+        if (start == end || start + 3 > input.size() || !text::is_digit(input[start]) ||
+            !text::is_digit(input[start + 1]) || !text::is_digit(input[start + 2]))
+            break;
+        // Whitespace groups require an entire triple. For commas retain
+        // the longest syntactic prefix; admission rejects a partial field.
+        if (grouping == DigitGrouping::Space && start + 3 < input.size() &&
+            text::is_digit(input[start + 3]))
+            break;
+        end = start + 3;
+    }
+    if (end == first)
+        return 0;
+    if (grouping == DigitGrouping::Comma && end + 1 < input.size() && input[end] == '.' &&
+        text::is_digit(input[end + 1]))
+        end = scan_digits_end(input, end + 1);
+    return end;
+}
+
+std::optional<SourceRange>
+next_grouped_literal(std::string_view input, std::size_t from, DigitGrouping grouping) {
+    auto cursor = from;
+    while (const auto token = next_numeric_literal(input, cursor)) {
+        cursor = token->end;
+        auto begin = token->begin;
+        const auto digits = begin + (input[begin] == '-');
+        if (cursor - digits > 3)
+            continue;
+        if (begin && (begin == from || text::is_digit(input[begin - 1]))) {
+            if (begin == digits)
+                continue;
+            begin = digits;
+        }
+        if (const auto end = grouped_literal_end(input, digits, grouping))
+            return SourceRange{begin, end - begin};
+    }
+    return std::nullopt;
+}
+
+std::size_t percent_end(std::string_view input, std::size_t magnitude_end) {
+    const auto suffix = skip_numeric_space(input, magnitude_end);
+    return suffix < input.size() && input[suffix] == '%' ? suffix + 1 : 0;
+}
+
+std::optional<NumericLiteral> next_delimited_literal(std::string_view input,
+                                                     std::size_t from,
+                                                     std::string_view separators,
+                                                     std::string_view excluded_delimiters) {
+    auto cursor = from;
+    while (auto token = next_numeric_literal(input, cursor, separators)) {
+        cursor = token->integer_end;
+        const auto begin = token->begin;
+        if (begin != 0) {
+            const auto previous = static_cast<unsigned char>(input[begin - 1]);
+            const bool delimiter = begin > from && !text::is_digit(previous) &&
+                                   !(previous >= 'a' && previous <= 'z') &&
+                                   !(previous >= 'A' && previous <= 'Z') &&
+                                   excluded_delimiters.find(input[begin - 1]) == input.npos;
+            if (!delimiter) {
+                if (input[begin] != '-' || excluded_delimiters.find('-') != input.npos)
+                    continue;
+                ++token->begin; // The hyphen itself is the consumed delimiter.
+            }
+        }
+        return token;
+    }
+    return std::nullopt;
+}
+
+std::optional<SourceRange> next_generic_number(std::string_view input, std::size_t from) {
+    while (const auto token = next_delimited_literal(input, from, {}, "_,.:")) {
+        from = token->end;
+        if (from + 1 < input.size() && text::is_field_separator(input[from]) &&
+            text::is_digit(input[from + 1]))
+            continue;
+        return SourceRange{token->begin, from - token->begin};
+    }
+    return std::nullopt;
+}
+
+std::optional<NumericLiteral> next_mixed_literal(std::string_view input,
+                                                 std::size_t from,
+                                                 std::string_view separators,
+                                                 std::string_view extra_prefixes,
+                                                 MixedSearch search) {
+    const auto anchored = [&](std::size_t begin) {
+        if (begin == 0)
+            return true;
+        if (begin <= from)
+            return false;
+        const auto before = input[begin - 1];
+        if (search == MixedSearch::Malformed)
+            return !text::is_digit(before) && before != '.' && before != ',';
+        return before == ' ' || before == '\t' || before == '\r' || before == '\n' || before == '(';
+    };
+    auto cursor = from;
+    while (auto token = next_numeric_literal(input, cursor, separators)) {
+        const auto digits = token->begin + (input[token->begin] == '-');
+        cursor = token->integer_end;
+        if (digits > from && extra_prefixes.find(input[digits - 1]) != input.npos)
+            token->begin = digits - 1;
+        if (!anchored(token->begin)) {
+            if (token->begin == digits || !anchored(digits))
+                continue;
+            token->begin = digits;
+        }
+        if (input[token->begin] == '$' && search == MixedSearch::Candidate &&
+            token->end < input.size()) {
+            const auto next = input[token->end];
+            if (text::is_digit(next) || (next >= 'A' && next <= 'Z') ||
+                (next >= 'a' && next <= 'z') || next == '_') {
+                if (!token->decimal())
+                    continue;
+                // A dot is a legal terminator of the integer dollar core.
+                token->end = token->integer_end;
+            }
+        }
+        return token;
+    }
+    return std::nullopt;
+}
+
 NumericSurface scan_numeric_prefix(const Utf8Document& document, std::size_t begin) {
     NumericSurface surface;
     surface.digits_begin = begin;
@@ -345,43 +504,44 @@ bool is_numeric_surface_start(const Utf8Document& document, const std::size_t be
            (begin == 0 || !text::is_digit(document.points[begin - 1].value));
 }
 
-bool has_malformed_decimal_group_owner(const Utf8Document& document, const std::size_t begin) {
-    if (begin == 0 || begin > document.points.size())
-        return false;
-    const auto point = codepoint_index_at_or_after(document, begin);
-    for (auto cursor = point; cursor > 0; --cursor) {
-        const auto value = document.points[cursor - 1].value;
-        if (value != ',' && value != '.' && value != ':')
+DecimalGroupIndex::DecimalGroupIndex(const Utf8Document& input) : document(input) {
+    // All endpoints matching [0-9]{4,}[,.:][0-9]*[ \\t]* form a closed interval
+    // per separator. Adjacent fields may share digits, never an endpoint.
+    std::size_t digits = 0;
+    for (auto point = std::size_t{0}; point < input.points.size(); ++point) {
+        const auto value = input.points[point].value;
+        if (text::is_digit(value)) {
+            ++digits;
             continue;
-        auto integer = cursor - 1;
-        while (integer > 0 && text::is_digit(document.points[integer - 1].value))
-            --integer;
-        if (cursor - 1 - integer > 3)
-            return true;
+        }
+        if (digits > 3 && text::is_field_separator(value)) {
+            auto end = point + 1;
+            while (end < input.points.size() && text::is_digit(input.points[end].value))
+                ++end;
+            while (end < input.points.size() && text::is_horizontal_space(input.points[end].value))
+                ++end;
+            fields.push_back(
+                {input.points[point].offset + 1, input.span_from_codepoints(0, end).byte_end});
+        }
+        digits = 0;
     }
-    return false;
 }
 
-std::size_t scan_malformed_decimal_continuation(const Utf8Document& document,
-                                                const std::size_t decimal_end) {
+bool DecimalGroupIndex::precedes(const std::size_t byte_begin) const {
+    // Preserve the existing mixed eligibility window exactly. Widening the
+    // byte-offset cutoff on multibyte inputs is a separate behavior decision.
+    return byte_begin <= document.points.size() && !fields.empty() &&
+           fields.front().begin <= byte_begin;
+}
+
+std::size_t DecimalGroupIndex::continuation_end(const std::size_t decimal_end) const {
+    const auto field = std::lower_bound(
+        fields.begin(), fields.end(), decimal_end, [](const Field& range, std::size_t offset) {
+            return range.end < offset;
+        });
+    if (field == fields.end() || decimal_end < field->begin)
+        return decimal_end;
     auto point = codepoint_index_at_or_after(document, decimal_end);
-    if (point >= document.points.size())
-        return decimal_end;
-    auto probe = point;
-    while (probe > 0 && text::is_horizontal_space(document.points[probe - 1].value))
-        --probe;
-    while (probe > 0 && text::is_digit(document.points[probe - 1].value))
-        --probe;
-    if (probe == 0 ||
-        (document.points[probe - 1].value != ',' && document.points[probe - 1].value != '.' &&
-         document.points[probe - 1].value != ':'))
-        return decimal_end;
-    --probe;
-    const auto integer_end = probe;
-    while (probe > 0 && text::is_digit(document.points[probe - 1].value))
-        --probe;
-    if (integer_end - probe <= 3)
-        return decimal_end;
     while (point < document.points.size() &&
            text::is_horizontal_space(document.points[point].value))
         ++point;
