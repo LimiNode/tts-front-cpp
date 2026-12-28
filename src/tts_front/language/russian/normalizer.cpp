@@ -237,9 +237,12 @@ void collect_typed_continuations(const MappedText& text,
                                   const CandidateSurfaceKind kind,
                                   const bool preserve_core = false,
                                   AdmissionCursor* cursor = nullptr) {
-        const auto admission =
-            scan_admission(document, document.span_from_bytes(begin, core_end), kind, cursor);
-        const auto span = document.span_from_codepoints(admission.begin, admission.end);
+        // Typed matchers already own the left edge (including the year
+        // governor's whitespace). Only the continuation remains unclassified.
+        // The standalone mixed-core prefix test is not a second admission.
+        const auto core = document.span_from_bytes(begin, core_end);
+        const auto admission = scan_admission(document, core.codepoint_end, kind, cursor);
+        const auto span = document.span_from_codepoints(core.codepoint_begin, admission.end);
         const SourceRange range{span.byte_begin, span.byte_end - span.byte_begin};
         if (preserve_core || !admission.complete())
             rejected.insert(range);

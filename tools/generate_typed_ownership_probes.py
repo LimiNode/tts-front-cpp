@@ -51,6 +51,19 @@ def ownership_inputs():
     return list(dict.fromkeys(''.join(parts) for parts in product(heads, gaps, tails)))
 
 
+def calendar_field_inputs():
+    forms = ('В{w}{y}{w}году', 'за{w}{y}{w}год.', 'в{w}{y}года', 'За{w}{y}год',
+             'С{w}{y}{w}по{w}2024{w}год', 'с{w}2023{w}по{w}{y}{w}год',
+             '{y}{w}г.', 'January{w}2,{w}{y}', 'February{w}29,{w}{y}',
+             'in{w}{y}', 'FrOm{w}{y}{w}TO{w}2024', 'from{w}2020{w}to{w}{y}')
+    return [p + form.format(w=w, y=y) + s
+            for (p, s), w, y, form in product(
+                (('', ''), ('x', '9'), ('Тест English ', ' 100 mm'), ('́', '/4; 5')),
+                ('', ' ', '  ', '\t', '\r\n', '\v\f', '\u00a0', '\u202f'),
+                ('2024', '2023', '0999', '2100', '+2024', '-2024', '−2024', '12345'),
+                forms)]
+
+
 def boundary_inputs():
     return [''.join(parts) for parts in product(
         ('', 'после ', 'до ', 'Report: план ', 'RTX 4090 ', '1. ', 'x', 'ж́'),
@@ -74,6 +87,7 @@ if __name__ == '__main__':
     dest.mkdir(parents=True, exist_ok=True)
     for label, inputs, expected in (('extra', extra_inputs(), 1360),
                                     ('stress', stress_inputs(), 10768),
+                                    ('calendar-fields', calendar_field_inputs(), 3072),
                                     ('owners-2352', ownership_inputs(), 2352),
                                     ('boundaries', boundary_inputs(), 11520),
                                     ('structure', structural_inputs(), 3072)):

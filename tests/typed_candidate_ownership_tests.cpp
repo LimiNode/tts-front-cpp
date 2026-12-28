@@ -243,6 +243,31 @@ bool intersections(const Check& check) {
 bool calendar_and_technical_neighbors(const Check& check) {
     const bool segment = check.mode == Mode::Segment;
     const bool ru = check.mode == Mode::Ru;
+    const bool en = check.mode == Mode::En;
+    // A year governor consumes ASCII regex whitespace, whereas an independent
+    // mixed measurement requires a narrower left delimiter. Keep both rules.
+    if (!check("В\v\f2024\v\fгоду",
+               en ? "В\v\ftwo thousand twenty four\v\fгоду"
+                  : "В\v\fдве тысячи двадцать четвёртом\v\fгоду",
+               {},
+               false,
+               en ? "В two thousand twenty four году" : "В две тысячи двадцать четвёртом году") ||
+        !check("за\v\f2024\v\fгод.",
+               en ? "за\v\ftwo thousand twenty four\v\fгод."
+                  : "за\v\fдве тысячи двадцать четвёртый\v\fгод.",
+               {},
+               false,
+               en ? "за two thousand twenty four год." : "за две тысячи двадцать четвёртый год.") ||
+        !check("В\v\f2024\v\fгоду/4",
+               en ? "В\v\ftwo thousand twenty four\v\fгоду/4" : "В\v\f2024\v\fгоду/4",
+               {{en ? 19u : 4u, en ? 1u : 16u, generic}},
+               false,
+               en ? "В two thousand twenty four году/4" : "В 2024 году/4"))
+        return false;
+    const std::string standalone = "Тест English\v\f5kg";
+    if (segment && (!check.expect(standalone, false, standalone, {{18, 3, boundary}}, true) ||
+                    !check.expect(standalone, true, "Тест English five kilograms", {}, true)))
+        return false;
     const auto message = segment ? mixed : generic;
     const std::string attached = "Тест 5 кг/-02.01.2020/2/4";
     if (!check(attached, attached, {{9, 22, message}}) ||
