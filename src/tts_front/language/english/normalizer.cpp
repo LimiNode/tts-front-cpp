@@ -130,6 +130,67 @@ bool supported_year(long long value) {
     return value >= 1000 && value <= 2099;
 }
 
+enum class CalendarForm { Date, Year, Range };
+
+struct CalendarFields {
+    std::size_t begin;
+    std::size_t prefix_end;
+    std::size_t first;
+    std::size_t year;
+    std::size_t end;
+};
+
+// Match only a fixed lexical anchor. Required whitespace and digit fields
+// retain their byte extents without putting a run on the regex stack.
+std::vector<CalendarFields> calendar_fields(const std::string& input, CalendarForm form) {
+    const auto& pattern = form == CalendarForm::Date   ? patterns().month
+                          : form == CalendarForm::Year ? patterns().year_governor
+                                                       : patterns().range_governor;
+    std::vector<CalendarFields> matches;
+    for (std::sregex_iterator it(input.begin(), input.end(), pattern), end; it != end; ++it) {
+        const auto begin = static_cast<std::size_t>(it->position());
+        const auto prefix_end = begin + it->length();
+        const auto first = skip_numeric_space(input, prefix_end);
+        if (first == prefix_end)
+            continue;
+        auto year = first;
+        if (form == CalendarForm::Date) {
+            const auto comma = scan_digits_end(input, first);
+            if (comma == first || comma - first > 2 || comma == input.size() || input[comma] != ',')
+                continue;
+            year = skip_numeric_space(input, comma + 1);
+            if (year == comma + 1)
+                continue;
+        } else if (form == CalendarForm::Range) {
+            const auto last = scan_digits_end(input, first);
+            if (last - first != 4)
+                continue;
+            const auto to = skip_numeric_space(input, last);
+            if (to == last || to + 2 > input.size() || (input[to] != 't' && input[to] != 'T') ||
+                (input[to + 1] != 'o' && input[to + 1] != 'O'))
+                continue;
+            year = skip_numeric_space(input, to + 2);
+            if (year == to + 2)
+                continue;
+        }
+        const auto finish = scan_digits_end(input, year);
+        if (finish - year == 4)
+            matches.push_back({begin, prefix_end, first, year, finish});
+    }
+    return matches;
+}
+
+bool parse_date(const std::string& input,
+                const CalendarFields& date,
+                long long& day,
+                long long& year_value) {
+    const auto month = month_number(input.substr(date.begin, date.prefix_end - date.begin));
+    const auto comma = scan_digits_end(input, date.first);
+    return try_parse_long(input.substr(date.first, comma - date.first), day) &&
+           try_parse_long(input.substr(date.year, 4), year_value) &&
+           valid_calendar_date(month, static_cast<int>(day), static_cast<int>(year_value));
+}
+
 // Approved dates and contextual years have priority over a unit match
 // starting at their last digits. Rejected calendar tails participate in
 // the same overlap resolution as measurements and mixed candidates.
@@ -155,33 +216,18 @@ collect_calendar_ranges(const MappedText& text, TypedCandidates& candidates, boo
         const auto finish = document.span_from_codepoints(0, admission.end).byte_end;
         candidates.rejected.insert({begin, finish - begin});
     };
-    for (std::sregex_iterator it(text.text.begin(), text.text.end(), patterns().date), end;
-         it != end;
-         ++it) {
+    for (const auto& date : calendar_fields(text.text, CalendarForm::Date)) {
         long long day = 0, year_value = 0;
-        const auto month = month_number((*it)[1].str());
-        const bool valid =
-            try_parse_long((*it)[2].str(), day) && try_parse_long((*it)[3].str(), year_value) &&
-            valid_calendar_date(month, static_cast<int>(day), static_cast<int>(year_value));
-        const auto begin = static_cast<std::size_t>(it->position());
-        admit(begin, begin + static_cast<std::size_t>(it->length()), valid);
+        admit(date.begin, date.end, parse_date(text.text, date, day, year_value));
     }
     // Year ranges have no approved spoken form.
-    for (std::sregex_iterator it(text.text.begin(), text.text.end(), patterns().year_range_context),
-         end;
-         it != end;
-         ++it)
-        admit(static_cast<std::size_t>(it->position(1)),
-              static_cast<std::size_t>(it->position(2) + it->length(2)),
-              false);
-    for (std::sregex_iterator it(text.text.begin(), text.text.end(), patterns().year_context), end;
-         it != end;
-         ++it) {
+    for (const auto& range : calendar_fields(text.text, CalendarForm::Range))
+        admit(range.first, range.end, false);
+    for (const auto& match : calendar_fields(text.text, CalendarForm::Year)) {
         long long year_value = 0;
-        if (try_parse_long((*it)[2].str(), year_value) && supported_year(year_value))
-            admit(static_cast<std::size_t>(it->position(2)),
-                  static_cast<std::size_t>(it->position(2) + it->length(2)),
-                  true);
+        if (try_parse_long(text.text.substr(match.year, 4), year_value) &&
+            supported_year(year_value))
+            admit(match.year, match.end, true);
     }
     return accepted;
 }
@@ -225,37 +271,30 @@ void collect_typed_rejections(const MappedText& text, TypedCandidates& candidate
 }
 
 MappedText normalize(MappedText text, WarningSink& warnings, ProtectedSpans protected_spans) {
-    if (std::regex_search(text.text, english::patterns().date)) {
-        text = replace_matches(
-            text,
-            english::patterns().date,
-            [&](const std::smatch& match, const MappedText& source) {
-                long long day = 0, year_value = 0;
-                const auto month = month_number(match[1].str());
-                if (!try_parse_long(match[2].str(), day) ||
-                    !try_parse_long(match[3].str(), year_value) ||
-                    !valid_calendar_date(
-                        month, static_cast<int>(day), static_cast<int>(year_value))) {
-                    add_warning(warnings,
-                                WarningCode::UnresolvedNumber,
-                                "Unable to parse English calendar date",
-                                source,
-                                match);
-                    return match.str();
-                }
-                return match[1].str() + " " + ordinal(day) + ", " + year(year_value);
-            });
-    }
-    if (std::regex_search(text.text, english::patterns().year_context)) {
-        text = replace_matches(text,
-                               english::patterns().year_context,
-                               [&](const std::smatch& match, const MappedText&) {
-                                   long long year_value = 0;
-                                   if (!try_parse_long(match[2].str(), year_value) ||
-                                       !supported_year(year_value))
-                                       return match.str();
-                                   return match[1].str() + " " + year(year_value);
-                               });
+    for (auto form : {CalendarForm::Date, CalendarForm::Year}) {
+        std::vector<SourceEdit> edits;
+        for (const auto& match : calendar_fields(text.text, form)) {
+            if (overlaps_preserved_range(text, match.begin, match.end))
+                continue;
+            const auto prefix = text.text.substr(match.begin, match.prefix_end - match.begin);
+            auto spoken = text.text.substr(match.begin, match.end - match.begin);
+            long long year_value = 0;
+            if (form == CalendarForm::Date) {
+                long long day = 0;
+                if (parse_date(text.text, match, day, year_value))
+                    spoken = prefix + " " + ordinal(day) + ", " + year(year_value);
+                else
+                    warnings.add(WarningCode::UnresolvedNumber,
+                                 "Unable to parse English calendar date",
+                                 text.source_range(match.begin, match.end));
+            } else if (try_parse_long(text.text.substr(match.year, 4), year_value) &&
+                       supported_year(year_value)) {
+                spoken = prefix + " " + year(year_value);
+            }
+            edits.push_back({match.begin, match.end, std::move(spoken)});
+        }
+        if (!edits.empty())
+            text = apply_source_edits(text, std::move(edits));
     }
     text = technical::protect_numeric_candidates(std::move(text), warnings, protected_spans);
     text = technical::protect(std::move(text), protected_spans);

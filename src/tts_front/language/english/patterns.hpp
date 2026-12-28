@@ -6,12 +6,10 @@
 namespace tts_front::detail::english {
 
 struct Patterns {
-    const std::regex date{
-        R"(\b(January|February|March|April|May|June|July|August|September|October|November|December)\s+([0-9]{1,2}),\s+([0-9]{4})(?![0-9]))"};
-    const std::regex year_range_context{R"(\bfrom\s+([0-9]{4})\s+to\s+([0-9]{4})(?![0-9]))",
-                                        std::regex_constants::icase};
-    const std::regex year_context{R"(\b(in|from)\s+([0-9]{4})(?![0-9]))",
-                                  std::regex_constants::icase};
+    const std::regex month{
+        R"(\b(January|February|March|April|May|June|July|August|September|October|November|December))"};
+    const std::regex range_governor{R"(\bfrom)", std::regex_constants::icase};
+    const std::regex year_governor{R"(\b(in|from))", std::regex_constants::icase};
     const std::regex ordinal_ending{R"((st|nd|rd|th)\b)"};
     const std::regex time{R"(\b(\d{1,2}):(\d{2})\b)"};
     // The formatter and mixed discovery share the spelling order. Only
