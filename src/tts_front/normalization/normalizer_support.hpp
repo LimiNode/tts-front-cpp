@@ -39,9 +39,10 @@ replace_matches(const MappedText& input, const std::regex& pattern, Formatter fo
 }
 
 template <typename Formatter>
-MappedText
-replace_numeric_matches(const MappedText& input, const std::regex& pattern, Formatter formatter) {
-    const Utf8Document document(input.text);
+MappedText replace_numeric_matches(const MappedText& input,
+                                   const Utf8Document& document,
+                                   const std::regex& pattern,
+                                   Formatter formatter) {
     if (!document.valid)
         return input;
     return replace_matches(input, pattern, [&](const std::smatch& match, const MappedText& source) {
@@ -51,6 +52,12 @@ replace_numeric_matches(const MappedText& input, const std::regex& pattern, Form
             return match.str();
         return formatter(match, source);
     });
+}
+
+template <typename Formatter>
+MappedText
+replace_numeric_matches(const MappedText& input, const std::regex& pattern, Formatter formatter) {
+    return replace_numeric_matches(input, Utf8Document(input.text), pattern, std::move(formatter));
 }
 
 void add_warning(WarningSink& warnings,

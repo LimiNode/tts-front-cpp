@@ -875,6 +875,7 @@ MappedText normalize(MappedText text, WarningSink& warnings, ProtectedSpans prot
                 return decimal(n, fraction) + " " + unit + match[4].str();
             return number_for_token(match[1].str(), n) + " " + unit + match[4].str();
         });
+    const Utf8Document governed_decimals(text.text);
     text = replace_matches(
         text,
         russian::patterns().genitive_decimal_context,
@@ -891,11 +892,10 @@ MappedText normalize(MappedText text, WarningSink& warnings, ProtectedSpans prot
             while (after < source.text.size() &&
                    (source.text[after] == ' ' || source.text[after] == '\t'))
                 ++after;
-            const Utf8Document source_document(source.text);
-            const auto after_point = codepoint_index_at_or_after(source_document, after);
+            const auto after_point = codepoint_index_at_or_after(governed_decimals, after);
             const bool noun_follows =
-                source_document.valid && after_point < source_document.points.size() &&
-                tts_front::detail::text::is_letter(source_document.points[after_point].value);
+                governed_decimals.valid && after_point < governed_decimals.points.size() &&
+                tts_front::detail::text::is_letter(governed_decimals.points[after_point].value);
             if (noun_follows) {
                 warnings.add(WarningCode::UnresolvedNumber,
                              "Unable to inflect a genitive decimal",
@@ -904,23 +904,23 @@ MappedText normalize(MappedText text, WarningSink& warnings, ProtectedSpans prot
             }
             return match[1].str() + decimal_genitive(integer, match[3].str()) + match[4].str();
         });
+    const Utf8Document decimal_document(text.text);
+    const DecimalGroupIndex decimals(decimal_document);
     text = replace_numeric_matches(
-        text, russian::patterns().decimal, [&](const std::smatch& match, const MappedText& source) {
+        text,
+        decimal_document,
+        russian::patterns().decimal,
+        [&](const std::smatch& match, const MappedText& source) {
             if (has_genitive_prefix(source, static_cast<std::size_t>(match.position())))
                 return match.str();
             const auto match_begin = static_cast<std::size_t>(match.position());
             const auto match_end = match_begin + static_cast<std::size_t>(match.length());
-            const Utf8Document source_document(source.text);
-            const auto malformed_end =
-                source_document.valid
-                    ? scan_malformed_decimal_continuation(source_document, match_end)
-                    : match_end;
+            const auto malformed_end = decimals.continuation_end(match_end);
             if (malformed_end > match_end) {
                 warnings.add(WarningCode::UnresolvedNumber,
                              "Unable to parse Russian decimal",
                              source.source_range(match_begin, malformed_end));
-                const auto continuation_end =
-                    scan_malformed_decimal_continuation(source_document, malformed_end);
+                const auto continuation_end = decimals.continuation_end(malformed_end);
                 if (continuation_end > malformed_end) {
                     warnings.preserve(source.source_range(match_begin, continuation_end));
                 }
@@ -938,15 +938,13 @@ MappedText normalize(MappedText text, WarningSink& warnings, ProtectedSpans prot
                 return match.str();
             }
             const auto prefix = integer == 0 && match[1].str().front() == '-' ? "минус " : "";
-            const auto before = source.text.substr(0, static_cast<std::size_t>(match.position()));
-            if (before.size() >= 3 && before.compare(before.size() - 3, 3, "до ") == 0)
-                return decimal_genitive(integer, match[2].str()) + match[3].str();
             return std::string(prefix) + decimal(integer, match[2].str()) + match[3].str();
         });
     normalize_bounded_nouns(text, warnings, protected_spans);
     const Utf8Document generic_document(text.text);
     text = replace_numeric_matches(
         text,
+        generic_document,
         russian::patterns().generic_number,
         [&](const std::smatch& match, const MappedText& source) {
             const auto number_begin = static_cast<std::size_t>(match.position(2));

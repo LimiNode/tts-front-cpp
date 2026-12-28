@@ -173,6 +173,7 @@ void collect_candidates(const MappedText& input,
                         const TechnicalRangeIndex& technical_index) {
     const auto& document = candidates.document;
     const auto& groups = candidates.groups;
+    const DecimalGroupIndex decimals(document);
     std::size_t technical_cursor = 0;
     std::size_t group_cursor = 0;
     for (const auto& match : rules.scan_candidates(input.text)) {
@@ -197,7 +198,7 @@ void collect_candidates(const MappedText& input,
         if (!scan_admission(document, continuation_begin, CandidateSurfaceKind::Contextual)
                  .complete())
             continue;
-        if (has_malformed_decimal_group_owner(document, begin)) {
+        if (decimals.precedes(begin)) {
             candidates.reject_mixed({begin, finish - begin}, MixedRejection::Unparsed);
             continue;
         }

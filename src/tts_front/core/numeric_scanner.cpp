@@ -345,43 +345,44 @@ bool is_numeric_surface_start(const Utf8Document& document, const std::size_t be
            (begin == 0 || !text::is_digit(document.points[begin - 1].value));
 }
 
-bool has_malformed_decimal_group_owner(const Utf8Document& document, const std::size_t begin) {
-    if (begin == 0 || begin > document.points.size())
-        return false;
-    const auto point = codepoint_index_at_or_after(document, begin);
-    for (auto cursor = point; cursor > 0; --cursor) {
-        const auto value = document.points[cursor - 1].value;
-        if (value != ',' && value != '.' && value != ':')
+DecimalGroupIndex::DecimalGroupIndex(const Utf8Document& input) : document(input) {
+    // All endpoints matching [0-9]{4,}[,.:][0-9]*[ \\t]* form a closed interval
+    // per separator. Adjacent fields may share digits, never an endpoint.
+    std::size_t digits = 0;
+    for (auto point = std::size_t{0}; point < input.points.size(); ++point) {
+        const auto value = input.points[point].value;
+        if (text::is_digit(value)) {
+            ++digits;
             continue;
-        auto integer = cursor - 1;
-        while (integer > 0 && text::is_digit(document.points[integer - 1].value))
-            --integer;
-        if (cursor - 1 - integer > 3)
-            return true;
+        }
+        if (digits > 3 && text::is_field_separator(value)) {
+            auto end = point + 1;
+            while (end < input.points.size() && text::is_digit(input.points[end].value))
+                ++end;
+            while (end < input.points.size() && text::is_horizontal_space(input.points[end].value))
+                ++end;
+            fields.push_back(
+                {input.points[point].offset + 1, input.span_from_codepoints(0, end).byte_end});
+        }
+        digits = 0;
     }
-    return false;
 }
 
-std::size_t scan_malformed_decimal_continuation(const Utf8Document& document,
-                                                const std::size_t decimal_end) {
+bool DecimalGroupIndex::precedes(const std::size_t byte_begin) const {
+    // Preserve the existing mixed eligibility window exactly. Widening the
+    // byte-offset cutoff on multibyte inputs is a separate behavior decision.
+    return byte_begin <= document.points.size() && !fields.empty() &&
+           fields.front().begin <= byte_begin;
+}
+
+std::size_t DecimalGroupIndex::continuation_end(const std::size_t decimal_end) const {
+    const auto field = std::lower_bound(
+        fields.begin(), fields.end(), decimal_end, [](const Field& range, std::size_t offset) {
+            return range.end < offset;
+        });
+    if (field == fields.end() || decimal_end < field->begin)
+        return decimal_end;
     auto point = codepoint_index_at_or_after(document, decimal_end);
-    if (point >= document.points.size())
-        return decimal_end;
-    auto probe = point;
-    while (probe > 0 && text::is_horizontal_space(document.points[probe - 1].value))
-        --probe;
-    while (probe > 0 && text::is_digit(document.points[probe - 1].value))
-        --probe;
-    if (probe == 0 ||
-        (document.points[probe - 1].value != ',' && document.points[probe - 1].value != '.' &&
-         document.points[probe - 1].value != ':'))
-        return decimal_end;
-    --probe;
-    const auto integer_end = probe;
-    while (probe > 0 && text::is_digit(document.points[probe - 1].value))
-        --probe;
-    if (integer_end - probe <= 3)
-        return decimal_end;
     while (point < document.points.size() &&
            text::is_horizontal_space(document.points[point].value))
         ++point;

@@ -10,6 +10,23 @@ namespace {
 
 using namespace tts_front::detail;
 
+bool check_decimal_fields() {
+    // Both endpoints of the first fractional field see the same overwide
+    // owner. A later short field must not borrow it, even on a reverse query.
+    const std::string input = "1234,12 345; 123,12 345; 2024,2 000/−4 001 руб.";
+    const Utf8Document document(input);
+    const DecimalGroupIndex fields(document);
+    const auto second = input.find("123,") + 7;
+    const auto last = input.find("000");
+    if (fields.precedes(4) || !fields.precedes(5) || !fields.precedes(second) ||
+        fields.continuation_end(last) != last + 3 || fields.continuation_end(second) != second ||
+        fields.continuation_end(7) != 11 || fields.continuation_end(8) != 11)
+        return false;
+    const Utf8Document adjacent("1234.5678:9 001; 2");
+    const DecimalGroupIndex nested(adjacent);
+    return nested.continuation_end(12) == 15 && nested.continuation_end(9) == 9;
+}
+
 bool check_edges() {
     const auto match = [](std::string_view input, std::string_view token) {
         const Utf8Document document(input);
@@ -86,7 +103,7 @@ bool check(const std::string& input) {
 } // namespace
 
 int main() {
-    if (!check_edges()) {
+    if (!check_edges() || !check_decimal_fields()) {
         std::cerr << "numeric match or typed prefix admission failed\n";
         return 1;
     }

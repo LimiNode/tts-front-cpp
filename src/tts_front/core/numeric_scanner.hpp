@@ -194,9 +194,22 @@ void finish_numeric_structure(const Utf8Document& document,
 // instead of reimplementing digit/sign boundary checks.
 bool is_numeric_surface_start(const Utf8Document& document, std::size_t begin);
 bool has_context_boundary(std::string_view input, std::size_t byte_begin);
-bool has_malformed_decimal_group_owner(const Utf8Document& document, std::size_t begin);
-std::size_t scan_malformed_decimal_continuation(const Utf8Document& document,
-                                                std::size_t decimal_end);
+// Track overwide decimal heads once per immutable input. Mixed recognition
+// asks whether one preceded a core; a decimal match needs the local field only.
+class DecimalGroupIndex {
+  public:
+    explicit DecimalGroupIndex(const Utf8Document& input);
+    bool precedes(std::size_t byte_begin) const;
+    std::size_t continuation_end(std::size_t byte_end) const;
+
+  private:
+    const Utf8Document& document;
+    struct Field {
+        std::size_t begin;
+        std::size_t end;
+    };
+    std::vector<Field> fields;
+};
 
 // Embedded starts belong to a word or a numeric separator. Connected
 // starts may expose malformed tails but cannot own a local rewrite.
