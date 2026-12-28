@@ -11,18 +11,10 @@ struct Patterns {
                                         std::regex_constants::icase};
     const std::regex year_context{R"(\b(in|from)\s+([0-9]{4})(?![0-9]))",
                                   std::regex_constants::icase};
-    const std::regex currency_decimal{R"(\$([0-9]+)\.([0-9]{1,}))"};
-    const std::regex currency_integer{R"(\$([0-9]+)(?![0-9]|\.[0-9]))"};
-    // Admission-only pattern for grouped currency.  Grouped values are
-    // collapsed before the currency formatter runs, so this pattern is used
-    // to protect an unsupported continuation while the source is still
-    // intact; it is not a formatting rule.
-    const std::regex currency_grouped{R"(\$[0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]+)?)"};
-    const std::regex ordinal{R"((^|[^A-Za-z0-9-])(-?[0-9]+)(st|nd|rd|th)\b)"};
+    const std::regex ordinal_ending{R"((st|nd|rd|th)\b)"};
     const std::regex time{R"(\b(\d{1,2}):(\d{2})\b)"};
-    const std::regex decimal{R"((^|[^$A-Za-z0-9])(-?\d+\.\d+))"};
-    const std::regex measurement{
-        R"((-?\d+)(?:\.([0-9]+))?\s*(kilometers|kilometres|kilometer|kilometre|km|kilogram|kilograms|kg|meters|metres|meter|m|centimeters|centimetres|centimeter|cm|millimeters|millimetres|millimeter|mm|GB|MB)([^A-Za-z0-9]|$))"};
+    const std::regex measurement_suffix{
+        R"((kilometers|kilometres|kilometer|kilometre|km|kilogram|kilograms|kg|meters|metres|meter|m|centimeters|centimetres|centimeter|cm|millimeters|millimetres|millimeter|mm|GB|MB)([^A-Za-z0-9]|$))"};
 };
 
 const Patterns& patterns();

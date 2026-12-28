@@ -40,6 +40,12 @@ std::size_t scan_digits_end(std::string_view input, std::size_t begin);
 std::size_t skip_numeric_space(std::string_view input, std::size_t begin);
 std::optional<NumericLiteral>
 next_numeric_literal(std::string_view input, std::size_t from, std::string_view separators = {});
+// A leading delimiter is consumed by these formatters but does not belong
+// to the number. The returned byte range excludes it.
+std::optional<NumericLiteral> next_delimited_literal(std::string_view input,
+                                                     std::size_t from,
+                                                     std::string_view separators,
+                                                     std::string_view excluded_delimiters);
 std::optional<SourceRange> next_generic_number(std::string_view input, std::size_t from);
 // Formatter shapes, not ownership bounds. The comma shape also accepts a
 // dotted fraction. As with other literals, the caller admits the whole span.

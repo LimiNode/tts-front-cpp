@@ -262,27 +262,38 @@ std::size_t percent_end(std::string_view input, std::size_t magnitude_end) {
     return suffix < input.size() && input[suffix] == '%' ? suffix + 1 : 0;
 }
 
-std::optional<SourceRange> next_generic_number(std::string_view input, std::size_t from) {
+std::optional<NumericLiteral> next_delimited_literal(std::string_view input,
+                                                     std::size_t from,
+                                                     std::string_view separators,
+                                                     std::string_view excluded_delimiters) {
     auto cursor = from;
-    while (const auto token = next_numeric_literal(input, cursor)) {
-        cursor = token->end;
-        if (cursor + 1 < input.size() && text::is_field_separator(input[cursor]) &&
-            text::is_digit(input[cursor + 1]))
-            continue;
-        auto begin = token->begin;
+    while (auto token = next_numeric_literal(input, cursor, separators)) {
+        cursor = token->integer_end;
+        const auto begin = token->begin;
         if (begin != 0) {
             const auto previous = static_cast<unsigned char>(input[begin - 1]);
             const bool delimiter = begin > from && !text::is_digit(previous) &&
                                    !(previous >= 'a' && previous <= 'z') &&
-                                   !(previous >= 'A' && previous <= 'Z') && previous != '_' &&
-                                   !text::is_field_separator(previous);
+                                   !(previous >= 'A' && previous <= 'Z') &&
+                                   excluded_delimiters.find(input[begin - 1]) == input.npos;
             if (!delimiter) {
-                if (input[begin] != '-')
+                if (input[begin] != '-' || excluded_delimiters.find('-') != input.npos)
                     continue;
-                ++begin; // The hyphen itself is the consumed delimiter.
+                ++token->begin; // The hyphen itself is the consumed delimiter.
             }
         }
-        return SourceRange{begin, cursor - begin};
+        return token;
+    }
+    return std::nullopt;
+}
+
+std::optional<SourceRange> next_generic_number(std::string_view input, std::size_t from) {
+    while (const auto token = next_delimited_literal(input, from, {}, "_,.:")) {
+        from = token->end;
+        if (from + 1 < input.size() && text::is_field_separator(input[from]) &&
+            text::is_digit(input[from + 1]))
+            continue;
+        return SourceRange{token->begin, from - token->begin};
     }
     return std::nullopt;
 }
