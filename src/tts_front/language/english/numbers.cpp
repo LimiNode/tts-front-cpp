@@ -34,6 +34,39 @@ std::string number_for_token(std::string_view token, long long value) {
     return number(value);
 }
 
+std::string measurement(std::string_view token,
+                        long long value,
+                        std::string_view fraction,
+                        std::string_view unit) {
+    auto spoken = number_for_token(token, value);
+    if (!fraction.empty())
+        spoken += " point " + digits(fraction);
+    const bool singular = fraction.empty() && (value == 1 || value == -1);
+    const auto name = unit == "kg" || unit.find("kilogram") == 0  ? "kilogram"
+                      : unit == "km" || unit.find("kilomet") == 0 ? "kilometer"
+                      : unit == "m" || unit == "meter" || unit == "meters" || unit == "metres"
+                          ? "meter"
+                      : unit == "cm" || unit.find("centimet") == 0 ? "centimeter"
+                      : unit == "mm" || unit.find("millimet") == 0 ? "millimeter"
+                      : unit == "MB"                               ? "megabyte"
+                                                                   : "gigabyte";
+    return spoken + " " + name + (singular ? "" : "s");
+}
+
+std::optional<std::string> dollar_amount(std::string_view token, std::string_view fraction) {
+    long long dollars = 0, cents = 0;
+    if (!try_parse_long(token, dollars) || fraction.size() > 2 ||
+        (!fraction.empty() && !try_parse_long(fraction, cents)))
+        return std::nullopt;
+    auto spoken = number_for_token(token, dollars) + (dollars == 1 ? " dollar" : " dollars");
+    if (!fraction.empty()) {
+        if (fraction.size() == 1)
+            cents *= 10;
+        spoken += " " + number(cents) + (cents == 1 ? " cent" : " cents");
+    }
+    return spoken;
+}
+
 std::string year(long long value) {
     if (value >= 1000 && value < 2000)
         return number(value / 100) + " " + (value % 100 ? number(value % 100) : "hundred");
@@ -94,7 +127,7 @@ std::string ordinal(long long value) {
     return std::to_string(value);
 }
 
-std::string digits(const std::string& value) {
+std::string digits(std::string_view value) {
     static const char* const names[] = {
         "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"};
     std::string result;

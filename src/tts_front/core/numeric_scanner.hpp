@@ -27,12 +27,13 @@ struct NumericLiteral {
         return end != integer_end;
     }
 
-    std::string integer(const std::string& input) const {
+    std::string_view integer(std::string_view input) const {
         return input.substr(begin, integer_end - begin);
     }
 
-    std::string fraction(const std::string& input) const {
-        return decimal() ? input.substr(integer_end + 1, end - integer_end - 1) : std::string();
+    std::string_view fraction(std::string_view input) const {
+        return decimal() ? input.substr(integer_end + 1, end - integer_end - 1)
+                         : std::string_view{};
     }
 };
 

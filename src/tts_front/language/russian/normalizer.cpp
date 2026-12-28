@@ -854,35 +854,7 @@ MappedText normalize(MappedText text, WarningSink& warnings, ProtectedSpans prot
                              text.source_range(token.begin, match.unit_end));
                 return match.original(text.text);
             }
-            const auto unit_source = match.unit(text.text);
-            const std::string unit =
-                !fraction.empty() &&
-                        (unit_source.find("кг") == 0 || unit_source.find("килограмм") == 0)
-                    ? "килограмма"
-                : !fraction.empty() &&
-                        (unit_source.find("км") == 0 || unit_source.find("километр") == 0)
-                    ? "километра"
-                : !fraction.empty() &&
-                        (unit_source.find("см") == 0 || unit_source.find("сантиметр") == 0)
-                    ? "сантиметра"
-                : !fraction.empty() &&
-                        (unit_source.find("мм") == 0 || unit_source.find("миллиметр") == 0)
-                    ? "миллиметра"
-                : !fraction.empty() && unit_source == "м" ? "метра"
-                : !fraction.empty() && (unit_source == "ГБ" || unit_source == "GB") ? "гигабайта"
-                : !fraction.empty() ? "мегабайта"
-                : unit_source.find("кг") == 0 || unit_source.find("килограмм") == 0
-                    ? plural_form(n, "килограмм", "килограмма", "килограммов")
-                : unit_source.find("км") == 0 || unit_source.find("километр") == 0
-                    ? plural_form(n, "километр", "километра", "километров")
-                : unit_source.find("см") == 0 || unit_source.find("сантиметр") == 0
-                    ? plural_form(n, "сантиметр", "сантиметра", "сантиметров")
-                : unit_source.find("мм") == 0 || unit_source.find("миллиметр") == 0
-                    ? plural_form(n, "миллиметр", "миллиметра", "миллиметров")
-                : unit_source == "м" ? plural_form(n, "метр", "метра", "метров")
-                : (unit_source == "ГБ" || unit_source == "GB")
-                    ? plural_form(n, "гигабайт", "гигабайта", "гигабайт")
-                    : plural_form(n, "мегабайт", "мегабайта", "мегабайт");
+            const auto unit = measurement_unit(match.unit(text.text), n, !fraction.empty());
             if (!fraction.empty())
                 return decimal(n, fraction) + " " + unit + match.delimiter(text.text);
             return number_for_token(value, n) + " " + unit + match.delimiter(text.text);

@@ -46,21 +46,13 @@ MappedText replace_dollars(const MappedText& input, WarningSink& warnings, bool 
             return;
         auto result = input.text.substr(begin, token.end - begin);
         if (scan_admission(document, document.span_from_bytes(begin, token.end)).complete()) {
-            const auto fraction = token.fraction(input.text);
-            long long dollars = 0, cents = 0;
-            if (!try_parse_long(token.integer(input.text), dollars) ||
-                (token.decimal() && (fraction.size() > 2 || !try_parse_long(fraction, cents)))) {
+            if (const auto spoken =
+                    dollar_amount(token.integer(input.text), token.fraction(input.text)))
+                result = *spoken;
+            else
                 warnings.add(WarningCode::UnresolvedNumber,
                              "Unable to parse English currency",
                              input.source_range(begin, token.end));
-            } else {
-                result = number(dollars) + (dollars == 1 ? " dollar" : " dollars");
-                if (token.decimal()) {
-                    if (fraction.size() == 1)
-                        cents *= 10;
-                    result += " " + number(cents) + (cents == 1 ? " cent" : " cents");
-                }
-            }
         }
         edits.push_back({begin, token.end, std::move(result)});
     });
@@ -298,8 +290,7 @@ MappedText normalize(MappedText text, WarningSink& warnings, ProtectedSpans prot
         }
         auto spoken = number_for_token(value, integer);
         if (token.decimal())
-            spoken += " point " + digits(text.text.substr(token.integer_end + 1,
-                                                          token.end - token.integer_end - 1));
+            spoken += " point " + digits(token.fraction(text.text));
         return spoken + " percent";
     });
     text = replace_numeric_matches(
@@ -327,28 +318,8 @@ MappedText normalize(MappedText text, WarningSink& warnings, ProtectedSpans prot
                              text.source_range(match.number.begin, match.unit_end));
                 return match.original(text.text);
             }
-            const auto fraction = match.number.fraction(text.text);
-            const auto unit = match.unit(text.text);
-            const bool singular = n == 1 || n == -1;
-            const auto unit_name = [&](bool singular_form) {
-                return unit == "kg" || unit.find("kilogram") == 0
-                           ? (singular_form ? "kilogram" : "kilograms")
-                       : unit == "km" || unit.find("kilomet") == 0
-                           ? (singular_form ? "kilometer" : "kilometers")
-                       : unit == "m" || unit == "meter" || unit == "meters" || unit == "metres"
-                           ? (singular_form ? "meter" : "meters")
-                       : unit == "cm" || unit.find("centimet") == 0
-                           ? (singular_form ? "centimeter" : "centimeters")
-                       : unit == "mm" || unit.find("millimet") == 0
-                           ? (singular_form ? "millimeter" : "millimeters")
-                       : unit == "MB" ? (singular_form ? "megabyte" : "megabytes")
-                                      : (singular_form ? "gigabyte" : "gigabytes");
-            };
-            const auto spoken_unit = unit_name(fraction.empty() && singular);
-            auto spoken = number_for_token(value, n);
-            if (!fraction.empty())
-                spoken += " point " + digits(fraction);
-            return spoken + " " + spoken_unit + match.delimiter(text.text);
+            return measurement(value, n, match.number.fraction(text.text), match.unit(text.text)) +
+                   match.delimiter(text.text);
         });
     text = replace_delimited_numbers(
         text, DelimitedForm::Decimal, [&](NumericLiteral token, std::size_t end) {

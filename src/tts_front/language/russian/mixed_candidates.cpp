@@ -12,7 +12,6 @@
 #include <algorithm>
 #include <cctype>
 #include <optional>
-#include <regex>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -21,15 +20,11 @@ namespace tts_front::detail::russian {
 namespace {
 
 MixedQuantityPattern candidate_pattern() {
-    static const std::regex units{
-        R"((?:рублей|рубля|рубль|руб\.?|километров|километра|километр|км|килограммов|килограмма|килограмм|кг|сантиметров|сантиметра|сантиметр|см|миллиметров|миллиметра|миллиметр|мм|ГБ|МБ|GB|MB|м)(?=[^А-Яа-яЁёA-Za-z0-9_]|$))"};
-    return {",", {}, units};
+    return {",", {}, patterns().mixed_suffix};
 }
 
 MixedQuantityPattern malformed_pattern() {
-    static const std::regex units{
-        R"((?:рублей|рубля|рубль|руб\.?(?![А-Яа-яЁё])|километров|километра|километр|км|килограммов|килограмма|килограмм|кг|сантиметров|сантиметра|сантиметр|см|миллиметров|миллиметра|миллиметр|мм|ГБ|МБ|GB|MB|м(?![А-Яа-яЁёA-Za-z])))"};
-    return {",", {}, units};
+    return {",", {}, patterns().malformed_suffix};
 }
 
 std::optional<std::string> format(std::string_view candidate) {
@@ -37,63 +32,22 @@ std::optional<std::string> format(std::string_view candidate) {
     if (!match)
         return std::nullopt;
     const auto& token = match->number;
-    const auto number_text =
-        std::string(candidate.substr(token.begin, token.integer_end - token.begin));
+    const auto number_text = token.integer(candidate);
+    const auto fraction = token.fraction(candidate);
     long long integer = 0;
-    if (!try_parse_long(number_text, integer))
+    if (!try_parse_long(number_text, integer) || fraction.size() > 2)
         return std::nullopt;
-    const auto fraction = token.decimal()
-                              ? std::string(candidate.substr(token.integer_end + 1,
-                                                             token.end - token.integer_end - 1))
-                              : std::string();
-    const auto unit = match->unit;
-    const auto signed_zero_prefix =
-        integer == 0 && !number_text.empty() && number_text.front() == '-' ? std::string("минус ")
-                                                                           : std::string();
-    if (!fraction.empty()) {
-        if (fraction.size() > 2)
-            return std::nullopt;
-        if (unit.find("руб") == 0 || unit == "руб.")
+    if (match->unit.find("руб") == 0) {
+        if (token.decimal())
             return monetary_decimal(number_text, integer, fraction);
-        const auto spoken_unit =
-            unit.find("кг") == 0 || unit.find("килограмм") == 0   ? "килограмма"
-            : unit.find("км") == 0 || unit.find("километр") == 0  ? "километра"
-            : unit.find("см") == 0 || unit.find("сантиметр") == 0 ? "сантиметра"
-            : unit.find("мм") == 0 || unit.find("миллиметр") == 0 ? "миллиметра"
-            : unit == "м"                                         ? "метра"
-            : unit == "ГБ" || unit == "GB"                        ? "гигабайта"
-                                                                  : "мегабайта";
-        return signed_zero_prefix + decimal(integer, fraction) + " " + spoken_unit;
-    }
-    if (unit.find("руб") == 0 || unit == "руб.")
         return number_for_token(number_text, integer) + " " +
                plural_form(integer, "рубль", "рубля", "рублей");
-    const bool kilogram = unit.find("кг") == 0 || unit.find("килограмм") == 0;
-    const bool kilometer = unit.find("км") == 0 || unit.find("километр") == 0;
-    const bool centimeter = unit.find("см") == 0 || unit.find("сантиметр") == 0;
-    const bool millimeter = unit.find("мм") == 0 || unit.find("миллиметр") == 0;
-    const char* one = kilogram                       ? "килограмм"
-                      : kilometer                    ? "километр"
-                      : centimeter                   ? "сантиметр"
-                      : millimeter                   ? "миллиметр"
-                      : unit == "м"                  ? "метр"
-                      : unit == "ГБ" || unit == "GB" ? "гигабайт"
-                                                     : "мегабайт";
-    const char* few = kilogram                       ? "килограмма"
-                      : kilometer                    ? "километра"
-                      : centimeter                   ? "сантиметра"
-                      : millimeter                   ? "миллиметра"
-                      : unit == "м"                  ? "метра"
-                      : unit == "ГБ" || unit == "GB" ? "гигабайта"
-                                                     : "мегабайта";
-    const char* many = kilogram                       ? "килограммов"
-                       : kilometer                    ? "километров"
-                       : centimeter                   ? "сантиметров"
-                       : millimeter                   ? "миллиметров"
-                       : unit == "м"                  ? "метров"
-                       : unit == "ГБ" || unit == "GB" ? "гигабайт"
-                                                      : "мегабайт";
-    return number_for_token(number_text, integer) + " " + plural_form(integer, one, few, many);
+    }
+    const auto unit = measurement_unit(match->unit, integer, token.decimal());
+    if (!token.decimal())
+        return number_for_token(number_text, integer) + " " + unit;
+    const auto prefix = integer == 0 && number_text.front() == '-' ? "минус " : "";
+    return std::string(prefix) + decimal(integer, fraction) + " " + unit;
 }
 
 std::optional<std::string> format_number(std::string_view candidate,
