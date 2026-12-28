@@ -10,6 +10,7 @@
 #include <array>
 #include <cctype>
 #include <functional>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -42,14 +43,22 @@ const TechnicalPatternCatalog& technical_pattern_catalog() {
 } // namespace
 
 MappedText protect(MappedText text, ProtectedSpans& protected_spans) {
+    std::optional<Utf8Document> decoded;
+    NumericSurfaceIndex scientific_index;
     for (const auto pattern : technical_pattern_catalog()) {
-        const Utf8Document document(text.text);
-        const auto scientific_index = build_numeric_surface_index(document);
+        const auto ranges = scan_pattern_ranges(text.text, pattern);
+        if (ranges.empty())
+            continue;
+        if (!decoded) {
+            decoded.emplace(text.text);
+            scientific_index = build_numeric_surface_index(*decoded);
+        }
+        const auto& document = *decoded;
         MappedText output;
         output.preserved_ranges = text.preserved_ranges;
         std::size_t cursor = 0;
         std::size_t run_cursor = 0;
-        for (const auto& range : scan_pattern_ranges(text.text, pattern)) {
+        for (const auto& range : ranges) {
             const auto begin = range.offset;
             const auto finish = begin + range.length;
             const auto match_point = codepoint_index_at_or_after(document, begin);
@@ -92,7 +101,10 @@ MappedText protect(MappedText text, ProtectedSpans& protected_spans) {
             output.append_generated(text, begin, finish, marker);
             cursor = finish;
         }
+        if (cursor == 0)
+            continue;
         output.append_copy_with_cursor(text, cursor, text.text.size(), run_cursor);
+        decoded.reset(); // Subsequent patterns run on the new marker text.
         text = std::move(output);
     }
     return text;
@@ -188,12 +200,13 @@ MappedText protect_numeric_candidates(MappedText text,
     // Admit grouped percentage tails attached to a technical identifier before
     // technical shielding hides the identifier itself.  Otherwise a token such
     // as `x$+1,234%` would leave `,234%` visible to the generic normalizer.
-    {
+    Utf8Document document(text.text);
+    const auto percentages = scan_pattern_ranges(text.text, Pattern::NumericPercent);
+    if (!percentages.empty()) {
         std::vector<SourceEdit> edits;
         std::size_t cursor = 0;
-        const Utf8Document document(text.text);
         const auto scientific_index = build_numeric_surface_index(document);
-        for (const auto& range : scan_pattern_ranges(text.text, Pattern::NumericPercent)) {
+        for (const auto& range : percentages) {
             const auto begin = range.offset;
             if (begin < cursor)
                 continue;
@@ -315,10 +328,12 @@ MappedText protect_numeric_candidates(MappedText text,
             add_protected_candidate(text, candidate, warnings, protected_spans, edits);
             cursor = finish;
         }
-        text = apply_source_edits(text, std::move(edits));
+        if (!edits.empty()) {
+            text = apply_source_edits(text, std::move(edits));
+            document = Utf8Document(text.text);
+        }
     }
 
-    Utf8Document document(text.text);
     if (!document.valid)
         return text;
     // Earlier admissions are opaque to both starts and extensions. Keep the
