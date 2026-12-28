@@ -12,6 +12,8 @@ bool is_digit(std::uint32_t cp);
 bool is_letter(std::uint32_t cp);
 bool is_combining_mark(std::uint32_t cp);
 bool is_word_codepoint(std::uint32_t cp);
+bool is_numeric_sign(std::uint32_t cp);
+bool is_field_separator(std::uint32_t cp);
 bool is_numeric_separator(std::uint32_t cp);
 bool is_range_connector(std::uint32_t cp);
 bool is_currency_symbol(std::uint32_t cp);

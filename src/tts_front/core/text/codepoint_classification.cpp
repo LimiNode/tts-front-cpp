@@ -30,9 +30,17 @@ bool is_word_codepoint(std::uint32_t cp) {
     return is_letter(cp) || is_digit(cp) || cp == '+' || cp == '#' || cp == '_';
 }
 
+bool is_numeric_sign(std::uint32_t cp) {
+    return cp == '+' || cp == '-' || cp == 0x2212;
+}
+
+bool is_field_separator(std::uint32_t cp) {
+    return cp == '.' || cp == ',' || cp == ':';
+}
+
 bool is_numeric_separator(std::uint32_t cp) {
-    return cp == '.' || cp == ',' || cp == ':' || cp == '%' || cp == '-' || cp == '/' ||
-           cp == '+' || cp == '=' || (cp >= 0x2010 && cp <= 0x2015) || cp == 0x2212;
+    return is_supported_numeric_separator(cp) || is_numeric_sign(cp) || cp == '/' || cp == '=' ||
+           is_range_connector(cp);
 }
 
 bool is_range_connector(std::uint32_t cp) {
@@ -49,7 +57,7 @@ bool is_numeric_connector(std::uint32_t cp) {
 }
 
 bool is_supported_numeric_separator(std::uint32_t cp) {
-    return cp == '.' || cp == ',' || cp == ':' || cp == '%';
+    return is_field_separator(cp) || cp == '%';
 }
 
 bool is_lexical_numeric_boundary(std::uint32_t cp) {
