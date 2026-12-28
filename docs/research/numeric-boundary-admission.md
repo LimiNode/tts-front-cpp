@@ -11,6 +11,9 @@ diagnostic, public-header or quality-contract change is intended.
   A partial prefixed currency match (e.g. `$1` in `$1,234`) is a fragment,
   not a new rejected amount. A connected mixed core owns its leading
   operator and must not be handed to the formatter.
+  When a typed matcher has already established its start, the continuation
+  overload accepts the first codepoint after that core. In particular a
+  governed year need not pass the standalone mixed left-delimiter test.
 * After protection, generic and grouped matches consume the **same**
   admission result. Only the exposed edges matter here: a digit between
   fields is not a standalone match (`1.2` vs `1. 2`); a matched suffix
@@ -52,7 +55,7 @@ cmake --build .build/boundary --target tts_front_public_result_probe
 c++ -std=c++17 -O2 -I.temp/ref-441/src tests/public_result_probe.cpp .build/ref-441/libtts_front.a -o .build/ref-441/replay
 python3 tools/generate_typed_ownership_probes.py .temp/boundary
 set -e
-for set in default extra owners-2352 stress boundaries structure
+for set in default extra owners-2352 stress boundaries structure calendar-fields
 do
     set --
     if [ "$set" != default ]; then
@@ -65,7 +68,7 @@ do
 done
 ```
 
-All **272,136** records matched, with no exceptions or leaked internal
+All **296,712** records matched, with no exceptions or leaked internal
 markers. No distinct unresolved-number ranges overlapped and no duplicate
 numeric diagnostics were observed. Output SHA-256 (both sides, binary LF):
 
@@ -77,6 +80,16 @@ numeric diagnostics were observed. Output SHA-256 (both sides, binary LF):
 | stress | 86,144 | `ae4a9d156f35def3bc9fd4669e8f097bd77621f562210a6d8073badc9db4159d` |
 | boundaries | 92,160 | `0f9a9f693089441a009d917491d46f8cc0abc8413f28555429e6a5339d2c7743` |
 | structure | 24,576 | `d32863de73606d63b231af2f25705e0df2d5f12e52758f065d3cd219948aedcb` |
+| calendar-fields | 24,576 | `c2788a20676cbb6172b1293406ff748d828de446f4cd5b9513b3364449fddd0c` |
+
+The added calendar stream caught 84 differences at `1dcc370` with cleanup
+disabled. In `В\v\f2024\v\fгоду` the Russian governor already consumed the
+whitespace. Rechecking the year as a standalone mixed core had rejected it.
+The fixed pass preserves both whitespace runs, reads the year in the
+locative and emits no warning, matching the baseline. Adding `/4` still
+rejects the whole numeric continuation (4:16). In contrast,
+`Тест English\v\f5kg` in SegmentCandidates must retain its independent
+mixed boundary warning (18:3), in addition to the global mixed warning.
 
 The boundary stream crosses signs, ASCII space / NBSP / NNBSP, groups,
 decimals, currencies, known suffixes, combining marks, ASCII and Cyrillic
