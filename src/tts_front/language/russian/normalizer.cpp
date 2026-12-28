@@ -20,36 +20,6 @@
 namespace tts_front::detail::russian {
 namespace {
 
-std::uint32_t previous_codepoint(const std::string_view value, const std::size_t boundary) {
-    if (boundary == 0)
-        return 0;
-    auto begin = boundary - 1;
-    while (begin > 0 && (static_cast<unsigned char>(value[begin]) & 0xc0) == 0x80)
-        --begin;
-    const auto length = utf8_sequence_length(static_cast<unsigned char>(value[begin]));
-    if (length == 0 || begin + length > boundary)
-        return 0;
-    auto codepoint = static_cast<std::uint32_t>(static_cast<unsigned char>(value[begin]) &
-                                                (length == 2   ? 0x1f
-                                                 : length == 3 ? 0x0f
-                                                 : length == 4 ? 0x07
-                                                               : 0x7f));
-    for (std::size_t offset = 1; offset < length; ++offset)
-        codepoint = (codepoint << 6) | (static_cast<unsigned char>(value[begin + offset]) & 0x3f);
-    return codepoint;
-}
-
-bool has_context_boundary(const std::string_view value, const std::size_t begin) {
-    const auto previous = previous_codepoint(value, begin);
-    return !text::is_letter(previous) && !text::is_digit(previous) && previous != '_' &&
-           !text::is_combining_mark(previous);
-}
-
-bool is_context_space(const std::uint32_t value) {
-    return value == ' ' || value == '\t' || value == '\n' || value == '\r' || value == '\v' ||
-           value == '\f' || text::is_nonbreaking_space(value);
-}
-
 bool has_contextual_prefix(const MappedText& source,
                            const std::size_t position,
                            const std::initializer_list<std::string_view> suffixes,
@@ -58,27 +28,28 @@ bool has_contextual_prefix(const MappedText& source,
     auto end = position;
     while (end > 0) {
         const auto previous = previous_codepoint(text, end);
-        if (!is_context_space(previous))
+        if (!text::is_context_space(previous.value))
             break;
-        auto begin = end - 1;
-        while (begin > 0 && (static_cast<unsigned char>(text[begin]) & 0xc0) == 0x80)
-            --begin;
-        end = begin;
+        end = previous.offset;
     }
     const auto has_suffix = [&](const std::string_view suffix) {
         auto boundary = end;
         if (ignore_case_and_stress) {
             // Match only the governor, not a whole prefix; stress stays in the source.
-            const Utf8Document expected(suffix);
             const auto lower = [](const std::uint32_t value) {
                 return value >= 0x0410 && value <= 0x042f ? value + 0x20 : value;
             };
-            for (auto point = expected.points.rbegin(); point != expected.points.rend(); ++point) {
-                while (previous_codepoint(text, boundary) == 0x0301)
-                    boundary -= 2;
-                if (lower(previous_codepoint(text, boundary)) != point->value)
+            for (auto index = suffix.size(); index > 0;) {
+                const auto expected = previous_codepoint(suffix, index);
+                auto actual = previous_codepoint(text, boundary);
+                while (actual.value == 0x0301) {
+                    boundary = actual.offset;
+                    actual = previous_codepoint(text, boundary);
+                }
+                if (lower(actual.value) != expected.value)
                     return false;
-                boundary -= point->length;
+                boundary = actual.offset;
+                index = expected.offset;
             }
         } else {
             if (end < suffix.size() ||
@@ -95,14 +66,9 @@ bool has_contextual_prefix(const MappedText& source,
                 return false;
         }
         auto previous = previous_codepoint(text, boundary);
-        while (text::is_combining_mark(previous) && boundary > 0) {
-            auto begin = boundary - 1;
-            while (begin > 0 && (static_cast<unsigned char>(text[begin]) & 0xc0) == 0x80)
-                --begin;
-            boundary = begin;
-            previous = previous_codepoint(text, boundary);
-        }
-        return !text::is_letter(previous) && !text::is_digit(previous) && previous != '_';
+        while (text::is_combining_mark(previous.value))
+            previous = previous_codepoint(text, previous.offset);
+        return !text::is_lexical_numeric_boundary(previous.value);
     };
     return std::any_of(suffixes.begin(), suffixes.end(), has_suffix);
 }

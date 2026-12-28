@@ -58,6 +58,19 @@ bool check(const std::string& input) {
 } // namespace
 
 int main() {
+    const Utf8Document sample("aё́\u00a0\u202f\U0001f600");
+    for (const auto& point : sample.points) {
+        const auto previous = previous_codepoint(sample.bytes, point.offset + point.length);
+        if (previous.offset != point.offset || previous.length != point.length ||
+            previous.value != point.value)
+            return 1;
+        for (auto byte = point.offset + 1; byte < point.offset + point.length; ++byte)
+            if (previous_codepoint(sample.bytes, byte).length != 0)
+                return 1;
+    }
+    if (!sample.valid || previous_codepoint(sample.bytes, 0).length != 0 ||
+        previous_codepoint("\xc0\x80", 2).length != 0)
+        return 1;
     constexpr std::string_view alphabet = "1ex+-.% ";
     std::size_t count = 1, cases = 0;
     for (std::size_t length = 0; length <= 5; ++length) {

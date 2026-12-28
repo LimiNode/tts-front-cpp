@@ -64,6 +64,14 @@ bool is_nonbreaking_space(const std::uint32_t cp) {
     return cp == 0x00a0 || cp == 0x202f;
 }
 
+bool is_group_space(std::uint32_t cp) {
+    return is_horizontal_space(cp) || is_nonbreaking_space(cp);
+}
+
+bool is_context_space(std::uint32_t cp) {
+    return is_group_space(cp) || (cp >= '\n' && cp <= '\r');
+}
+
 bool is_ascii_punctuation(std::uint32_t cp) {
     return cp < 0x80 && std::ispunct(static_cast<unsigned char>(cp)) != 0;
 }

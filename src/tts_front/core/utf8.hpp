@@ -14,6 +14,8 @@ struct Utf8CodePoint {
 };
 
 std::size_t utf8_sequence_length(unsigned char lead) noexcept;
+// Empty point at the start of the string or at an invalid byte boundary.
+Utf8CodePoint previous_codepoint(std::string_view text, std::size_t boundary);
 bool decode_utf8(std::string_view text, std::vector<Utf8CodePoint>& output);
 bool is_valid_utf8(std::string_view text);
 

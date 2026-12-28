@@ -22,10 +22,6 @@ using CodePoint = Utf8CodePoint;
 
 namespace {
 
-bool is_admission_space(const std::uint32_t value) {
-    return text::is_horizontal_space(value) || text::is_nonbreaking_space(value);
-}
-
 // Intermediate per-candidate structural state used while the admission phases
 // are still being separated. Boundary movement and structural facts stay
 // together so a later refactor cannot silently update one without the other.
@@ -88,8 +84,8 @@ CandidateStart classify_candidate_start(const Utf8Document& document, std::size_
             } else if (text::is_numeric_connector(continuation) && continuation != '-' &&
                        continuation != '/') {
                 start.positive_numeric = true;
-            } else if (is_admission_space(points[probe].value)) {
-                while (probe < points.size() && is_admission_space(points[probe].value))
+            } else if (text::is_group_space(points[probe].value)) {
+                while (probe < points.size() && text::is_group_space(points[probe].value))
                     ++probe;
                 // A second digit group is characteristic of a phone number;
                 // leave it to the dedicated phone scanner. A lexical unit
@@ -133,15 +129,14 @@ bool scan_structural_surface(const Utf8Document& document,
                 ++analysis.end_index;
                 continue;
             }
-            if (is_admission_space(points[analysis.end_index].value) ||
-                points[analysis.end_index].value == '\t') {
+            if (text::is_group_space(points[analysis.end_index].value)) {
                 auto probe = analysis.end_index + 1;
-                while (probe < points.size() && is_admission_space(points[probe].value))
+                while (probe < points.size() && text::is_group_space(points[probe].value))
                     ++probe;
                 if (probe < points.size() && points[probe].value == '(') {
                     auto digit_probe = probe + 1;
                     while (digit_probe < points.size() &&
-                           is_admission_space(points[digit_probe].value))
+                           text::is_group_space(points[digit_probe].value))
                         ++digit_probe;
                     if (digit_probe < points.size() && text::is_digit(points[digit_probe].value)) {
                         analysis.end_index = probe;
@@ -160,10 +155,10 @@ bool scan_structural_surface(const Utf8Document& document,
 
     while (analysis.end_index < points.size()) {
         const auto value = points[analysis.end_index].value;
-        if (is_admission_space(value) || value == '\n' || value == '\r') {
+        if (text::is_group_space(value) || value == '\n' || value == '\r') {
             auto probe = analysis.end_index + 1;
             while (probe < points.size() &&
-                   (is_admission_space(points[probe].value) || points[probe].value == '\n' ||
+                   (text::is_group_space(points[probe].value) || points[probe].value == '\n' ||
                     points[probe].value == '\r'))
                 ++probe;
             if (probe < points.size() &&
@@ -656,9 +651,9 @@ MappedText protect_numeric_candidates(MappedText text,
                 ++analysis.end_index;
         }
         if (initial_digit_count > 9 && analysis.end_index < points.size() &&
-            is_admission_space(points[analysis.end_index].value)) {
+            text::is_group_space(points[analysis.end_index].value)) {
             auto probe = analysis.end_index;
-            while (probe < points.size() && is_admission_space(points[probe].value))
+            while (probe < points.size() && text::is_group_space(points[probe].value))
                 ++probe;
             while (probe < points.size() && text::is_letter(points[probe].value))
                 ++probe;
@@ -806,7 +801,7 @@ MappedText protect_numeric_candidates(MappedText text,
             while (grouped_end < points.size()) {
                 auto probe = grouped_end;
                 while (probe < points.size() &&
-                       (is_admission_space(points[probe].value) || points[probe].value == '\n' ||
+                       (text::is_group_space(points[probe].value) || points[probe].value == '\n' ||
                         points[probe].value == '\r'))
                     ++probe;
                 const auto group_begin = probe;
@@ -885,7 +880,7 @@ MappedText protect_numeric_candidates(MappedText text,
                 return false;
             auto tail_index = analysis.end_index;
             while (tail_index < points.size() &&
-                   (is_admission_space(points[tail_index].value) ||
+                   (text::is_group_space(points[tail_index].value) ||
                     points[tail_index].value == '\n' || points[tail_index].value == '\r'))
                 ++tail_index;
             if (tail_index == points.size())
