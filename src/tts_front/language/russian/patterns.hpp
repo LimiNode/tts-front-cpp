@@ -31,7 +31,6 @@ struct Patterns {
     // units and percent/currency tails from that policy.
     const std::regex genitive_context{R"(([Пп]осле|[Ии]з)(\s+)(-?\d+(?:[.,]\d+)?))"};
     const std::regex genitive_decimal_context{R"((до\s+)(-?\d+),([0-9]+)([^0-9]|$))"};
-    const std::regex generic_number{R"((^|[^A-Za-z0-9_,.:])(-?\d+)(?![0-9]*[.,:][0-9]))"};
     const std::regex abbreviation_td{R"((^|[^A-Za-zА-Яа-яЁё])т\.д\.)"};
     const std::regex abbreviation_tp{R"((^|[^A-Za-zА-Яа-яЁё])т\.п\.)"};
 };

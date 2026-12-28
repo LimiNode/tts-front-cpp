@@ -341,16 +341,11 @@ MappedText normalize(MappedText text, WarningSink& warnings, ProtectedSpans prot
             return match[1].str() + number_for_token(value.substr(0, dot), integer) + " point " +
                    digits(value.substr(dot + 1));
         });
-    text = replace_numeric_matches(
-        text,
-        english::patterns().generic_number,
-        [&](const std::smatch& match, const MappedText& source) {
-            const auto number_begin = static_cast<std::size_t>(match.position(2));
-            const auto number_end = number_begin + static_cast<std::size_t>(match.length(2));
-            return match[1].str() +
-                   number_or_original(
-                       match[2].str(), warnings, source.source_range(number_begin, number_end));
-        });
+    text = replace_generic_numbers(text, [&](const Utf8Document&, SourceRange token) {
+        return number_or_original(text.text.substr(token.offset, token.length),
+                                  warnings,
+                                  text.source_range(token.offset, token.offset + token.length));
+    });
     return technical::restore(std::move(text), protected_spans);
 }
 

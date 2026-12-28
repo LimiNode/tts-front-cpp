@@ -941,25 +941,16 @@ MappedText normalize(MappedText text, WarningSink& warnings, ProtectedSpans prot
             return std::string(prefix) + decimal(integer, match[2].str()) + match[3].str();
         });
     normalize_bounded_nouns(text, warnings, protected_spans);
-    const Utf8Document generic_document(text.text);
-    text = replace_numeric_matches(
-        text,
-        generic_document,
-        russian::patterns().generic_number,
-        [&](const std::smatch& match, const MappedText& source) {
-            const auto number_begin = static_cast<std::size_t>(match.position(2));
-            const auto number_end = number_begin + static_cast<std::size_t>(match.length(2));
-            long long parsed = 0;
-            if (has_genitive_prefix(source, number_begin) &&
-                try_parse_long(match[2].str(), parsed) &&
-                (genitive_requires_noun_gender(parsed) ||
-                 unsupported_genitive_end(generic_document, number_begin) > number_begin)) {
-                return match[1].str() + match[2].str();
-            }
-            return match[1].str() +
-                   number_or_original(
-                       match[2].str(), warnings, source.source_range(number_begin, number_end));
-        });
+    text = replace_generic_numbers(text, [&](const Utf8Document& document, SourceRange token) {
+        const auto number = text.text.substr(token.offset, token.length);
+        long long parsed = 0;
+        if (has_genitive_prefix(text, token.offset) && try_parse_long(number, parsed) &&
+            (genitive_requires_noun_gender(parsed) ||
+             unsupported_genitive_end(document, token.offset) > token.offset))
+            return number;
+        return number_or_original(
+            number, warnings, text.source_range(token.offset, token.offset + token.length));
+    });
     text = replace_matches(
         std::move(text),
         russian::patterns().abbreviation_td,

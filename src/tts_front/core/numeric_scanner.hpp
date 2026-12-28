@@ -15,6 +15,25 @@ NumericSurfaceIndex build_numeric_surface_index(const Utf8Document& document);
 // Reads only an optional sign and contiguous digits, without walking a tail.
 NumericSurface scan_numeric_prefix(const Utf8Document& document, std::size_t begin);
 
+// Lossless byte fields for language matchers. A digit run has one possible
+// suffix, so a failed match resumes at integer_end (the fractional digits may
+// start their own match). Admission of a matched span remains separate.
+struct NumericLiteral {
+    std::size_t begin;
+    std::size_t integer_end;
+    std::size_t end;
+
+    bool decimal() const {
+        return end != integer_end;
+    }
+};
+
+std::size_t scan_digits_end(std::string_view input, std::size_t begin);
+std::size_t skip_numeric_space(std::string_view input, std::size_t begin);
+std::optional<NumericLiteral>
+next_numeric_literal(std::string_view input, std::size_t from, std::string_view separators = {});
+std::optional<SourceRange> next_generic_number(std::string_view input, std::size_t from);
+
 // One immutable document and surface kind per pass. The candidate and
 // language-core admission grammars must not share their final tail outcomes.
 struct NumericScanCursor {

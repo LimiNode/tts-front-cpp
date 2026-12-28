@@ -27,7 +27,6 @@ struct Patterns {
     const std::regex decimal{R"((^|[^$A-Za-z0-9])(-?\d+\.\d+))"};
     const std::regex measurement{
         R"((-?\d+)(?:\.([0-9]+))?\s*(kilometers|kilometres|kilometer|kilometre|km|kilogram|kilograms|kg|meters|metres|meter|m|centimeters|centimetres|centimeter|cm|millimeters|millimetres|millimeter|mm|GB|MB)([^A-Za-z0-9]|$))"};
-    const std::regex generic_number{R"((^|[^A-Za-z0-9_,.:])(-?\d+)(?![0-9]*[.,:][0-9]))"};
 };
 
 const Patterns& patterns();

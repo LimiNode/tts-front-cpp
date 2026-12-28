@@ -181,6 +181,60 @@ void NumericScanCursor::check(const Utf8Document& document, const CandidateSurfa
     surface_kind = kind;
 }
 
+std::size_t scan_digits_end(std::string_view input, std::size_t begin) {
+    while (begin < input.size() && text::is_digit(input[begin]))
+        ++begin;
+    return begin;
+}
+
+std::size_t skip_numeric_space(std::string_view input, std::size_t begin) {
+    while (begin < input.size() &&
+           (input[begin] == ' ' || (input[begin] >= '\t' && input[begin] <= '\r')))
+        ++begin;
+    return begin;
+}
+
+std::optional<NumericLiteral>
+next_numeric_literal(std::string_view input, std::size_t from, std::string_view separators) {
+    auto digits = from;
+    while (digits < input.size() && !text::is_digit(input[digits]))
+        ++digits;
+    if (digits >= input.size())
+        return std::nullopt;
+    const auto integer_end = scan_digits_end(input, digits);
+    auto end = integer_end;
+    if (end + 1 < input.size() && separators.find(input[end]) != separators.npos &&
+        text::is_digit(input[end + 1]))
+        end = scan_digits_end(input, end + 1);
+    const auto begin = digits > from && input[digits - 1] == '-' ? digits - 1 : digits;
+    return NumericLiteral{begin, integer_end, end};
+}
+
+std::optional<SourceRange> next_generic_number(std::string_view input, std::size_t from) {
+    auto cursor = from;
+    while (const auto token = next_numeric_literal(input, cursor)) {
+        cursor = token->end;
+        if (cursor + 1 < input.size() && text::is_field_separator(input[cursor]) &&
+            text::is_digit(input[cursor + 1]))
+            continue;
+        auto begin = token->begin;
+        if (begin != 0) {
+            const auto previous = static_cast<unsigned char>(input[begin - 1]);
+            const bool delimiter = begin > from && !text::is_digit(previous) &&
+                                   !(previous >= 'a' && previous <= 'z') &&
+                                   !(previous >= 'A' && previous <= 'Z') && previous != '_' &&
+                                   !text::is_field_separator(previous);
+            if (!delimiter) {
+                if (input[begin] != '-')
+                    continue;
+                ++begin; // The hyphen itself is the consumed delimiter.
+            }
+        }
+        return SourceRange{begin, cursor - begin};
+    }
+    return std::nullopt;
+}
+
 NumericSurface scan_numeric_prefix(const Utf8Document& document, std::size_t begin) {
     NumericSurface surface;
     surface.digits_begin = begin;

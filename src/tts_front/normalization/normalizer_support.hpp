@@ -60,6 +60,29 @@ replace_numeric_matches(const MappedText& input, const std::regex& pattern, Form
     return replace_numeric_matches(input, Utf8Document(input.text), pattern, std::move(formatter));
 }
 
+template <typename Formatter>
+MappedText replace_generic_numbers(const MappedText& input, Formatter format) {
+    const Utf8Document document(input.text);
+    if (!document.valid)
+        return input;
+    std::vector<SourceEdit> edits;
+    std::size_t cursor = 0;
+    while (const auto token = next_generic_number(document.bytes, cursor)) {
+        const auto begin = token->offset;
+        const auto match = begin == 0 ? 0 : begin - 1;
+        cursor = begin + token->length;
+        if (overlaps_preserved_range(input, match, cursor))
+            continue;
+        // The delimiter belongs to the source mapping, not the warning.
+        const auto admission = scan_admission(document, document.span_from_bytes(match, cursor));
+        auto replacement = admission.complete()
+                               ? input.text.substr(match, begin - match) + format(document, *token)
+                               : input.text.substr(match, cursor - match);
+        edits.push_back({match, cursor, std::move(replacement)});
+    }
+    return apply_source_edits(input, std::move(edits));
+}
+
 void add_warning(WarningSink& warnings,
                  WarningCode code,
                  std::string message,
