@@ -4503,6 +4503,7 @@ int main() {
         const std::array<std::string, 4> admission_modes = {"ru", "auto", "segment", "en"};
         std::size_t admission_executions = 0;
         std::size_t admission_deltas = 0;
+        std::size_t literal_corrections = 0;
         for (const auto& test : noun_admission_gold::cases) {
             for (std::size_t mode = 0; mode < admission_modes.size(); ++mode) {
                 auto options = options_for_mode(admission_modes[mode]);
@@ -4510,13 +4511,19 @@ int main() {
                     options.language = Language::English;
                 const auto& expected = noun_admission_gold::readings[test.expected[mode]];
                 const auto& baseline = noun_admission_gold::readings[test.baseline[mode]];
+                const auto* literal = test.preserve_source[mode] ? test.input : expected.text;
+                if (test.preserve_source[mode]) {
+                    CHECK(std::string(expected.text) != test.input);
+                    CHECK(!expected.diagnostics.empty());
+                    ++literal_corrections;
+                }
                 const auto result = frontend.process(test.input, options);
-                if (result.normalized_text != expected.text)
+                if (result.normalized_text != literal)
                     std::cerr << "Noun admission: " << test.input << " / " << admission_modes[mode]
                               << '\n';
                 CHECK(result.original_text == test.input);
-                CHECK(result.normalized_text == expected.text);
-                CHECK(result.pronunciation_text == expected.text);
+                CHECK(result.normalized_text == literal);
+                CHECK(result.pronunciation_text == literal);
                 CHECK(result.warnings.size() == expected.diagnostics.size());
                 CHECK(baseline.diagnostics.size() == expected.diagnostics.size());
                 for (std::size_t warning = 0; warning < expected.diagnostics.size(); ++warning) {
@@ -4535,6 +4542,7 @@ int main() {
         }
         CHECK(admission_executions == (156 + 264 + 24) * 4);
         CHECK(admission_deltas == 65);
+        CHECK(literal_corrections == 12 + 22);
 
         struct AdmissionRegression {
             const char* input;

@@ -505,8 +505,7 @@ bool is_numeric_surface_start(const Utf8Document& document, const std::size_t be
 }
 
 DecimalGroupIndex::DecimalGroupIndex(const Utf8Document& input) : document(input) {
-    // All endpoints matching [0-9]{4,}[,.:][0-9]*[ \\t]* form a closed interval
-    // per separator. Adjacent fields may share digits, never an endpoint.
+    // A separator without an attached digit is punctuation, not a fractional field.
     std::size_t digits = 0;
     for (auto point = std::size_t{0}; point < input.points.size(); ++point) {
         const auto value = input.points[point].value;
@@ -514,44 +513,52 @@ DecimalGroupIndex::DecimalGroupIndex(const Utf8Document& input) : document(input
             ++digits;
             continue;
         }
-        if (digits > 3 && text::is_field_separator(value)) {
+        if (digits && text::is_field_separator(value)) {
             auto end = point + 1;
             while (end < input.points.size() && text::is_digit(input.points[end].value))
                 ++end;
-            while (end < input.points.size() && text::is_horizontal_space(input.points[end].value))
-                ++end;
-            fields.push_back(
-                {input.points[point].offset + 1, input.span_from_codepoints(0, end).byte_end});
+            const auto width = end - point - 1;
+            if (width && (digits > 3 || width > 3)) {
+                while (end < input.points.size() && text::is_group_space(input.points[end].value))
+                    ++end;
+                fields.push_back(
+                    {input.points[point + 1].offset, input.span_from_codepoints(0, end).byte_end});
+            }
         }
         digits = 0;
     }
 }
 
-bool DecimalGroupIndex::precedes(const std::size_t byte_begin) const {
-    // Preserve the existing mixed eligibility window exactly. Widening the
-    // byte-offset cutoff on multibyte inputs is a separate behavior decision.
-    return byte_begin <= document.points.size() && !fields.empty() &&
-           fields.front().begin <= byte_begin;
+bool DecimalGroupIndex::contains(const std::size_t byte_offset) const {
+    const auto field = std::lower_bound(
+        fields.begin(), fields.end(), byte_offset, [](const Field& range, std::size_t offset) {
+            return range.end < offset;
+        });
+    return field != fields.end() && field->begin <= byte_offset;
+}
+
+std::optional<SourceRange> DecimalGroupIndex::compound(const NumericLiteral& decimal) const {
+    if (!decimal.decimal())
+        return std::nullopt;
+    const auto end = continuation_end(decimal.end);
+    if (end == decimal.end)
+        return std::nullopt;
+    // Recognition only accepts an ASCII minus. A refusal owns any attached
+    // sign and currency prefix, even when they cannot be pronounced.
+    auto point = codepoint_index_at_or_after(document, decimal.begin);
+    if (point && text::is_digit(document.points[point].value) &&
+        text::is_numeric_sign(document.points[point - 1].value))
+        --point;
+    const auto begin = document.points[scan_currency_prefix_begin(document, point)].offset;
+    return SourceRange{begin, end - begin};
 }
 
 std::size_t DecimalGroupIndex::continuation_end(const std::size_t decimal_end) const {
-    const auto field = std::lower_bound(
-        fields.begin(), fields.end(), decimal_end, [](const Field& range, std::size_t offset) {
-            return range.end < offset;
-        });
-    if (field == fields.end() || decimal_end < field->begin)
+    if (!contains(decimal_end))
         return decimal_end;
     auto point = codepoint_index_at_or_after(document, decimal_end);
-    while (point < document.points.size() &&
-           text::is_horizontal_space(document.points[point].value))
+    while (point < document.points.size() && text::is_group_space(document.points[point].value))
         ++point;
-    if (point < document.points.size() &&
-        (document.points[point].value == ',' || document.points[point].value == ';')) {
-        ++point;
-        while (point < document.points.size() &&
-               text::is_horizontal_space(document.points[point].value))
-            ++point;
-    }
     if (point < document.points.size() && text::is_numeric_sign(document.points[point].value))
         ++point;
     const auto digits_begin = point;
@@ -559,11 +566,9 @@ std::size_t DecimalGroupIndex::continuation_end(const std::size_t decimal_end) c
         ++point;
     if (point == digits_begin)
         return decimal_end;
-    while (point < document.points.size() &&
-           text::is_horizontal_space(document.points[point].value)) {
+    while (point < document.points.size() && text::is_group_space(document.points[point].value)) {
         auto next = point;
-        while (next < document.points.size() &&
-               text::is_horizontal_space(document.points[next].value))
+        while (next < document.points.size() && text::is_group_space(document.points[next].value))
             ++next;
         const auto group_begin = next;
         while (next < document.points.size() && text::is_digit(document.points[next].value))
@@ -1005,7 +1010,7 @@ std::size_t scan_grouped_range_tail(const Utf8Document& document,
                                     const std::size_t limit) {
     const auto& points = document.points;
     auto connector = group_end;
-    while (connector < limit && text::is_horizontal_space(points[connector].value))
+    while (connector < limit && text::is_group_space(points[connector].value))
         ++connector;
     if (connector == limit)
         return group_end;
@@ -1013,7 +1018,7 @@ std::size_t scan_grouped_range_tail(const Utf8Document& document,
     if (value != '-' && !text::is_range_connector(value))
         return group_end;
     auto next = connector + 1;
-    while (next < limit && text::is_horizontal_space(points[next].value))
+    while (next < limit && text::is_group_space(points[next].value))
         ++next;
     // A minus attached only to the number on its right can be that
     // number's own sign, rather than a range connector.
@@ -1094,7 +1099,7 @@ std::optional<NumericSurfaceRange> scan_signed_colon_grouped_remainder(
     const Utf8Document& document, const CandidateSurface& candidate, const std::size_t owned_end) {
     const auto& points = document.points;
     if (owned_end == 0 || owned_end >= points.size() ||
-        !text::is_horizontal_space(points[owned_end].value) ||
+        !text::is_group_space(points[owned_end].value) ||
         !text::is_digit(points[owned_end - 1].value))
         return std::nullopt;
     const auto& numeric = candidate.numeric;
@@ -1106,7 +1111,7 @@ std::optional<NumericSurfaceRange> scan_signed_colon_grouped_remainder(
         // reinterpret a decimal, a clock field or a slash-tail as a head.
         while (head > candidate.begin && text::is_digit(points[head - 1].value))
             --head;
-        while (head > candidate.begin && text::is_horizontal_space(points[head - 1].value))
+        while (head > candidate.begin && text::is_group_space(points[head - 1].value))
             --head;
         if (head == candidate.begin ||
             (points[head - 1].value != '-' && !text::is_range_connector(points[head - 1].value)))
@@ -1116,7 +1121,7 @@ std::optional<NumericSurfaceRange> scan_signed_colon_grouped_remainder(
     if (grouped == owned_end)
         return std::nullopt;
     auto begin = owned_end;
-    while (text::is_horizontal_space(points[begin].value))
+    while (text::is_group_space(points[begin].value))
         ++begin;
     const auto lexical = scan_lexical_suffix(document, grouped);
     auto core_end = grouped;
@@ -1292,7 +1297,7 @@ AdmissionResult scan_admission_impl(const Utf8Document& document,
             for (;;) {
                 auto grouped_begin = end;
                 while (grouped_begin < document.points.size() &&
-                       text::is_horizontal_space(document.points[grouped_begin].value))
+                       text::is_group_space(document.points[grouped_begin].value))
                     ++grouped_begin;
                 if (grouped_begin == end)
                     break;

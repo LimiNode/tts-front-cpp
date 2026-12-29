@@ -99,6 +99,44 @@ def mixed_field_inputs():
          ' руб...x', '_id'))]
 
 
+def local_ownership_neighbors():
+    yield from ('Тариф 1234,2; 4', 'Тариф 1234,2; 4 kg', 'после 1-2 kg',
+                '1%January 2, 2024', 'Курс 2024. Вес 2 kg. И всё.',
+                'January 2, 2024 100 km/h', 'Видеокарта RTX 4090 256 mm',
+                'Тест CUDA 12 100 mm', '1234,2 000 кѓ',
+                '1e- 2 до', 'во 1500 книгу / +01см,', '2 книги#4 и +2 книги',
+                '2 002 задачи#4', 'после 2GB', 'Размер 3×4; 2 кг.',
+                'после 2 000 руб.; 4', 'Цена 2 000 –\u00a03 000 ₽; 4',
+                'Курс 2024. Вес 2 kg.\nПлан 3050. Вес 1 kg.',
+                'Цена:-2\u202f000; 4', 'OpenAI:−2 задачи', 'Срок 2024. 2 kg.',
+                '2,5 руб. https://example.com/1234,2/000', '24×7. 24×7.')
+    gaps = (' ', '\t', '\u00a0', '\u202f', ' \u00a0', '\u202f ', ' \u202f', '\u00a0\t')
+    tails = ('', ' кг', ' кѓ', ' кѓ слово', ' кгx', ' кгя', ' kg',
+             ' kǵ', ' kǵ word', ' kgx', ' kgя', ' kg.', ' kg/4',
+             ' kg /4', ' руб.', ' ₽', ' ₽/4', ' ₽ / 4', '; 4', '. 4',
+             '\n4', ' мм; 4', ' кѓ; 4', ' mm; 4 kg', ' — 3{gap}000 ₽; 4')
+    for sign, gap in product(('', '+', '-', '−'), gaps):
+        numbers = ('2', f'2{gap}000', f'1234,2{gap}000', f'1234{gap}567')
+        for core, tail in product(numbers, tails):
+            for prefix in ('Цена: ', 'после '):
+                yield prefix + sign + core + tail.format(gap=gap)
+        for label in ('Цена:', 'Тариф №2,', 'January 2, 2024,', 'Видеокарта RTX 4090 ', 'Price:'):
+            yield f'{label}{sign}2{gap}000; 4'
+            yield f'{label}{sign}1234,2{gap}000/−4 001 руб.'
+        for dash in ('-', '–', '—', '−'):
+            yield f'Цена {sign}2 000 {dash}{gap}3 000 ₽; 4'
+        for cur in ('$', '₽', '€'):
+            for pref in sorted({sign + cur, cur + sign}):
+                yield f'Цена {pref}1234,2{gap}000 кѓ; 4'
+                yield f'Price {pref}1,234.502; 4'
+    for field, gap, tail in product(
+            ('2024.', '2024,', '2024:', '2024,2 000;', '11.12.2024;', '12:30;',
+             'HTTP/2.', '2024. Курс 2024.'),
+            (' ', '\n', '   ', '\t'),
+            ('', ' И всё.', ' Abc.', '\nПотом 4.', ' Затем ещё одно независимое предложение.')):
+        yield f'Курс {field}{gap}Вес 2 kg.{tail}'
+
+
 if __name__ == '__main__':
     dest = Path(sys.argv[1])
     dest.mkdir(parents=True, exist_ok=True)
@@ -109,7 +147,9 @@ if __name__ == '__main__':
                                     ('boundaries', boundary_inputs(), 11520),
                                     ('structure', structural_inputs(), 3072),
                                     ('numeric-paths', numeric_path_inputs(), 2772),
-                                    ('mixed-fields', mixed_field_inputs(), 6144)):
+                                    ('mixed-fields', mixed_field_inputs(), 6144),
+                                    ('neighbors', list(dict.fromkeys(local_ownership_neighbors())),
+                                     5873)):
         assert len(inputs) == len(set(inputs)) == expected
         data = b''.join(text.encode().hex().encode() + b'\n' for text in inputs)
         path = dest / (label + '.hex')

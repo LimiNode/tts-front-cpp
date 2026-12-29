@@ -75,11 +75,14 @@ bool scan_structural_surface(const Utf8Document& document,
     while (analysis.end_index < points.size()) {
         const auto value = points[analysis.end_index].value;
         if (text::is_group_space(value) || value == '\n' || value == '\r') {
+            bool nonbreaking = text::is_nonbreaking_space(value);
             auto probe = analysis.end_index + 1;
             while (probe < points.size() &&
                    (text::is_group_space(points[probe].value) || points[probe].value == '\n' ||
-                    points[probe].value == '\r'))
+                    points[probe].value == '\r')) {
+                nonbreaking = nonbreaking || text::is_nonbreaking_space(points[probe].value);
                 ++probe;
+            }
             if (probe < points.size() &&
                 (points[probe].value == '%' || text::is_range_connector(points[probe].value))) {
                 analysis.end_index = probe;
@@ -95,7 +98,6 @@ bool scan_structural_surface(const Utf8Document& document,
                 while (group_end < points.size() && text::is_digit(points[group_end].value))
                     ++group_end;
                 const auto group_size = group_end - probe;
-                const bool nonbreaking = text::is_nonbreaking_space(value);
                 const bool short_following_group =
                     analysis.grouped_seen && group_size < 3 &&
                     (group_end == points.size() ||
@@ -141,6 +143,13 @@ bool scan_structural_surface(const Utf8Document& document,
             }
             break;
         }
+        // A dimension ends before the next clause; other embedded fields
+        // (e.g. a slash-delimited date tail) retain their connector grammar.
+        if (value == ';' && analysis.begin >= 2 && points[analysis.begin - 1].value == 0x00d7 &&
+            text::is_digit(points[analysis.begin - 2].value) &&
+            analysis.end_index + 1 < points.size() &&
+            text::is_context_space(points[analysis.end_index + 1].value))
+            break;
         if (value == ')' && parenthesized_prefix)
             break;
         if (value == '[' || value == ']')

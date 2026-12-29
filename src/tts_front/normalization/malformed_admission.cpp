@@ -148,7 +148,7 @@ std::vector<SourceEdit> numeric_candidate_edits(const MappedText& text,
                             signed_colon_ranges->insert(
                                 {suffix.byte_begin, suffix.byte_end - suffix.byte_begin});
                         warnings.add(WarningCode::UnresolvedNumber,
-                                     "Unsupported numeric-like candidate preserved verbatim",
+                                     unsupported_numeric_message,
                                      text.source_range(suffix.byte_begin, suffix.byte_end));
                         index = tail->end;
                     }
@@ -242,7 +242,7 @@ std::vector<SourceEdit> numeric_candidate_edits(const MappedText& text,
                 ++tail_index;
             if (tail_index == points.size())
                 return false;
-            return text::is_letter(points[tail_index].value);
+            return protected_spans.word_at(text, points[tail_index]);
         }();
         const bool supported_dotted_date =
             candidate_validity.state == CandidateValidityState::Supported &&

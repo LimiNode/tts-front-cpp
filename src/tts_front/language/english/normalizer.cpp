@@ -205,22 +205,26 @@ collect_calendar_ranges(const MappedText& text, TypedCandidates& candidates, boo
         const auto point = codepoint_index_at_or_after(document, end);
         const auto admission = scan_admission(document, point, CandidateSurfaceKind::Date);
         if (!admit_calendar && admission.extended())
-            return;
+            return false;
         // Even a rejected calendar core has a known syntactic boundary.
         // A following independent triple cannot make its year a group head.
         candidates.grouping_barriers.insert(core);
         if (!admit_calendar)
-            return;
+            return false;
         if (valid && admission.complete() && !candidates.rejected.overlaps(core)) {
             accepted.insert(core);
-            return;
+            return true;
         }
         const auto finish = document.span_from_codepoints(0, admission.end).byte_end;
         candidates.rejected.insert({begin, finish - begin});
+        return false;
     };
     for (const auto& date : calendar_fields(text.text, CalendarForm::Date)) {
         long long day = 0, year_value = 0;
-        admit(date.begin, date.end, parse_date(text.text, date, day, year_value));
+        if (admit(date.begin, date.end, parse_date(text.text, date, day, year_value)))
+            candidates.contextual_readings.push_back(
+                {date.begin,
+                 {date.prefix_end, date.end, " " + ordinal(day) + ", " + year(year_value)}});
     }
     // Year ranges have no approved spoken form.
     for (const auto& range : calendar_fields(text.text, CalendarForm::Range))
@@ -228,8 +232,9 @@ collect_calendar_ranges(const MappedText& text, TypedCandidates& candidates, boo
     for (const auto& match : calendar_fields(text.text, CalendarForm::Year)) {
         long long year_value = 0;
         if (try_parse_long(text.text.substr(match.year, 4), year_value) &&
-            supported_year(year_value))
-            admit(match.year, match.end, true);
+            supported_year(year_value) && admit(match.year, match.end, true))
+            candidates.contextual_readings.push_back(
+                {match.begin, {match.prefix_end, match.end, " " + year(year_value)}});
     }
     return accepted;
 }
@@ -267,43 +272,28 @@ void collect_typed_rejections(const MappedText& text, TypedCandidates& candidate
         // Grouped values collapse before formatting but are still visible
         // during admission. The whole surface may outlive its short prefix.
         const auto grouped = grouped_literal_end(text.text, token.begin, DigitGrouping::Comma);
-        if (grouped)
+        if (grouped) {
             protect(token.begin - 1, grouped, CandidateSurfaceKind::Currency);
+            const auto literal = compact_group(
+                document.bytes.substr(token.begin, grouped - token.begin), DigitGrouping::Comma);
+            const auto amount = *next_numeric_literal(literal, 0, ".");
+            if (!dollar_amount(amount.integer(literal), amount.fraction(literal)))
+                candidates.reject_local({token.begin - 1, grouped - token.begin + 1},
+                                        "Unable to parse English currency");
+        }
     });
 }
 
 MappedText normalize(MappedText text, WarningSink& warnings, ProtectedSpans protected_spans) {
-    for (auto form : {CalendarForm::Date, CalendarForm::Year}) {
-        std::vector<SourceEdit> edits;
-        for (const auto& match : calendar_fields(text.text, form)) {
-            if (overlaps_preserved_range(text, match.begin, match.end))
-                continue;
-            const auto prefix = text.text.substr(match.begin, match.prefix_end - match.begin);
-            auto spoken = text.text.substr(match.begin, match.end - match.begin);
-            long long year_value = 0;
-            if (form == CalendarForm::Date) {
-                long long day = 0;
-                if (parse_date(text.text, match, day, year_value))
-                    spoken = prefix + " " + ordinal(day) + ", " + year(year_value);
-                else
-                    warnings.add(WarningCode::UnresolvedNumber,
-                                 "Unable to parse English calendar date",
-                                 text.source_range(match.begin, match.end));
-            } else if (try_parse_long(text.text.substr(match.year, 4), year_value) &&
-                       supported_year(year_value)) {
-                spoken = prefix + " " + year(year_value);
-            }
-            edits.push_back({match.begin, match.end, std::move(spoken)});
-        }
-        if (!edits.empty())
-            text = apply_source_edits(text, std::move(edits));
-    }
     text = technical::protect_numeric_candidates(std::move(text), warnings, protected_spans);
     text = technical::protect(std::move(text), protected_spans);
     text = protect_malformed_numeric_candidates(
         std::move(text), warnings, protected_spans, admission_rules());
-    text = collapse_grouped_numbers(text, DigitGrouping::Comma);
-    text = collapse_grouped_numbers(text, DigitGrouping::Space);
+    for (const auto grouping : {DigitGrouping::Comma, DigitGrouping::Space}) {
+        auto edits = grouped_number_edits(text, Utf8Document(text.text), grouping);
+        if (!edits.empty())
+            text = apply_source_edits(text, std::move(edits));
+    }
     // Keep diagnostic order: decimal dollars precede integer dollars.
     text = replace_dollars(text, warnings, true);
     text = replace_dollars(text, warnings, false);

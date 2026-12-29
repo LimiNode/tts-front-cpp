@@ -1,7 +1,6 @@
 #pragma once
 
 #include "tts_front/core/candidate_types.hpp"
-#include "tts_front/core/normalization_support.hpp"
 #include "tts_front/core/numeric_scanner.hpp"
 #include "tts_front/normalization/admission.hpp"
 
@@ -46,9 +45,5 @@ std::vector<SourceRange> scan_admission_currencies(const Utf8Document& document)
 
 std::size_t scan_admission_measurement_at(const Utf8Document& document, std::size_t point);
 std::size_t scan_admission_currency_at(const Utf8Document& document, std::size_t point);
-
-MappedText protect_combining_suffix_candidates(MappedText text,
-                                               WarningSink& warnings,
-                                               ProtectedSpans& protected_spans);
 
 } // namespace tts_front::detail::russian

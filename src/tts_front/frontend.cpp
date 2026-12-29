@@ -216,6 +216,8 @@ TextFrontendResult TextFrontend::process(std::string_view input,
             if (segmented)
                 detail::collect_mixed_replacements(
                     text, candidates, dominant, foreign, language, has_latin, *technical_index);
+            if (russian)
+                detail::russian::collect_compound_rejections(text, candidates);
             candidates.apply(text, warning_sink, protected_spans);
         }
         if (language == Language::Russian)
