@@ -505,8 +505,7 @@ bool is_numeric_surface_start(const Utf8Document& document, const std::size_t be
 }
 
 DecimalGroupIndex::DecimalGroupIndex(const Utf8Document& input) : document(input) {
-    // All endpoints matching [0-9]{4,}[,.:][0-9]*[ \\t]* form a closed interval
-    // per separator. Adjacent fields may share digits, never an endpoint.
+    // A separator without an attached digit is punctuation, not a fractional field.
     std::size_t digits = 0;
     for (auto point = std::size_t{0}; point < input.points.size(); ++point) {
         const auto value = input.points[point].value;
@@ -514,32 +513,33 @@ DecimalGroupIndex::DecimalGroupIndex(const Utf8Document& input) : document(input
             ++digits;
             continue;
         }
-        if (digits > 3 && text::is_field_separator(value)) {
+        if (digits && text::is_field_separator(value)) {
             auto end = point + 1;
             while (end < input.points.size() && text::is_digit(input.points[end].value))
                 ++end;
-            while (end < input.points.size() && text::is_horizontal_space(input.points[end].value))
-                ++end;
-            fields.push_back(
-                {input.points[point].offset + 1, input.span_from_codepoints(0, end).byte_end});
+            const auto width = end - point - 1;
+            if (width && (digits > 3 || width > 3)) {
+                while (end < input.points.size() &&
+                       text::is_horizontal_space(input.points[end].value))
+                    ++end;
+                fields.push_back(
+                    {input.points[point + 1].offset, input.span_from_codepoints(0, end).byte_end});
+            }
         }
         digits = 0;
     }
 }
 
-bool DecimalGroupIndex::precedes(const std::size_t byte_begin) const {
-    // Preserve the existing mixed eligibility window exactly. Widening the
-    // byte-offset cutoff on multibyte inputs is a separate behavior decision.
-    return byte_begin <= document.points.size() && !fields.empty() &&
-           fields.front().begin <= byte_begin;
+bool DecimalGroupIndex::contains(const std::size_t byte_offset) const {
+    const auto field = std::lower_bound(
+        fields.begin(), fields.end(), byte_offset, [](const Field& range, std::size_t offset) {
+            return range.end < offset;
+        });
+    return field != fields.end() && field->begin <= byte_offset;
 }
 
 std::size_t DecimalGroupIndex::continuation_end(const std::size_t decimal_end) const {
-    const auto field = std::lower_bound(
-        fields.begin(), fields.end(), decimal_end, [](const Field& range, std::size_t offset) {
-            return range.end < offset;
-        });
-    if (field == fields.end() || decimal_end < field->begin)
+    if (!contains(decimal_end))
         return decimal_end;
     auto point = codepoint_index_at_or_after(document, decimal_end);
     while (point < document.points.size() &&

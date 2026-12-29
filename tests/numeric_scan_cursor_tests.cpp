@@ -33,9 +33,18 @@ bool check_decimal_fields() {
     const DecimalGroupIndex fields(document);
     const auto second = input.find("123,") + 7;
     const auto last = input.find("000");
-    if (fields.precedes(4) || !fields.precedes(5) || !fields.precedes(second) ||
+    if (fields.contains(4) || !fields.contains(5) || !fields.contains(8) ||
+        fields.contains(second) || !fields.contains(last) ||
         fields.continuation_end(last) != last + 3 || fields.continuation_end(second) != second ||
         fields.continuation_end(7) != 11 || fields.continuation_end(8) != 11)
+        return false;
+    const Utf8Document sentence("Склад 2024. 2 kg. И ещё 1234,2 000");
+    const DecimalGroupIndex local(sentence);
+    if (local.contains(sentence.bytes.find("2 kg")) || !local.contains(sentence.bytes.find("000")))
+        return false;
+    const Utf8Document fractional("345,1234 567; 2 kg");
+    const DecimalGroupIndex wide(fractional);
+    if (!wide.contains(9) || wide.contains(14))
         return false;
     const Utf8Document adjacent("1234.5678:9 001; 2");
     const DecimalGroupIndex nested(adjacent);

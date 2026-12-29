@@ -198,7 +198,7 @@ void collect_candidates(const MappedText& input,
         if (!scan_admission(document, continuation_begin, CandidateSurfaceKind::Contextual)
                  .complete())
             continue;
-        if (decimals.precedes(begin)) {
+        if (decimals.contains(begin)) {
             candidates.reject_mixed({begin, finish - begin}, MixedRejection::Unparsed);
             continue;
         }

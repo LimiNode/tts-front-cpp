@@ -245,12 +245,11 @@ void finish_numeric_structure(const Utf8Document& document,
 // instead of reimplementing digit/sign boundary checks.
 bool is_numeric_surface_start(const Utf8Document& document, std::size_t begin);
 bool has_context_boundary(std::string_view input, std::size_t byte_begin);
-// Track overwide decimal heads once per immutable input. Mixed recognition
-// asks whether one preceded a core; a decimal match needs the local field only.
+// Both mixed recognition and decimal formatting query the same local byte interval.
 class DecimalGroupIndex {
   public:
     explicit DecimalGroupIndex(const Utf8Document& input);
-    bool precedes(std::size_t byte_begin) const;
+    bool contains(std::size_t byte_offset) const;
     std::size_t continuation_end(std::size_t byte_end) const;
 
   private:

@@ -79,6 +79,24 @@ struct Check {
     }
 };
 
+bool independent_decimal_fields(const Check& check) {
+    const bool en = check.mode == Mode::En;
+    const bool segment = check.mode == Mode::Segment;
+    const std::string year = en ? "two thousand twenty four" : "две тысячи двадцать четыре";
+    const auto weight = en || segment ? "two kilograms" : "два kg";
+    for (const auto& subject : {std::string("Склад "), std::string("Курс ")}) {
+        const auto label = subject == "Склад " ? ". " : ". Вес ";
+        for (const auto* tail : {"", ".", ". И всё.", ". Следующее предложение."}) {
+            if (!check(subject + "2024" + label + "2 kg" + tail,
+                       subject + year + label + weight + tail,
+                       {},
+                       segment || check.mode == Mode::Auto))
+                return false;
+        }
+    }
+    return true;
+}
+
 bool nonbreaking_groups(const Check& check) {
     const auto message = check.mode == Mode::Segment ? mixed : generic;
     for (const auto* space : {"\u00a0", "\u202f"}) {
@@ -743,6 +761,7 @@ int main() {
     bool ok = true;
     for (const auto mode : {Mode::Ru, Mode::En, Mode::Auto, Mode::Segment}) {
         const Check check{mode, {}};
+        ok = independent_decimal_fields(check) && ok;
         if (!nonbreaking_groups(check) || !order(check) || !money(check) || !intersections(check) ||
             !calendar_and_technical_neighbors(check))
             return 1;
