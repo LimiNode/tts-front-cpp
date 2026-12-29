@@ -67,9 +67,8 @@ void add_protected_candidate(const MappedText& text,
         return;
     if (!edits.empty() && begin < edits.back().end)
         return;
-    warnings.add(WarningCode::UnresolvedNumber,
-                 "Unsupported numeric-like candidate preserved verbatim",
-                 text.source_range(begin, end));
+    warnings.add(
+        WarningCode::UnresolvedNumber, unsupported_numeric_message, text.source_range(begin, end));
     const auto marker = protected_spans.add(text.text, text.text.substr(begin, end - begin));
     edits.push_back({begin, end, marker});
 }
@@ -99,6 +98,23 @@ std::string ProtectedSpans::add(std::string_view input, std::string value) {
     } while (reserved.count(marker) != 0);
     spans.push_back({marker, std::move(value)});
     return marker;
+}
+
+SourceEdit ProtectedSpans::protect_reading(const MappedText& input, SourceEdit edit) {
+    if (!edit.replacement.empty()) {
+        const auto first =
+            utf8_sequence_length(static_cast<unsigned char>(edit.replacement.front()));
+        if (text::is_letter(previous_codepoint(edit.replacement, first).value))
+            word_starts.insert(input.source_range(edit.begin, edit.end).offset);
+    }
+    edit.replacement = add(input.text, std::move(edit.replacement));
+    return edit;
+}
+
+bool ProtectedSpans::word_at(const MappedText& input, Utf8CodePoint point) const {
+    return text::is_letter(point.value) ||
+           (point.value == 0x01 && !word_starts.empty() &&
+            word_starts.count(input.source_range(point.offset, point.offset + 1).offset));
 }
 
 bool overlaps_preserved_range(const MappedText& text, std::size_t begin, std::size_t end) {

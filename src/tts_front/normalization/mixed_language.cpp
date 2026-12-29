@@ -167,13 +167,69 @@ void collect_local_number_candidates(const MappedText& input,
     }
 }
 
+// Reconcile both sides of a grouped surface. A typed rejection that
+// intersects it owns the whole group. Otherwise defer competing partial
+// edits to the structural pass, which owns the suffix and diagnostic.
+void reconcile_mixed_groups(TypedCandidates& candidates, const TechnicalRangeIndex& technical) {
+    auto& edits = candidates.replacements;
+    if (edits.empty() && candidates.rejected.begin() == candidates.rejected.end())
+        return;
+    const auto& document = candidates.document;
+    NumericScanCursor numeric(document);
+    AdmissionCursor contextual(document);
+    std::vector<SourceRange> groups;
+    std::size_t technical_cursor = 0;
+    for (std::size_t start = 0; start < document.points.size();) {
+        const auto begin = document.points[start].offset;
+        if (!is_numeric_surface_start(document, start) ||
+            candidates.grouping_barriers.overlaps({begin, 1})) {
+            ++start;
+            continue;
+        }
+        const auto surface = scan_numeric_structure(document, start, numeric, contextual);
+        if (!surface) {
+            ++start;
+            continue;
+        }
+        start = surface->end_index;
+        if (!surface->grouped_seen && !surface->phone)
+            continue;
+        const auto span = document.span_from_codepoints(surface->prefix_begin, start);
+        const SourceRange range{span.byte_begin, span.byte_end - span.byte_begin};
+        if (candidates.grouping_barriers.overlaps(range))
+            continue;
+        // Recover an exposed head only. An already claimed head cannot
+        // bridge two independent typed owners via a structural lookahead.
+        if (surface->grouped_seen && !candidates.rejected.overlaps({begin, 1}) &&
+            candidates.rejected.overlaps(range))
+            candidates.rejected.insert(range);
+        // A lexical identifier (e.g. #12) may be a reachable continuation,
+        // but cannot itself head an independent grouped reading.
+        if (overlaps(technical.ranges, begin, begin + 1, technical_cursor))
+            continue;
+        if (surface->phone || surface->malformed_compound || surface->nonbreaking_grouped ||
+            surface->malformed_grouped)
+            groups.push_back(range);
+    }
+    std::size_t cursor = 0;
+    edits.erase(std::remove_if(edits.begin(),
+                               edits.end(),
+                               [&](const SourceEdit& edit) {
+                                   if (!overlaps(groups, edit.begin, edit.end, cursor))
+                                       return false;
+                                   const auto& group = groups[cursor];
+                                   return group.offset < edit.begin ||
+                                          edit.end < group.offset + group.length;
+                               }),
+                edits.end());
+}
+
 void collect_candidates(const MappedText& input,
                         TypedCandidates& candidates,
                         const MixedLanguageRules& rules,
                         const TechnicalRangeIndex& technical_index) {
     const auto& document = candidates.document;
     const auto& groups = candidates.groups;
-    const DecimalGroupIndex decimals(document);
     std::size_t technical_cursor = 0;
     std::size_t group_cursor = 0;
     for (const auto& match : rules.scan_candidates(input.text)) {
@@ -198,7 +254,7 @@ void collect_candidates(const MappedText& input,
         if (!scan_admission(document, continuation_begin, CandidateSurfaceKind::Contextual)
                  .complete())
             continue;
-        if (decimals.contains(begin)) {
+        if (candidates.decimals.contains(begin)) {
             candidates.reject_mixed({begin, finish - begin}, MixedRejection::Unparsed);
             continue;
         }
@@ -413,6 +469,10 @@ void collect_mixed_replacements(const MappedText& text,
         collect_local_number_candidates(
             text, dominant, foreign, dominant_language, technical_index, candidates);
     collect_candidates(text, candidates, foreign, technical_index);
+    std::sort(candidates.replacements.begin(),
+              candidates.replacements.end(),
+              [](const SourceEdit& a, const SourceEdit& b) { return a.begin < b.begin; });
+    reconcile_mixed_groups(candidates, technical_index);
 }
 
 } // namespace tts_front::detail

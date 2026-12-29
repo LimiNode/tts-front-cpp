@@ -251,6 +251,7 @@ class DecimalGroupIndex {
     explicit DecimalGroupIndex(const Utf8Document& input);
     bool contains(std::size_t byte_offset) const;
     std::size_t continuation_end(std::size_t byte_end) const;
+    std::optional<SourceRange> compound(const NumericLiteral& decimal) const;
 
   private:
     const Utf8Document& document;

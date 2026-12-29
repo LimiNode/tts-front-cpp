@@ -3,12 +3,24 @@
 #include "tts_front/core/utf8_document.hpp"
 #include "tts_front/normalization.hpp"
 
+#include <algorithm>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
 namespace tts_front::detail {
+
+namespace {
+// Non-overlapping source edits are sorted by both begin and end. Include
+// a proposal starting before this field if its right edge is still inside.
+auto first_edit(const std::vector<SourceEdit>& edits, std::size_t begin) {
+    return std::upper_bound(
+        edits.begin(), edits.end(), begin, [](std::size_t offset, const SourceEdit& edit) {
+            return offset < edit.end;
+        });
+}
+} // namespace
 
 TypedCandidates::TypedCandidates(Utf8Document input, SourceRangeIndex prior)
     : document(std::move(input)), signed_colon_ranges(std::move(prior)) {}
@@ -33,11 +45,33 @@ void TypedCandidates::reject_mixed(SourceRange range, MixedRejection reason) {
     rejected.insert(range);
 }
 
+void TypedCandidates::reject_marked(SourceRange range) {
+    if (rejected.overlaps(range) || signed_colon_ranges.overlaps(range))
+        return;
+    marked.insert(range);
+    rejected.insert(range);
+}
+
+void TypedCandidates::reject_local(SourceRange range, const char* message) {
+    if (signed_colon_ranges.overlaps(range))
+        return;
+    if (!rejected.overlaps(range)) {
+        const auto edit = first_edit(replacements, range.offset);
+        if (edit != replacements.end() && edit->begin == range.offset &&
+            edit->end >= range.offset + range.length)
+            return;
+        local_reasons.emplace(range.offset, message);
+    }
+    rejected.insert(range);
+}
+
 void TypedCandidates::apply(MappedText& text,
                             WarningSink& warnings,
                             ProtectedSpans& protected_spans) {
     rejected.extend_overlaps(groups);
     std::vector<SourceEdit> edits;
+    std::vector<SourceRange> marked_sources;
+    std::vector<std::pair<SourceRange, const char*>> local;
     for (const auto& range : rejected) {
         const auto end = range.offset + range.length;
         if (overlaps_preserved_range(text, range.offset, end))
@@ -57,17 +91,43 @@ void TypedCandidates::apply(MappedText& text,
                 WarningCode::UnresolvedNumber, message, text.source_range(range.offset, end));
             continue;
         }
-        const auto span = document.span_from_bytes(range.offset, end);
-        add_protected_candidate(text,
-                                NumericCandidate{span, NumericCandidateKind::Numeric, true},
-                                warnings,
-                                protected_spans,
-                                edits);
+        const auto reason = local_reasons.find(range.offset);
+        if (reason != local_reasons.end()) {
+            local.emplace_back(text.source_range(range.offset, end), reason->second);
+            continue;
+        }
+        const auto source = text.source_range(range.offset, end);
+        if (marked.overlaps(range))
+            marked_sources.push_back(source);
+        else
+            warnings.add(WarningCode::UnresolvedNumber, unsupported_numeric_message, source);
+        edits.push_back(
+            {range.offset,
+             end,
+             protected_spans.add(text.text, text.text.substr(range.offset, range.length))});
+    }
+    // Keep language diagnostics after typed diagnostics, but reserve all
+    // their source bytes before accepting any edit.
+    for (const auto& source : marked_sources)
+        warnings.add(WarningCode::UnresolvedNumber, unsupported_numeric_message, source);
+    for (const auto& entry : local)
+        warnings.add(WarningCode::UnresolvedNumber, entry.second, entry.first);
+    const auto accept = [&](SourceEdit& replacement) {
+        if (!rejected.overlaps({replacement.begin, replacement.end - replacement.begin}) &&
+            !overlaps_preserved_range(text, replacement.begin, replacement.end)) {
+            edits.push_back(protected_spans.protect_reading(text, std::move(replacement)));
+        }
+    };
+    for (auto& reading : contextual_readings) {
+        const auto mixed = first_edit(replacements, reading.anchor);
+        const SourceRange context{reading.anchor, reading.edit.end - reading.anchor};
+        if ((mixed == replacements.end() || mixed->begin >= reading.edit.end) &&
+            !rejected.overlaps(context) &&
+            !overlaps_preserved_range(text, reading.anchor, reading.edit.end))
+            accept(reading.edit);
     }
     for (auto& replacement : replacements)
-        if (!rejected.overlaps({replacement.begin, replacement.end - replacement.begin}) &&
-            !overlaps_preserved_range(text, replacement.begin, replacement.end))
-            edits.push_back(std::move(replacement));
+        accept(replacement);
     if (!edits.empty())
         text = apply_source_edits(text, std::move(edits));
 }

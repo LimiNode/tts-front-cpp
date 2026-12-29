@@ -97,6 +97,109 @@ bool independent_decimal_fields(const Check& check) {
     return true;
 }
 
+bool rejected_compounds(const Check& check) {
+    const bool automatic = check.mode == Mode::Auto || check.mode == Mode::Segment;
+    const auto count = check.mode == Mode::En ? "zero" : "ноль";
+    const auto weight =
+        check.mode == Mode::En || check.mode == Mode::Segment ? "two kilograms." : "два kg.";
+    for (const auto* gap : {" ", "\u00a0", "\u202f"}) {
+        const auto label = std::string("Order #12") + gap;
+        if (!check(label + "000 шт.; 2 kg.",
+                   label + count + " шт.; " + weight,
+                   {},
+                   automatic,
+                   std::string("Order #12 ") + count + " шт.; " + weight))
+            return false;
+    }
+    if (!check(
+            "Цена $1 234USD сегодня.", "Цена $1 234USD сегодня.", {{9, 9, generic}}, automatic) ||
+        !check("Сумма 4 000..2 000 mm; 4",
+               check.mode == Mode::En ? "Сумма 4 000..2 000 mm; four"
+                                      : "Сумма 4 000..2 000 mm; четыре",
+               {{11, 12, generic}},
+               automatic))
+        return false;
+    if (check.mode == Mode::En)
+        return check("1%January 2, 2024",
+                     "1%January second, two thousand twenty four",
+                     {{0, 9, generic}}) &&
+               check("1%in 2024", "1%in two thousand twenty four", {{0, 4, generic}}) &&
+               check("in 2001.January 2, 2024",
+                     "in 2001.January two, two thousand twenty four",
+                     {{3, 12, generic}}) &&
+               check("$1,234.502", "$1,234.502", {{0, 10, "Unable to parse English currency"}}) &&
+               check("$1,234.50", "one thousand two hundred thirty four dollars fifty cents", {});
+    constexpr auto inflection = "Unable to inflect a compound numeric surface";
+    constexpr auto continuation = "Unable to inflect a protected noun continuation";
+    const bool segment = check.mode == Mode::Segment;
+    const std::vector<Diagnostic> ordered =
+        segment ? std::vector<Diagnostic>{{0, 13, mixed}, {15, 8, mixed}}
+                : std::vector<Diagnostic>{{15, 8, generic}, {0, 13, generic}};
+    if (!check("после 2 000-2 kg",
+               "после 2 000-2 kg",
+               {{11, segment ? 10U : 7U, segment ? mixed : generic}},
+               automatic) ||
+        !check("после 2 000%2 kg",
+               "после 2 000%2 kg",
+               {{11, segment ? 10U : 7U, segment ? mixed : generic}},
+               automatic) ||
+        !check("2 001руб́; 2 кгх", "2 001руб́; 2 кгх", ordered) ||
+        !check("2 001руб́; 4", "2 001руб́; четыре", {{0, 13, segment ? mixed : generic}}) ||
+        !check("2 002 задачи#4", "2 002 задачи#4", {{0, 20, continuation}}) ||
+        !check("во 1500 книгу / +01см,",
+               "во 1500 книгу / +01см,",
+               {{5, 25, segment ? mixed : generic}}) ||
+        !check("2 000 года2", "2 000 года2", {{0, 15, continuation}}) ||
+        !check("12 000 книгу", "12 000 книгу", {{0, 17, generic}}) ||
+        !check("12 000 книг", "двенадцать тысяч книг", {}))
+        return false;
+    if (segment && !check("OpenAI +1 002 задачи", "OpenAI +1 002 задачи", {{7, 6, generic}}, true))
+        return false;
+    if (!check(
+            "после 2 000200 kg", "после 2 000200 kg", {{11, 8, generic}}, check.mode != Mode::Ru) ||
+        !check("после 2 2 kg",
+               segment ? "после двух two kilograms" : "после двух два kg",
+               {},
+               check.mode != Mode::Ru) ||
+        !check("после 2 000x", "после 2 000x", {{11, 6, generic}}, check.mode != Mode::Ru) ||
+        !check("после 2 000я", "после 2 000я", {{11, 7, generic}}) ||
+        !check("после 2 000́ слово", "после 2 000́ слово", {{11, 7, generic}}) ||
+        !check("после 2 000,5 кг", "после 2 000,5 кг", {{11, 7, generic}}) ||
+        !check("после 0 123", "после ста двадцати трёх", {}) ||
+        !check("после 2 000 руб.", "после 2 000 руб.", {{11, 13, inflection}}) ||
+        !check("из 2 000; 4", "из 2 000; четыре", {{5, 5, "Unable to inflect compound genitive"}}))
+        return false;
+    for (const auto* sep : {". ", "; "}) {
+        const auto size = std::string("Размер 3×4") + sep;
+        if (!check(size + "2 кг.",
+                   size + "два килограмма.",
+                   {{13, 4, segment ? mixed : continuation}},
+                   check.mode != Mode::Ru))
+            return false;
+    }
+    for (const auto* sign : {"", "+", "-", "−", "$", "$−"}) {
+        const auto marked = std::string(sign) + "1234,2 000 кѓ";
+        const std::vector<Diagnostic> one = {{0, marked.size(), segment ? mixed : generic}};
+        if (!check(marked, marked, one) ||
+            !check(marked + " слово; 4", marked + " слово; четыре", one))
+            return false;
+    }
+    if (!check("-$1234,2 000 кѓ", "-$1234,2 000 кѓ", {{0, 19, segment ? boundary : generic}}))
+        return false;
+    return !segment ||
+           (check("до 1,2 2 kg",
+                  "до 1,2 two kilograms",
+                  {{5, 3, "Unable to inflect a genitive decimal"}},
+                  true) &&
+            check("тест 1January 2, 2024",
+                  "тест oneJanuary two, two thousand twenty four",
+                  {},
+                  true) &&
+            check("после 2GB", "после two gigabytes", {}, true) &&
+            check("после 1-2 kg", "после 1-2 kg", {{11, 6, mixed}}, true) &&
+            check("Цена: 1234,2 000 mm", "Цена: 1234,2 000 mm", {{10, 13, mixed}}, true));
+}
+
 bool nonbreaking_groups(const Check& check) {
     const auto message = check.mode == Mode::Segment ? mixed : generic;
     for (const auto* space : {"\u00a0", "\u202f"}) {
@@ -808,6 +911,7 @@ int main() {
         const Check check{mode, {}};
         ok = independent_decimal_fields(check) && ok;
         ok = group_separators(check) && ok;
+        ok = rejected_compounds(check) && ok;
         if (!nonbreaking_groups(check) || !order(check) || !money(check) || !intersections(check) ||
             !calendar_and_technical_neighbors(check))
             return 1;

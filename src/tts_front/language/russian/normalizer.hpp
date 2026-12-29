@@ -20,6 +20,8 @@ void collect_typed_rejections(const MappedText& text,
                               WarningSink& warnings,
                               const std::vector<SourceRange>& technical_ranges);
 
+void collect_compound_rejections(const MappedText& text, TypedCandidates& candidates);
+
 MappedText normalize(MappedText text, WarningSink& warnings, ProtectedSpans protected_spans);
 
 } // namespace tts_front::detail::russian

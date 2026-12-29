@@ -61,6 +61,8 @@ MappedText protect(MappedText text, ProtectedSpans& protected_spans) {
         for (const auto& range : ranges) {
             const auto begin = range.offset;
             const auto finish = begin + range.length;
+            if (pattern == Pattern::Identifier && overlaps_preserved_range(text, begin, finish))
+                continue;
             const auto match_point = codepoint_index_at_or_after(document, begin);
             const auto match_end_point = codepoint_index_at_or_after(document, finish);
             const auto value = text.text.substr(begin, range.length);

@@ -1,4 +1,3 @@
-#include "tts_front/core/edit_script.hpp"
 #include "tts_front/core/numeric_scanner.hpp"
 #include "tts_front/core/text/codepoint_classification.hpp"
 #include "tts_front/core/utf8_document.hpp"
@@ -197,44 +196,6 @@ std::optional<SourceRange> scan_combining_suffix(const Utf8Document& document,
         return std::nullopt;
     const auto span = document.span_from_codepoints(surface.begin, end);
     return SourceRange{span.byte_begin, span.byte_end - span.byte_begin};
-}
-
-MappedText protect_combining_suffix_candidates(MappedText text,
-                                               WarningSink& warnings,
-                                               ProtectedSpans& protected_spans) {
-    const Utf8Document document(text.text);
-    if (!document.valid)
-        return text;
-
-    std::vector<SourceEdit> edits;
-    NumericScanCursor cursor(document);
-    for (std::size_t point = 0; point < document.points.size(); ++point) {
-        if (!is_numeric_surface_start(document, point))
-            continue;
-
-        const auto candidate =
-            scan_candidate_surface(document, point, CandidateSurfaceKind::Contextual, &cursor);
-        const auto range = scan_combining_suffix(document, candidate, true, &cursor);
-        if (!range)
-            continue;
-
-        const auto candidate_range = *range;
-        if (overlaps_preserved_range(
-                text, candidate_range.offset, candidate_range.offset + candidate_range.length))
-            continue;
-
-        const auto span = document.span_from_bytes(candidate_range.offset,
-                                                   candidate_range.offset + candidate_range.length);
-        add_protected_candidate(
-            text,
-            NumericCandidate{span, NumericCandidateKind::Grouped, true, false, false},
-            warnings,
-            protected_spans,
-            edits);
-        point =
-            codepoint_index_at_or_after(document, candidate_range.offset + candidate_range.length);
-    }
-    return apply_source_edits(text, std::move(edits));
 }
 
 GenitiveSurfaceAdmission classify_genitive_surface(const Utf8Document& document,

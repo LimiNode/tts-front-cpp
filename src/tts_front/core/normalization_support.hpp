@@ -6,6 +6,7 @@
 #include "tts_front/core/mapped_text.hpp"
 #include "tts_front/core/source_range_index.hpp"
 #include "tts_front/core/source_span.hpp"
+#include "tts_front/core/utf8.hpp"
 
 #include <string>
 #include <string_view>
@@ -54,6 +55,10 @@ struct ProtectedSpan {
 class ProtectedSpans {
   public:
     std::string add(std::string_view input, std::string value);
+    // A rendered number is opaque to another numeric pass but still has
+    // a lexical left edge for lookahead from an independent candidate.
+    SourceEdit protect_reading(const MappedText& input, SourceEdit edit);
+    bool word_at(const MappedText& input, Utf8CodePoint point) const;
     const std::vector<ProtectedSpan>& entries() const {
         return spans;
     }
@@ -61,8 +66,12 @@ class ProtectedSpans {
   private:
     std::vector<ProtectedSpan> spans;
     std::unordered_set<std::string> reserved;
+    std::unordered_set<std::size_t> word_starts;
     std::size_t next = 0;
 };
+
+inline constexpr auto unsupported_numeric_message =
+    "Unsupported numeric-like candidate preserved verbatim";
 
 void add_protected_candidate(const MappedText& text,
                              const NumericCandidate& candidate,

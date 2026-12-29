@@ -537,18 +537,28 @@ bool DecimalGroupIndex::contains(const std::size_t byte_offset) const {
     return field != fields.end() && field->begin <= byte_offset;
 }
 
+std::optional<SourceRange> DecimalGroupIndex::compound(const NumericLiteral& decimal) const {
+    if (!decimal.decimal())
+        return std::nullopt;
+    const auto end = continuation_end(decimal.end);
+    if (end == decimal.end)
+        return std::nullopt;
+    // Recognition only accepts an ASCII minus. A refusal owns any attached
+    // sign and currency prefix, even when they cannot be pronounced.
+    auto point = codepoint_index_at_or_after(document, decimal.begin);
+    if (point && text::is_digit(document.points[point].value) &&
+        text::is_numeric_sign(document.points[point - 1].value))
+        --point;
+    const auto begin = document.points[scan_currency_prefix_begin(document, point)].offset;
+    return SourceRange{begin, end - begin};
+}
+
 std::size_t DecimalGroupIndex::continuation_end(const std::size_t decimal_end) const {
     if (!contains(decimal_end))
         return decimal_end;
     auto point = codepoint_index_at_or_after(document, decimal_end);
     while (point < document.points.size() && text::is_group_space(document.points[point].value))
         ++point;
-    if (point < document.points.size() &&
-        (document.points[point].value == ',' || document.points[point].value == ';')) {
-        ++point;
-        while (point < document.points.size() && text::is_group_space(document.points[point].value))
-            ++point;
-    }
     if (point < document.points.size() && text::is_numeric_sign(document.points[point].value))
         ++point;
     const auto digits_begin = point;

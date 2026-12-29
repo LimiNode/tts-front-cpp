@@ -7,10 +7,23 @@
 
 namespace tts_front::detail {
 
-MappedText collapse_grouped_numbers(const MappedText& input, DigitGrouping grouping) {
-    const Utf8Document document(input.text);
+std::string compact_group(std::string_view input, DigitGrouping grouping) {
+    std::string number(input);
+    number.erase(std::remove_if(number.begin(),
+                                number.end(),
+                                [grouping](unsigned char c) {
+                                    return grouping == DigitGrouping::Space ? std::isspace(c) != 0
+                                                                            : c == ',';
+                                }),
+                 number.end());
+    return number;
+}
+
+std::vector<SourceEdit> grouped_number_edits(const MappedText& input,
+                                             const Utf8Document& document,
+                                             DigitGrouping grouping) {
     if (!document.valid)
-        return input;
+        return {};
     std::vector<SourceEdit> edits;
     std::size_t cursor = 0;
     while (const auto token = next_grouped_literal(input.text, cursor, grouping)) {
@@ -23,18 +36,10 @@ MappedText collapse_grouped_numbers(const MappedText& input, DigitGrouping group
         if (overlaps_preserved_range(input, protected_begin, cursor) ||
             !scan_admission(document, document.span_from_bytes(match, cursor)).complete())
             continue;
-        auto number = input.text.substr(begin, token->length);
-        number.erase(std::remove_if(number.begin(),
-                                    number.end(),
-                                    [grouping](unsigned char c) {
-                                        return grouping == DigitGrouping::Space
-                                                   ? std::isspace(c) != 0
-                                                   : c == ',';
-                                    }),
-                     number.end());
-        edits.push_back({begin, cursor, std::move(number)});
+        const auto group = document.bytes.substr(begin, token->length);
+        edits.push_back({begin, cursor, compact_group(group, grouping)});
     }
-    return apply_source_edits(input, std::move(edits));
+    return edits;
 }
 
 } // namespace tts_front::detail

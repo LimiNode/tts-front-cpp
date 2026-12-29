@@ -151,25 +151,13 @@ std::vector<GovernedNumber> governed_numbers(const std::string& input,
     return matches;
 }
 
-MappedText protect_unsupported_genitive_candidates(MappedText text, WarningSink& warnings) {
-    MatchDocument pass(text);
-    for (const auto& match : governed_numbers(text.text, patterns().genitive_governor, ".,")) {
-        const auto number_begin = match.number.begin;
-        if (!has_genitive_prefix(text, number_begin))
-            continue;
-        const auto unsupported_end = unsupported_genitive_end(pass.get(), number_begin);
-        if (unsupported_end > number_begin &&
-            !overlaps_preserved_range(text, number_begin, unsupported_end))
-            warnings.add(WarningCode::UnresolvedNumber,
-                         "Unable to inflect a compound numeric surface",
-                         text.source_range(number_begin, unsupported_end));
-    }
-    return text;
-}
-
 bool genitive_requires_noun_gender(const long long value) {
     const auto absolute = std::llabs(value);
     return absolute == 1 || (absolute % 10 == 1 && absolute % 100 != 11);
+}
+
+bool unsupported_genitive_value(const long long value) {
+    return genitive_requires_noun_gender(value) || std::llabs(value) > 999;
 }
 
 std::string
@@ -465,6 +453,27 @@ bool preserve_adjacent_protected_continuation(MappedText& text,
     return true;
 }
 
+struct NounSuffix {
+    std::string_view word;
+    bool attached = false;
+    bool marked_prefix = false;
+};
+
+NounSuffix noun_suffix(const Utf8Document& document, const CandidateSurface& candidate) {
+    auto begin = candidate.numeric.end;
+    while (begin < candidate.end && text::is_combining_mark(document.points[begin].value))
+        ++begin;
+    const bool marked = begin != candidate.numeric.end;
+    while (begin < candidate.end && text::is_horizontal_space(document.points[begin].value))
+        ++begin;
+    if (begin >= candidate.end)
+        return {};
+    const auto span = document.span_from_codepoints(begin, candidate.end);
+    return {document.bytes.substr(span.byte_begin, span.byte_end - span.byte_begin),
+            begin == candidate.numeric.end,
+            marked};
+}
+
 void normalize_bounded_nouns(MappedText& text,
                              WarningSink& warnings,
                              ProtectedSpans& protected_spans) {
@@ -496,21 +505,10 @@ void normalize_bounded_nouns(MappedText& text,
                 text, begin, scan_protected_connector_end(document, candidate.end), warnings))
             continue;
 
-        auto noun_begin = candidate.numeric.end;
-        const auto noun_probe_begin = noun_begin;
-        while (noun_begin < candidate.end &&
-               text::is_combining_mark(document.points[noun_begin].value))
-            ++noun_begin;
-        const bool malformed_prefix = noun_begin != noun_probe_begin;
-        while (noun_begin < candidate.end &&
-               text::is_horizontal_space(document.points[noun_begin].value))
-            ++noun_begin;
-        if (noun_begin >= candidate.end)
+        const auto suffix = noun_suffix(document, candidate);
+        const auto noun = suffix.word;
+        if (noun.empty())
             continue;
-
-        const auto noun_span = document.span_from_codepoints(noun_begin, candidate.end);
-        const auto noun = std::string_view(text.text).substr(
-            noun_span.byte_begin, noun_span.byte_end - noun_span.byte_begin);
         // The scanner supplies the whole lexical run, including combining
         // marks. New entries never match a prefix such as дом in домашних.
         const auto* agreement = bounded_noun(noun);
@@ -553,8 +551,8 @@ void normalize_bounded_nouns(MappedText& text,
             continue;
         }
         if (candidate.numeric.sign == NumericSign::Plus ||
-            candidate.numeric.sign == NumericSign::UnicodeMinus ||
-            noun_begin == candidate.numeric.end || malformed_prefix) {
+            candidate.numeric.sign == NumericSign::UnicodeMinus || suffix.attached ||
+            suffix.marked_prefix) {
             preserve(independent_punctuation ? candidate.end : full_end_point);
             continue;
         }
@@ -641,14 +639,113 @@ void collect_typed_rejections(const MappedText& text,
     collect_typed_continuations(text, document, technical_ranges, years, warnings, candidates);
 }
 
+void collect_compound_rejections(const MappedText& text, TypedCandidates& candidates) {
+    const auto& document = candidates.document;
+    SourceRangeIndex competing;
+    for (const auto& core : candidates.typed_cores)
+        competing.insert(core);
+    for (const auto& edit : candidates.replacements)
+        competing.insert({edit.begin, edit.end - edit.begin});
+    for (const auto& group : candidates.groups)
+        competing.insert(group);
+    AdmissionCursor admission_cursor(document);
+    for (std::size_t point = 0; point < document.points.size(); ++point) {
+        if (!is_numeric_surface_start(document, point))
+            continue;
+        const auto core = scan_candidate_surface(
+            document, point, CandidateSurfaceKind::Contextual, &admission_cursor);
+        if (const auto marked = scan_combining_suffix(document, core, true, &admission_cursor)) {
+            const auto end = marked->offset + marked->length;
+            if (!overlaps_preserved_range(text, marked->offset, end)) {
+                candidates.reject_marked(*marked);
+                point = codepoint_index_at_or_after(document, end) - 1;
+            }
+            continue;
+        }
+        const auto begin = document.points[point].offset;
+        if (!core.valid() || core.numeric.exponent != ExponentState::None ||
+            !has_context_boundary(text.text, begin))
+            continue;
+        const auto noun = noun_suffix(document, core).word;
+        if (noun.empty())
+            continue;
+        const auto* agreement = bounded_noun(noun);
+        if (agreement ? !agreement->legacy_surface_policy : !has_legacy_noun_prefix(noun))
+            continue;
+        const auto admission =
+            scan_admission(document, core, CandidateSurfaceKind::Contextual, &admission_cursor);
+        const bool compound =
+            admission.extended() && admission.outcome != AdmissionOutcome::Punctuated;
+        if (agreement && !compound)
+            continue;
+        const auto end =
+            document.span_from_codepoints(point, compound ? admission.end : core.end).byte_end;
+        if (agreement && !competing.overlaps({begin, end - begin}) &&
+            !candidates.rejected.overlaps({begin, end - begin}))
+            continue;
+        if (!overlaps_preserved_range(text, begin, end))
+            candidates.rejected.insert({begin, end - begin});
+    }
+    for (const auto& match : governed_numbers(text.text, patterns().genitive_governor, ".,")) {
+        const auto begin = match.number.begin;
+        if (!has_genitive_prefix(text, begin))
+            continue;
+        const auto digits = begin + (text.text[begin] == '-');
+        const auto group = grouped_literal_end(text.text, digits, DigitGrouping::Space);
+        // A lexical attachment or another decimal field makes the triple a
+        // fragment, not a compactable integer. Leave it to structural admission.
+        if (group && !scan_admission(document, document.span_from_bytes(begin, group)).complete())
+            continue;
+        // The last triple has the same suffix and endpoint as the compact number.
+        const auto end = unsupported_genitive_end(document, group ? group - 3 : begin);
+        if (end > begin)
+            candidates.reject_local({begin, end - begin},
+                                    "Unable to inflect a compound numeric surface");
+        else if (group) {
+            long long value = 0;
+            const auto compact =
+                compact_group(document.bytes.substr(begin, group - begin), DigitGrouping::Space);
+            if (!try_parse_long(compact, value) || unsupported_genitive_value(value))
+                candidates.reject_local({begin, group - begin},
+                                        "Unable to inflect compound genitive");
+        }
+    }
+    std::size_t cursor = 0;
+    while (const auto token = next_numeric_literal(text.text, cursor, ",")) {
+        cursor = token->end;
+        const auto compound = candidates.decimals.compound(*token);
+        if (compound && !candidates.grouping_barriers.overlaps(
+                            {token->begin, token->integer_end - token->begin}))
+            candidates.reject_local(*compound, "Unable to parse Russian decimal");
+    }
+}
+
 MappedText normalize(MappedText text, WarningSink& warnings, ProtectedSpans protected_spans) {
-    text = protect_combining_suffix_candidates(std::move(text), warnings, protected_spans);
-    text = protect_unsupported_genitive_candidates(std::move(text), warnings);
     text = technical::protect_numeric_candidates(std::move(text), warnings, protected_spans);
     text = technical::protect(std::move(text), protected_spans);
     text = protect_malformed_numeric_candidates(
         std::move(text), warnings, protected_spans, admission_rules());
-    text = collapse_grouped_numbers(text, DigitGrouping::Space);
+    {
+        const Utf8Document document(text.text);
+        auto edits = grouped_number_edits(text, document, DigitGrouping::Space);
+        NumericScanCursor cursor(document);
+        edits.erase(std::remove_if(
+                        edits.begin(),
+                        edits.end(),
+                        [&](const SourceEdit& edit) {
+                            const auto point = codepoint_index_at_or_after(document, edit.end) - 3;
+                            const auto tail = scan_candidate_surface(
+                                document, point, CandidateSurfaceKind::Contextual, &cursor);
+                            return preserve_adjacent_protected_continuation(
+                                text,
+                                edit.begin,
+                                scan_protected_connector_end(document, tail.end),
+                                warnings);
+                        }),
+                    edits.end());
+        if (!edits.empty())
+            text = apply_source_edits(text, std::move(edits));
+    }
     text = replace_numeric_matches(
         text, russian::patterns().date, [&](const std::smatch& match, const MappedText& source) {
             long long day = 0, month = 0, year = 0;
@@ -755,20 +852,14 @@ MappedText normalize(MappedText text, WarningSink& warnings, ProtectedSpans prot
             text = apply_source_edits(text, std::move(edits));
     }
     {
-        MatchDocument pass(text);
         const auto inflect =
             [&](std::size_t begin, NumericLiteral number, const MappedText& source) {
                 const auto token = source.text.substr(number.begin, number.end - number.begin);
                 const auto number_begin = number.begin;
                 if (!has_genitive_prefix(source, number_begin))
                     return source.text.substr(begin, number.end - begin);
-                const auto unsupported_end = unsupported_genitive_end(pass.get(), number_begin);
-                if (unsupported_end > number_begin) {
-                    warnings.add(WarningCode::UnresolvedNumber,
-                                 "Unable to inflect a compound numeric surface",
-                                 source.source_range(number_begin, unsupported_end));
-                    return source.text.substr(begin, number.end - begin);
-                }
+                // Compound refusals were resolved against the original text
+                // before mixed and grouped edits, not against rendered words.
                 if (token.find('.') != std::string::npos || token.find(',') != std::string::npos) {
                     warnings.add(WarningCode::UnresolvedNumber,
                                  "Unable to inflect a genitive decimal",
@@ -785,8 +876,7 @@ MappedText normalize(MappedText text, WarningSink& warnings, ProtectedSpans prot
                 // Preserve the genuinely ambiguous forms until a noun-aware
                 // inflector exists; the remaining compound genitives are
                 // gender-neutral enough for the supported plural contexts.
-                const auto absolute = std::llabs(value);
-                if (genitive_requires_noun_gender(value) || absolute > 999) {
+                if (unsupported_genitive_value(value)) {
                     warnings.add(WarningCode::UnresolvedNumber,
                                  "Unable to inflect compound genitive",
                                  source.source_range(number.begin, number.end));
@@ -950,7 +1040,7 @@ MappedText normalize(MappedText text, WarningSink& warnings, ProtectedSpans prot
                         ++after;
                     const auto point = codepoint_index_at_or_after(document, after);
                     if (document.valid && point < document.points.size() &&
-                        tts_front::detail::text::is_letter(document.points[point].value)) {
+                        protected_spans.word_at(text, document.points[point])) {
                         warnings.add(WarningCode::UnresolvedNumber,
                                      "Unable to inflect a genitive decimal",
                                      text.source_range(token.begin, token.end));
@@ -967,25 +1057,12 @@ MappedText normalize(MappedText text, WarningSink& warnings, ProtectedSpans prot
     }
     {
         MatchDocument pass(text);
-        std::optional<DecimalGroupIndex> decimals;
         const auto format = [&](const NumericLiteral& token, std::size_t end) {
             const auto& document = pass.get();
             const auto original = [&] { return text.text.substr(token.begin, end - token.begin); };
             if (!scan_admission(document, document.span_from_bytes(token.begin, end)).complete() ||
                 has_genitive_prefix(text, token.begin))
                 return original();
-            if (!decimals)
-                decimals.emplace(document);
-            const auto malformed_end = decimals->continuation_end(end);
-            if (malformed_end > end) {
-                warnings.add(WarningCode::UnresolvedNumber,
-                             "Unable to parse Russian decimal",
-                             text.source_range(token.begin, malformed_end));
-                const auto continuation_end = decimals->continuation_end(malformed_end);
-                if (continuation_end > malformed_end)
-                    warnings.preserve(text.source_range(token.begin, continuation_end));
-                return original();
-            }
             const auto value = token.integer(text.text);
             const auto digits = token.fraction(text.text);
             long long integer = 0, fraction = 0;

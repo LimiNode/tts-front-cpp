@@ -143,6 +143,13 @@ bool scan_structural_surface(const Utf8Document& document,
             }
             break;
         }
+        // A dimension ends before the next clause; other embedded fields
+        // (e.g. a slash-delimited date tail) retain their connector grammar.
+        if (value == ';' && analysis.begin >= 2 && points[analysis.begin - 1].value == 0x00d7 &&
+            text::is_digit(points[analysis.begin - 2].value) &&
+            analysis.end_index + 1 < points.size() &&
+            text::is_context_space(points[analysis.end_index + 1].value))
+            break;
         if (value == ')' && parenthesized_prefix)
             break;
         if (value == '[' || value == ']')
