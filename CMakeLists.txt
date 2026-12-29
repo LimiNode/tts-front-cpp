@@ -256,6 +256,9 @@ if(TTS_FRONT_BUILD_TESTS)
   add_executable(tts_front_public_result_probe tests/public_result_probe.cpp)
   tts_front_configure_target(tts_front_public_result_probe)
   target_link_libraries(tts_front_public_result_probe PRIVATE TtsFront::tts_front)
+  add_test(NAME tts_front_public_probe_records
+           COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/public_probe_records.py
+                   $<TARGET_FILE:tts_front_public_result_probe>)
   add_executable(tts_front_numeric_chain_tests tests/numeric_chain_tests.cpp)
   tts_front_configure_target(tts_front_numeric_chain_tests)
   target_link_libraries(tts_front_numeric_chain_tests PRIVATE TtsFront::tts_front)

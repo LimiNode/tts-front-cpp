@@ -112,10 +112,13 @@ int main(int argc, char** argv) {
     // Optional ordered hex input from generate_typed_ownership_probes.py.
     // Keep diagnostics enabled, without the built-in replay's dictionary or initialisms.
     if (argc == 3) {
-        std::ifstream inputs(argv[2]);
+        std::ifstream inputs(argv[2], std::ios::binary);
         std::string hex;
         constexpr std::string_view digits = "0123456789abcdef";
         while (std::getline(inputs, hex)) {
+            // Only the record delimiter is platform-specific. Payload CR/LF are hex pairs.
+            if (!inputs.eof() && !hex.empty() && hex.back() == '\r')
+                hex.pop_back();
             if (hex.size() % 2 != 0)
                 return 2;
             std::string input;
