@@ -1,3 +1,4 @@
+#include "tts_front/core/normalization_support.hpp"
 #include "tts_front/core/numeric_scanner.hpp"
 
 #include <algorithm>
@@ -8,12 +9,36 @@
 #include <string>
 #include <string_view>
 #include <tts_front.hpp>
+#include <vector>
 
 namespace {
+
+// Isolate removal cost: tokenization can hide a quadratic replacement loop
+// in the fitted slope of the public RU workload.
+bool replace_warnings(std::size_t count) {
+    constexpr auto code = tts_front::WarningCode::UnresolvedNumber;
+    std::vector<tts_front::TextWarning> warnings;
+    tts_front::detail::WarningSink sink(warnings);
+    for (std::size_t i = 0; i != count; ++i)
+        sink.add(code, "old", {7 * i + 4, 1});
+    for (std::size_t i = 0; i != count; ++i)
+        sink.replace_warning(code, {7 * i + 4, 1}, "whole", {7 * i, 5});
+    sink.compact_replacements();
+    if (warnings.size() != count)
+        return false;
+    for (std::size_t i = 0; i != count; ++i) {
+        const auto& warning = warnings[i];
+        if (warning.code != code || warning.offset != 7 * i || warning.length != 5 ||
+            warning.message != "whole")
+            return false;
+    }
+    return true;
+}
 
 double sample(std::size_t count, std::string_view kind, std::string_view mode) {
     const bool complete = kind == "complete" || kind == "complete_mixed";
     const bool decimal = kind == "decimal";
+    const bool replacement = kind == "replacement";
     const bool version = kind == "version";
     const bool tail = kind == "tail";
     const bool governed = kind == "governed";
@@ -35,6 +60,9 @@ double sample(std::size_t count, std::string_view kind, std::string_view mode) {
     } else if (decimal) {
         for (std::size_t i = 0; i != count; ++i)
             input += i == 0 ? "1234,12 345;" : " 1234,12 345;";
+    } else if (replacement) {
+        for (std::size_t i = 0; i != count; ++i)
+            input += i == 0 ? "24×7." : " 24×7.";
     } else {
         for (std::size_t i = 0; i != count; ++i)
             input += complete ? "1e+2x" : (kind == "interleaved" ? "1e+x1e+2x" : "1e+x");
@@ -57,6 +85,8 @@ double sample(std::size_t count, std::string_view kind, std::string_view mode) {
         options.mixed_language_policy = tts_front::MixedLanguagePolicy::SegmentCandidates;
     const tts_front::TextFrontend frontend;
     const auto run = [&] {
+        if (mode == "sink")
+            return replace_warnings(count);
         if (mode == "scanner") {
             using namespace tts_front::detail;
             const Utf8Document document(input);
@@ -77,7 +107,7 @@ double sample(std::size_t count, std::string_view kind, std::string_view mode) {
         }
         const auto result = frontend.process(input, options);
         const bool mixed = !prefix.empty() && (mode == "auto" || mode == "segment");
-        const auto numeric_count = complete || decimal ? count : (version ? 0u : 1u);
+        const auto numeric_count = complete || decimal || replacement ? count : (version ? 0u : 1u);
         if (result.original_text != input || result.normalized_text != input ||
             result.pronunciation_text != input ||
             result.warnings.size() != numeric_count + (mixed ? 1u : 0u))
@@ -88,6 +118,13 @@ double sample(std::size_t count, std::string_view kind, std::string_view mode) {
             return false;
         for (std::size_t i = 0; i != numeric_count; ++i) {
             const auto& warning = result.warnings[i + (mixed ? 1 : 0)];
+            if (replacement) {
+                if (warning.code != tts_front::WarningCode::UnresolvedNumber ||
+                    warning.offset != 7 * i || warning.length != 5 ||
+                    warning.message != "Unable to inflect a protected noun continuation")
+                    return false;
+                continue;
+            }
             const auto delta = complete ? (i / 2) * 10 + (i % 2 ? 7 : 0) : i * 13;
             const auto length = complete  ? (i % 2 ? 2u : 6u)
                                 : decimal ? 11u
@@ -153,6 +190,8 @@ int main(int argc, char** argv) {
         {"complete", complete, {"ru", "en", "auto"}},
         {"complete_mixed", complete, {"segment"}},
         {"decimal", decimals, {"ru", "segment"}},
+        {"replacement", {5000, 10000, 20000, 40000, 80000}, {"ru"}},
+        {"replacement", {800, 1600, 3200, 6400, 12800}, {"sink"}},
         {"magnitude", magnitudes, {"en"}},
         {"governed", magnitudes, {"ru"}},
         {"version", magnitudes, {"segment"}},

@@ -6,10 +6,12 @@
 namespace tts_front::detail {
 
 WarningSink::WarningSink(std::vector<TextWarning>& warning_output, SourceRangeIndex ranges)
-    : warnings(warning_output), preserved_ranges(std::move(ranges)) {
-    diagnostic_keys.reserve(warnings.size());
-    for (const auto& warning : warnings)
-        diagnostic_keys.insert({warning.code, warning.offset, warning.length});
+    : preserved_ranges(std::move(ranges)), warnings(warning_output) {
+    first_live.reserve(warnings.size());
+    for (std::size_t i = 0; i < warnings.size(); ++i) {
+        const auto& warning = warnings[i];
+        first_live.try_emplace(DiagnosticKey{warning.code, warning.offset, warning.length}, i);
+    }
 }
 
 std::size_t WarningSink::DiagnosticKeyHash::operator()(const DiagnosticKey& key) const {
@@ -24,7 +26,7 @@ void WarningSink::add_range(WarningCode code,
                             std::string message,
                             std::size_t offset,
                             std::size_t length) {
-    if (!diagnostic_keys.insert({code, offset, length}).second)
+    if (!first_live.try_emplace(DiagnosticKey{code, offset, length}, warnings.size()).second)
         return;
     warnings.push_back({code, std::move(message), offset, length});
 }
@@ -44,16 +46,28 @@ void WarningSink::replace_warning(const WarningCode code,
                                   const SourceRange old_source,
                                   std::string message,
                                   const SourceRange source) {
-    diagnostic_keys.erase({code, old_source.offset, old_source.length});
-    warnings.erase(std::remove_if(warnings.begin(),
-                                  warnings.end(),
-                                  [&](const TextWarning& warning) {
-                                      return warning.code == code &&
-                                             warning.offset == old_source.offset &&
-                                             warning.length == old_source.length;
-                                  }),
-                   warnings.end());
+    if (first_live.erase({code, old_source.offset, old_source.length}))
+        needs_compaction = true;
     add(code, std::move(message), source);
+}
+
+void WarningSink::compact_replacements() {
+    if (!needs_compaction)
+        return;
+    std::size_t write = 0;
+    for (std::size_t read = 0; read < warnings.size(); ++read) {
+        auto& warning = warnings[read];
+        const auto key = first_live.find({warning.code, warning.offset, warning.length});
+        if (key == first_live.end() || read < key->second)
+            continue;
+        if (read == key->second)
+            key->second = write;
+        if (read != write)
+            warnings[write] = std::move(warning);
+        ++write;
+    }
+    warnings.resize(write);
+    needs_compaction = false;
 }
 
 void add_protected_candidate(const MappedText& text,

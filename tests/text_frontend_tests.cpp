@@ -202,10 +202,63 @@ int main() {
                              detail::SourceRange{0, 1},
                              "replacement",
                              detail::SourceRange{5, 2});
+        sink.compact_replacements();
         CHECK(warnings.size() == 2);
         CHECK(warnings[0].offset == 3);
         CHECK(warnings[1].offset == 5);
         CHECK(warnings[1].length == 2);
+    }
+    {
+        constexpr auto numeric = WarningCode::UnresolvedNumber;
+        constexpr auto global = WarningCode::AmbiguousNormalization;
+        std::vector<TextWarning> warnings = {{numeric, "old", 2, 1},
+                                             {global, "same bytes, different code", 2, 1},
+                                             {numeric, "old duplicate", 2, 1},
+                                             {global, "first", 0, 0},
+                                             {global, "seed duplicate", 0, 0}};
+        detail::WarningSink sink(warnings);
+        sink.add(numeric, "keep target", {4, 2});
+        sink.replace_warning(numeric, {2, 1}, "duplicate target", {4, 2});
+        sink.replace_warning(numeric, {10, 2}, "missing old key", {12, 1});
+        sink.add(numeric, "reused key", {2, 1});
+        sink.add(numeric, "duplicate reused key", {2, 1});
+        sink.replace_warning(numeric, {12, 1}, "same key", {12, 1});
+        sink.replace_warning(numeric, {12, 1}, "final", {11, 3});
+        sink.compact_replacements();
+        CHECK(warnings.size() == 6);
+        CHECK(warnings[0].code == global && warnings[0].message == "same bytes, different code");
+        CHECK(warnings[1].message == "first" && warnings[2].message == "seed duplicate");
+        CHECK(warnings[3].message == "keep target" && warnings[3].offset == 4);
+        CHECK(warnings[4].message == "reused key" && warnings[4].offset == 2);
+        CHECK(warnings[5].message == "final" && warnings[5].offset == 11 &&
+              warnings[5].length == 3);
+        CHECK(sink.preserved_ranges.overlaps({4, 2}));
+        CHECK(sink.preserved_ranges.overlaps({13, 1}));
+        CHECK(!sink.preserved_ranges.overlaps({10, 1}));
+        sink.add(numeric, "still duplicate", {2, 1});
+        sink.replace_warning(numeric, {4, 2}, "new tail", {4, 2});
+        sink.compact_replacements();
+        sink.compact_replacements();
+        CHECK(warnings.size() == 6);
+        CHECK(warnings[3].message == "reused key" && warnings[4].message == "final");
+        CHECK(warnings[5].message == "new tail" && warnings[5].offset == 4);
+    }
+    {
+        std::string input = "24×7.";
+        for (std::size_t n = 1; n <= 128; n *= 2) {
+            const auto result = frontend.process(input, ru);
+            CHECK(result.original_text == input);
+            CHECK(result.normalized_text == input);
+            CHECK(result.pronunciation_text == input);
+            CHECK(result.warnings.size() == n);
+            for (std::size_t j = 0; j < n; ++j) {
+                const auto& warning = result.warnings[j];
+                CHECK(warning.code == WarningCode::UnresolvedNumber);
+                CHECK(warning.message == "Unable to inflect a protected noun continuation");
+                CHECK(warning.offset == 7 * j && warning.length == 5);
+            }
+            input += " " + input;
+        }
     }
     {
         const tts_front::detail::Utf8Document document("2 kg#3");

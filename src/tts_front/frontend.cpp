@@ -226,6 +226,7 @@ TextFrontendResult TextFrontend::process(std::string_view input,
         else
             text = detail::english::normalize(
                 std::move(text), warning_sink, std::move(protected_spans));
+        warning_sink.compact_replacements();
     }
     auto pronunciation_document =
         options.normalize ? detail::Utf8Document(text.text) : std::move(document);
