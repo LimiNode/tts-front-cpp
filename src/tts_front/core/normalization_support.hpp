@@ -10,6 +10,7 @@
 
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -30,9 +31,7 @@ struct WarningSink {
         std::size_t operator()(const DiagnosticKey& key) const;
     };
 
-    std::vector<TextWarning>& warnings;
     SourceRangeIndex preserved_ranges;
-    std::unordered_set<DiagnosticKey, DiagnosticKeyHash> diagnostic_keys;
 
     explicit WarningSink(std::vector<TextWarning>& warning_output, SourceRangeIndex ranges = {});
 
@@ -43,6 +42,16 @@ struct WarningSink {
                          SourceRange old_source,
                          std::string message,
                          SourceRange source);
+
+    // Call once after normalization, before consuming the output vector.
+    void compact_replacements();
+
+  private:
+    std::vector<TextWarning>& warnings;
+    // A replacement invalidates every earlier occurrence of the old key.
+    // Unrelated duplicates already in the supplied vector remain in order.
+    std::unordered_map<DiagnosticKey, std::size_t, DiagnosticKeyHash> first_live;
+    bool needs_compaction = false;
 };
 
 struct ProtectedSpan {

@@ -202,6 +202,7 @@ int main() {
                              detail::SourceRange{0, 1},
                              "replacement",
                              detail::SourceRange{5, 2});
+        sink.compact_replacements();
         CHECK(warnings.size() == 2);
         CHECK(warnings[0].offset == 3);
         CHECK(warnings[1].offset == 5);
@@ -223,6 +224,7 @@ int main() {
         sink.add(numeric, "duplicate reused key", {2, 1});
         sink.replace_warning(numeric, {12, 1}, "same key", {12, 1});
         sink.replace_warning(numeric, {12, 1}, "final", {11, 3});
+        sink.compact_replacements();
         CHECK(warnings.size() == 6);
         CHECK(warnings[0].code == global && warnings[0].message == "same bytes, different code");
         CHECK(warnings[1].message == "first" && warnings[2].message == "seed duplicate");
@@ -233,6 +235,13 @@ int main() {
         CHECK(sink.preserved_ranges.overlaps({4, 2}));
         CHECK(sink.preserved_ranges.overlaps({13, 1}));
         CHECK(!sink.preserved_ranges.overlaps({10, 1}));
+        sink.add(numeric, "still duplicate", {2, 1});
+        sink.replace_warning(numeric, {4, 2}, "new tail", {4, 2});
+        sink.compact_replacements();
+        sink.compact_replacements();
+        CHECK(warnings.size() == 6);
+        CHECK(warnings[3].message == "reused key" && warnings[4].message == "final");
+        CHECK(warnings[5].message == "new tail" && warnings[5].offset == 4);
     }
     {
         std::string input = "24×7.";
