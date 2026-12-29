@@ -131,6 +131,51 @@ bool nonbreaking_groups(const Check& check) {
     return true;
 }
 
+bool group_separators(const Check& check) {
+    const auto four = check.mode == Mode::En ? "four" : "четыре";
+    for (const std::string space : {" ", "\u00a0", "\u202f"}) {
+        const auto group = "2" + space + "000";
+        for (const auto* sign : {"+", "-", "−"}) {
+            const auto stem = std::string("Цена:") + sign;
+            if (!check(stem + group + "; 4",
+                       stem + group + "; " + four,
+                       {{9, (std::string(sign) + group).size(), colon}},
+                       false,
+                       stem + "2 000; " + four))
+                return false;
+        }
+        if (check.mode != Mode::En &&
+            !check("Тариф 1234," + group + "; 4",
+                   "Тариф 1234," + group + "; четыре",
+                   {{11, 5 + group.size(), "Unable to parse Russian decimal"}},
+                   false,
+                   "Тариф 1234,2 000; четыре"))
+            return false;
+        if (check.mode == Mode::Segment) {
+            for (const std::string dash : {"–", "—"}) {
+                const auto amount = "2 000 " + dash + space + "3 000 ₽";
+                if (!check("Цена " + amount + "; 4",
+                           "Цена " + amount + "; четыре",
+                           {{9, amount.size(), mixed}},
+                           false,
+                           "Цена 2 000 " + dash + " 3 000 ₽; четыре"))
+                    return false;
+            }
+        }
+        if (space != " " && (check.mode == Mode::Ru || check.mode == Mode::Auto)) {
+            for (const auto& gap : {space, space + " ", " " + space, space + "\t", "\t" + space}) {
+                const auto value = "2" + gap + "000";
+                const auto full = "после " + value + " рублей";
+                const auto brief = "до " + value + " руб.";
+                if (!check.expect(full, false, full, {{11, value.size(), generic}}) ||
+                    !check.expect(brief, false, brief, {{5, value.size(), generic}}))
+                    return false;
+            }
+        }
+    }
+    return true;
+}
+
 bool order(const Check& check) {
     const auto message = check.mode == Mode::Segment ? mixed : generic;
     const std::string amount = "+2,50 руб./2";
@@ -762,6 +807,7 @@ int main() {
     for (const auto mode : {Mode::Ru, Mode::En, Mode::Auto, Mode::Segment}) {
         const Check check{mode, {}};
         ok = independent_decimal_fields(check) && ok;
+        ok = group_separators(check) && ok;
         if (!nonbreaking_groups(check) || !order(check) || !money(check) || !intersections(check) ||
             !calendar_and_technical_neighbors(check))
             return 1;
