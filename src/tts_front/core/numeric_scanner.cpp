@@ -534,11 +534,23 @@ std::size_t decimal_continuation(const Utf8Document& document,
                                  const SourceRangeIndex& barriers) {
     const auto& points = document.points;
     const auto fraction_end = end;
-    if (numeric_field_follows(document, end) && text::is_numeric_sign(points[end].value))
+    bool attached_field = false;
+    if (numeric_field_follows(document, end) && text::is_numeric_sign(points[end].value)) {
         end = scan_numeric_prefix(document, end).digits_end;
+        while (has_left_numeric_field(document, end + 1)) {
+            const auto next = scan_numeric_prefix(document, end + 1).digits_end;
+            const auto span = document.span_from_codepoints(end, next);
+            if (barriers.overlaps({span.byte_begin, span.byte_end - span.byte_begin}))
+                break;
+            end = next;
+            attached_field = true;
+        }
+    }
     // Only the first triple can start a field of its own. A unit on the
-    // last triple of an ambiguous group cannot authorize a partial reading.
-    while (const auto next = next_grouped_triple(document, end, points.size())) {
+    // last triple of an ambiguous group cannot authorize a partial reading,
+    // and a completed right-hand fraction is not itself a grouping head.
+    while (const auto next =
+               attached_field ? std::nullopt : next_grouped_triple(document, end, points.size())) {
         const auto after = *next + 3;
         const SourceRange triple{points[*next].offset, 3};
         if (barriers.overlaps(triple) ||

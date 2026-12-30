@@ -280,6 +280,31 @@ bool dotted_measurements(const Check& check) {
                                                  true));
 }
 
+bool attached_numeric_fields(const Check& check) {
+    const bool en = check.mode == Mode::En;
+    const auto refusal = en ? generic : "Unable to parse Russian decimal";
+    for (const std::string sign : {"+", "-", "−"}) {
+        for (const std::string right : {"2", "2,5", "2.50", "12:30"}) {
+            const auto token = "1234,56" + sign + right;
+            if (!check("Сумма " + token, "Сумма " + token, {{11, token.size(), refusal}}))
+                return false;
+        }
+    }
+    if (en)
+        return check("Сумма 1234,56+2,5; 4", "Сумма 1234,56+2,5; four", {{11, 12, refusal}});
+    return check("Сумма 1234,56+2,5; 4", "Сумма 1234,56+2,5; четыре", {{11, 11, refusal}}) &&
+           check("Сумма 1234,56-2.5 100 кг; 4",
+                 "Сумма 1234,56-2.5 сто килограммов; четыре",
+                 {{11, 11, refusal}}) &&
+           check("Сумма 1234,56+2 000 кг; 4",
+                 "Сумма 1234,56+2 000 кг; четыре",
+                 {{11, 13, refusal}}) &&
+           check(
+               "Сумма 1234,56 -2,5; 4",
+               "Сумма одна тысяча двести тридцать четыре целых пятьдесят шесть сотых -2,5; четыре",
+               {{19, 5, generic}});
+}
+
 bool rejected_compounds(const Check& check) {
     const bool automatic = check.mode == Mode::Auto || check.mode == Mode::Segment;
     const auto count = check.mode == Mode::En ? "zero" : "ноль";
@@ -1096,6 +1121,7 @@ int main() {
         ok = fields_after_decimal(check) && ok;
         ok = currency_after_decimal(check) && ok;
         ok = dotted_measurements(check) && ok;
+        ok = attached_numeric_fields(check) && ok;
         ok = governed_group_before_protection(check) && ok;
         ok = group_separators(check) && ok;
         ok = rejected_compounds(check) && ok;
