@@ -38,6 +38,7 @@ bool replace_warnings(std::size_t count) {
 double sample(std::size_t count, std::string_view kind, std::string_view mode) {
     const bool complete = kind == "complete" || kind == "complete_mixed";
     const bool decimal = kind == "decimal";
+    const bool calendar = kind == "calendar";
     const bool replacement = kind == "replacement";
     const bool version = kind == "version";
     const bool tail = kind == "tail";
@@ -50,6 +51,7 @@ double sample(std::size_t count, std::string_view kind, std::string_view mode) {
                                    ? "Уже́ English "
                                    : "";
     std::string input(prefix);
+    std::string expected;
     if (version || governed || kind == "magnitude") {
         input.append(count, '7');
         if (governed)
@@ -57,6 +59,16 @@ double sample(std::size_t count, std::string_view kind, std::string_view mode) {
     } else if (tail) {
         input += "5 kg";
         input.append(count, 'x');
+    } else if (calendar) {
+        for (std::size_t i = 0; i != count; ++i) {
+            if (i) {
+                input += ' ';
+                expected += ' ';
+            }
+            input += "1234,56 22.05.2024";
+            expected += "одна тысяча двести тридцать четыре целых пятьдесят шесть сотых "
+                        "двадцать второе мая две тысячи двадцать четвёртого года";
+        }
     } else if (decimal) {
         for (std::size_t i = 0; i != count; ++i)
             input += i == 0 ? "1234,12 345;" : " 1234,12 345;";
@@ -106,6 +118,9 @@ double sample(std::size_t count, std::string_view kind, std::string_view mode) {
             return invalid == count;
         }
         const auto result = frontend.process(input, options);
+        if (calendar)
+            return result.original_text == input && result.normalized_text == expected &&
+                   result.pronunciation_text == expected && result.warnings.empty();
         const bool mixed = !prefix.empty() && (mode == "auto" || mode == "segment");
         const auto numeric_count = complete || decimal || replacement ? count : (version ? 0u : 1u);
         if (result.original_text != input || result.normalized_text != input ||
@@ -190,6 +205,7 @@ int main(int argc, char** argv) {
         {"complete", complete, {"ru", "en", "auto"}},
         {"complete_mixed", complete, {"segment"}},
         {"decimal", decimals, {"ru", "segment"}},
+        {"calendar", decimals, {"ru"}},
         {"replacement", {5000, 10000, 20000, 40000, 80000}, {"ru"}},
         {"replacement", {800, 1600, 3200, 6400, 12800}, {"sink"}},
         {"magnitude", magnitudes, {"en"}},
