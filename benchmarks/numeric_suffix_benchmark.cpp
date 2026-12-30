@@ -35,10 +35,17 @@ bool replace_warnings(std::size_t count) {
     return true;
 }
 
-double sample(std::size_t count, std::string_view kind, std::string_view mode) {
+bool is_field_workload(std::string_view kind) {
+    return kind == "adjacent-fields" || kind == "signed-fields";
+}
+
+double
+sample(std::size_t count, std::string_view kind, std::string_view mode, bool profile_only = false) {
     const bool complete = kind == "complete" || kind == "complete_mixed";
     const bool decimal = kind == "decimal";
     const bool calendar = kind == "calendar";
+    const bool field_workload = is_field_workload(kind);
+    const bool adjacent_fields = kind == "adjacent-fields";
     const bool replacement = kind == "replacement";
     const bool version = kind == "version";
     const bool tail = kind == "tail";
@@ -52,6 +59,22 @@ double sample(std::size_t count, std::string_view kind, std::string_view mode) {
                                    : "";
     std::string input(prefix);
     std::string expected;
+    constexpr std::string_view adjacent = "Сумма 1234,56 100,10 руб.; Вес 1234,56 100.5 кг;";
+    constexpr std::string_view adjacent_reading =
+        "Сумма одна тысяча двести тридцать четыре целых пятьдесят шесть сотых "
+        "сто рублей десять копеек; Вес одна тысяча двести тридцать четыре "
+        "целых пятьдесят шесть сотых 100.5 кг;";
+    constexpr std::string_view signed_fields = "Сумма 1234,56+2,5; Сумма 1234,56−12:30;";
+    constexpr std::string_view calendar_reading =
+        "одна тысяча двести тридцать четыре целых пятьдесят шесть сотых "
+        "двадцать второе мая две тысячи двадцать четвёртого года";
+    const auto cell = calendar ? "1234,56 22.05.2024" : adjacent_fields ? adjacent : signed_fields;
+    const auto reading = calendar ? calendar_reading : adjacent_fields ? adjacent_reading : cell;
+    const std::array<std::string_view, 2> refused =
+        adjacent_fields ? std::array<std::string_view, 2>{"100.5 кг", ""}
+                        : std::array<std::string_view, 2>{"1234,56+2,5", "1234,56−12:30"};
+    const auto refusals_per_cell = adjacent_fields ? 1u : 2u;
+    const std::array offsets = {cell.find(refused[0]), cell.find(refused[1])};
     if (version || governed || kind == "magnitude") {
         input.append(count, '7');
         if (governed)
@@ -59,15 +82,14 @@ double sample(std::size_t count, std::string_view kind, std::string_view mode) {
     } else if (tail) {
         input += "5 kg";
         input.append(count, 'x');
-    } else if (calendar) {
+    } else if (calendar || field_workload) {
         for (std::size_t i = 0; i != count; ++i) {
             if (i) {
                 input += ' ';
                 expected += ' ';
             }
-            input += "1234,56 22.05.2024";
-            expected += "одна тысяча двести тридцать четыре целых пятьдесят шесть сотых "
-                        "двадцать второе мая две тысячи двадцать четвёртого года";
+            input += cell;
+            expected += reading;
         }
     } else if (decimal) {
         for (std::size_t i = 0; i != count; ++i)
@@ -118,6 +140,23 @@ double sample(std::size_t count, std::string_view kind, std::string_view mode) {
             return invalid == count;
         }
         const auto result = frontend.process(input, options);
+        if (field_workload) {
+            if (profile_only)
+                return result.original_text == input;
+            if (result.original_text != input || result.normalized_text != expected ||
+                result.pronunciation_text != expected ||
+                result.warnings.size() != count * refusals_per_cell)
+                return false;
+            for (std::size_t i = 0; i < count; ++i)
+                for (std::size_t j = 0; j < refusals_per_cell; ++j) {
+                    const auto& warning = result.warnings[i * refusals_per_cell + j];
+                    if (warning.code != tts_front::WarningCode::UnresolvedNumber ||
+                        warning.offset != i * (cell.size() + 1) + offsets[j] ||
+                        warning.length != refused[j].size())
+                        return false;
+                }
+            return true;
+        }
         if (calendar)
             return result.original_text == input && result.normalized_text == expected &&
                    result.pronunciation_text == expected && result.warnings.empty();
@@ -177,7 +216,10 @@ double sample(std::size_t count, std::string_view kind, std::string_view mode) {
 } // namespace
 
 int main(int argc, char** argv) {
-    if (argc != 1 && argc != 3)
+    // Measure the exact same inputs before the fixes, without counting that run as a gate.
+    const bool profile_only =
+        argc == 4 && std::string_view(argv[3]) == "--profile-only" && is_field_workload(argv[1]);
+    if (argc != 1 && argc != 3 && !profile_only)
         return 2;
     using Sizes = std::array<std::size_t, 5>;
     constexpr Sizes standard = {1000, 2000, 4000, 8000, 16000};
@@ -206,6 +248,8 @@ int main(int argc, char** argv) {
         {"complete_mixed", complete, {"segment"}},
         {"decimal", decimals, {"ru", "segment"}},
         {"calendar", decimals, {"ru"}},
+        {"adjacent-fields", decimals, {"ru"}},
+        {"signed-fields", decimals, {"ru"}},
         {"replacement", {5000, 10000, 20000, 40000, 80000}, {"ru"}},
         {"replacement", {800, 1600, 3200, 6400, 12800}, {"sink"}},
         {"magnitude", magnitudes, {"en"}},
@@ -221,12 +265,12 @@ int main(int argc, char** argv) {
         for (const auto mode : load.modes) {
             if (mode.empty())
                 continue;
-            if (argc == 3 && (kind != argv[1] || mode != argv[2]))
+            if (argc >= 3 && (kind != argv[1] || mode != argv[2]))
                 continue;
             selected = true;
             std::array<double, standard.size()> times{};
             for (std::size_t i = counts.size(); i-- > 0;) {
-                times[i] = sample(counts[i], kind, mode);
+                times[i] = sample(counts[i], kind, mode, profile_only);
                 if (times[i] <= 0) {
                     std::cerr << "unexpected full-pipeline result " << kind << ' ' << mode << '\n';
                     return 1;
@@ -240,13 +284,15 @@ int main(int argc, char** argv) {
             }
             const auto doubling = std::exp(slope);
             std::cout << kind << ' ' << mode << " fitted doubling=" << doubling << "x\n";
+            if (profile_only)
+                std::cout << "profile only; numeric result not validated\n";
             if (kind == "plain" && mode == "ru") {
                 const auto elapsed = sample(25000, kind, mode);
                 if (elapsed <= 0)
                     return 1;
                 std::cout << "plain ru 100000 bytes seconds=" << elapsed << '\n';
             }
-            if (doubling > 3.25)
+            if (!profile_only && doubling > 3.25)
                 passed = false;
         }
     }
