@@ -531,7 +531,8 @@ next_grouped_triple(const Utf8Document& document, std::size_t end, std::size_t l
 std::size_t decimal_continuation(const Utf8Document& document,
                                  std::size_t end,
                                  const SourceRangeIndex* fields,
-                                 const SourceRangeIndex& barriers) {
+                                 const SourceRangeIndex& barriers,
+                                 std::optional<AdmissionCursor>& cursor) {
     const auto& points = document.points;
     const auto fraction_end = end;
     bool attached_field = false;
@@ -544,6 +545,16 @@ std::size_t decimal_continuation(const Utf8Document& document,
                 break;
             end = next;
             attached_field = true;
+        }
+        if (attached_field) {
+            if (!cursor)
+                cursor.emplace(document);
+            const auto admitted =
+                scan_admission(document, end, CandidateSurfaceKind::Contextual, &*cursor).end;
+            const auto suffix = document.span_from_codepoints(end, admitted);
+            if (admitted > end &&
+                !barriers.overlaps({suffix.byte_begin, suffix.byte_end - suffix.byte_begin}))
+                return admitted;
         }
     }
     // Only the first triple can start a field of its own. A unit on the
@@ -577,6 +588,7 @@ DecimalGroupIndex::DecimalGroupIndex(const Utf8Document& input,
                                      const SourceRangeIndex& barriers) {
     // A separator without an attached digit is punctuation, not a fractional field.
     std::size_t digits = 0;
+    std::optional<AdmissionCursor> cursor;
     for (auto point = std::size_t{0}; point < input.points.size(); ++point) {
         const auto value = input.points[point].value;
         if (text::is_digit(value)) {
@@ -591,8 +603,8 @@ DecimalGroupIndex::DecimalGroupIndex(const Utf8Document& input,
             if (width && (digits > 3 || width > 3)) {
                 const auto& points = input.points;
                 // A suffix on the final triple cannot validate an overwide fraction.
-                const auto tail =
-                    decimal_continuation(input, end, width <= 3 ? &admitted : nullptr, barriers);
+                const auto tail = decimal_continuation(
+                    input, end, width <= 3 ? &admitted : nullptr, barriers, cursor);
                 SourceRange compound{};
                 if (tail > end) {
                     // A refusal also owns an attached sign and currency prefix.
