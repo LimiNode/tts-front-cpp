@@ -206,9 +206,10 @@ TextFrontendResult TextFrontend::process(std::string_view input,
             if (segmented)
                 detail::collect_mixed_rejections(
                     text, candidates, dominant, foreign, *technical_index);
+            std::vector<detail::SourceRange> dotted_measurements;
             if (russian) {
                 detail::english::collect_calendar_grouping_barriers(text, candidates);
-                detail::russian::collect_typed_rejections(
+                dotted_measurements = detail::russian::collect_typed_rejections(
                     text, candidates, warning_sink, technical_index->ranges);
             } else {
                 detail::english::collect_typed_rejections(text, candidates);
@@ -218,7 +219,8 @@ TextFrontendResult TextFrontend::process(std::string_view input,
                 detail::collect_mixed_replacements(
                     text, candidates, dominant, foreign, language, has_latin, *technical_index);
             if (russian)
-                deferred_groups = detail::russian::collect_compound_rejections(text, candidates);
+                deferred_groups = detail::russian::collect_compound_rejections(
+                    text, candidates, dotted_measurements);
             candidates.apply(text, warning_sink, protected_spans);
         }
         if (language == Language::Russian)

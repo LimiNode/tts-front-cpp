@@ -154,6 +154,8 @@ std::size_t scan_currency_numeric_end(const Utf8Document& document, std::size_t 
 // The digit run at begin follows an immediately adjacent numeric field separator.
 bool has_left_numeric_field(const Utf8Document& document, std::size_t begin);
 
+std::size_t numeric_sign_begin(const Utf8Document& document, std::size_t digits_begin);
+
 // Continue a grouping head across horizontal whitespace and exact triples.
 std::size_t scan_grouped_digits_end(const Utf8Document& document, const NumericSurface& numeric);
 

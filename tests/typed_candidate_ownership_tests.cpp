@@ -254,6 +254,32 @@ bool currency_after_decimal(const Check& check) {
                "Сумма 1234,56 100,10 руб́; 4", amount + " 100,10 руб́; четыре", {{19, 15, refusal}});
 }
 
+bool dotted_measurements(const Check& check) {
+    constexpr auto measurement = "Unable to parse Russian measurement";
+    if (check.mode == Mode::En)
+        return check("Вес 100.5 кг", "Вес 100.5 кг", {{7, 10, generic}}) &&
+               check("Вес 100.5 kg", "Вес one hundred point five kilograms", {});
+    for (const std::string sign : {"", "+", "-", "−"}) {
+        const auto input = "Вес " + sign + "2.5 кг.";
+        if (!check(input, input, {{7, 8 + sign.size(), measurement}}))
+            return false;
+    }
+    const std::string left = "Вес одна тысяча двести тридцать четыре целых пятьдесят шесть сотых";
+    const auto marked = check.mode == Mode::Segment ? mixed : generic;
+    return check("Вес 100.5 кг", "Вес 100.5 кг", {{7, 10, measurement}}) &&
+           check("Вес 1234,56 100.5 кг; 4", left + " 100.5 кг; четыре", {{15, 10, measurement}}) &&
+           check("Вес 1234,56 100.5 кѓ; 4", left + " 100.5 кѓ; четыре", {{15, 12, marked}}) &&
+           check("Вес 1234,56 100,5 кг; 4",
+                 left + " сто целых пять десятых килограмма; четыре",
+                 {}) &&
+           check("Вес 2.5.2024 кг", "Вес второе мая две тысячи двадцать четвёртого года кг", {}) &&
+           check("Вес v2.5 кг", "Вес v2.5 кг", {}, check.mode == Mode::Auto) &&
+           (check.mode != Mode::Segment || check("Вес 1234,56 100.5 kg; 4",
+                                                 left + " one hundred point five kilograms; четыре",
+                                                 {},
+                                                 true));
+}
+
 bool rejected_compounds(const Check& check) {
     const bool automatic = check.mode == Mode::Auto || check.mode == Mode::Segment;
     const auto count = check.mode == Mode::En ? "zero" : "ноль";
@@ -1069,6 +1095,7 @@ int main() {
         ok = independent_decimal_fields(check) && ok;
         ok = fields_after_decimal(check) && ok;
         ok = currency_after_decimal(check) && ok;
+        ok = dotted_measurements(check) && ok;
         ok = governed_group_before_protection(check) && ok;
         ok = group_separators(check) && ok;
         ok = rejected_compounds(check) && ok;

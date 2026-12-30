@@ -584,10 +584,8 @@ DecimalGroupIndex::DecimalGroupIndex(const Utf8Document& input,
                 SourceRange compound{};
                 if (tail > end) {
                     // A refusal also owns an attached sign and currency prefix.
-                    auto start = point - digits;
-                    if (start && text::is_numeric_sign(points[start - 1].value))
-                        --start;
-                    start = scan_currency_prefix_begin(input, start);
+                    const auto start = scan_currency_prefix_begin(
+                        input, numeric_sign_begin(input, point - digits));
                     const auto span = input.span_from_codepoints(start, tail);
                     compound = {span.byte_begin, span.byte_end - span.byte_begin};
                     while (end < points.size() && text::is_group_space(points[end].value))
@@ -646,6 +644,14 @@ bool has_left_numeric_field(const Utf8Document& document, const std::size_t begi
     return begin > 1 && begin < points.size() && text::is_digit(points[begin - 2].value) &&
            text::is_field_separator(points[begin - 1].value) &&
            numeric_field_follows(document, begin - 1);
+}
+
+std::size_t numeric_sign_begin(const Utf8Document& document, const std::size_t digits_begin) {
+    return digits_begin && digits_begin < document.points.size() &&
+                   text::is_digit(document.points[digits_begin].value) &&
+                   text::is_numeric_sign(document.points[digits_begin - 1].value)
+               ? digits_begin - 1
+               : digits_begin;
 }
 
 AdmissionResult scan_admission(const Utf8Document& document, SourceSpan match) {

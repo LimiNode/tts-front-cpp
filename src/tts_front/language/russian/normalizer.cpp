@@ -313,13 +313,15 @@ void collect_leading_zero_years(const MappedText& text,
     }
 }
 
-void collect_typed_continuations(const MappedText& text,
-                                 const Utf8Document& document,
-                                 const std::vector<SourceRange>& technical_ranges,
-                                 const std::vector<ContextYear>& years,
-                                 WarningSink& warnings,
-                                 TypedCandidates& candidates) {
+std::vector<SourceRange>
+collect_typed_continuations(const MappedText& text,
+                            const Utf8Document& document,
+                            const std::vector<SourceRange>& technical_ranges,
+                            const std::vector<ContextYear>& years,
+                            WarningSink& warnings,
+                            TypedCandidates& candidates) {
     auto& rejected = candidates.rejected;
+    std::vector<SourceRange> dotted_measurements;
     const auto protect_core = [&](const std::size_t begin,
                                   const std::size_t core_end,
                                   const CandidateSurfaceKind kind,
@@ -334,8 +336,18 @@ void collect_typed_continuations(const MappedText& text,
         const SourceRange range{span.byte_begin, span.byte_end - span.byte_begin};
         if (preserve_core || !admission.complete())
             rejected.insert(range);
-        else if (kind == CandidateSurfaceKind::Unit || kind == CandidateSurfaceKind::Currency)
+        else if (kind == CandidateSurfaceKind::Unit || kind == CandidateSurfaceKind::Currency) {
             candidates.typed_cores.push_back(range);
+            if (kind == CandidateSurfaceKind::Unit &&
+                !has_left_numeric_field(document, core.codepoint_begin) &&
+                document.bytes.substr(begin, core_end - begin).find('.') !=
+                    std::string_view::npos) {
+                const auto start = numeric_sign_begin(document, core.codepoint_begin);
+                const auto dotted = document.span_from_codepoints(start, admission.end);
+                dotted_measurements.push_back(
+                    {dotted.byte_begin, dotted.byte_end - dotted.byte_begin});
+            }
+        }
     };
     const auto protect_typed = [&](const std::vector<SourceRange>& ranges,
                                    CandidateSurfaceKind kind) {
@@ -370,6 +382,7 @@ void collect_typed_continuations(const MappedText& text,
         else
             rejected.insert(range);
     }
+    return dotted_measurements;
 }
 
 enum class NounGender { Masculine, Feminine, Neuter };
@@ -607,10 +620,11 @@ std::optional<std::string> bounded_noun_number(const std::string_view token,
     return value == 0 ? number_for_token(token, value) : noun_number(value, entry->gender);
 }
 
-void collect_typed_rejections(const MappedText& text,
-                              TypedCandidates& candidates,
-                              WarningSink& warnings,
-                              const std::vector<SourceRange>& technical_ranges) {
+std::vector<SourceRange>
+collect_typed_rejections(const MappedText& text,
+                         TypedCandidates& candidates,
+                         WarningSink& warnings,
+                         const std::vector<SourceRange>& technical_ranges) {
     const auto& document = candidates.document;
     // Admit dotted dates before the generic numeric and technical passes.  A
     // supported date core followed by a connector or lexical tail is one
@@ -643,10 +657,13 @@ void collect_typed_rejections(const MappedText& text,
                                }),
                 years.end());
     collect_leading_zero_years(text, document, technical_ranges, years, candidates.rejected);
-    collect_typed_continuations(text, document, technical_ranges, years, warnings, candidates);
+    return collect_typed_continuations(
+        text, document, technical_ranges, years, warnings, candidates);
 }
 
-SourceRangeIndex collect_compound_rejections(const MappedText& text, TypedCandidates& candidates) {
+SourceRangeIndex collect_compound_rejections(const MappedText& text,
+                                             TypedCandidates& candidates,
+                                             const std::vector<SourceRange>& dotted_measurements) {
     const auto& document = candidates.document;
     SourceRangeIndex competing;
     for (const auto& core : candidates.typed_cores)
@@ -723,6 +740,11 @@ SourceRangeIndex collect_compound_rejections(const MappedText& text, TypedCandid
                             {token->begin, token->integer_end - token->begin}))
             candidates.reject_local(*compound, "Unable to parse Russian decimal");
     }
+    // Recognition supplies a boundary, not a Russian reading. Mixed mode can
+    // still propose a complete English measurement before this local refusal.
+    for (const auto& range : dotted_measurements)
+        if (!candidates.grouping_barriers.overlaps(range))
+            candidates.reject_local(range, "Unable to parse Russian measurement");
     return deferred_groups;
 }
 
