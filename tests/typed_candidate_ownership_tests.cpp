@@ -97,6 +97,91 @@ bool independent_decimal_fields(const Check& check) {
     return true;
 }
 
+bool fields_after_decimal(const Check& check) {
+    const bool en = check.mode == Mode::En;
+    const std::string amount =
+        en ? "1234,56" : "одна тысяча двести тридцать четыре целых пятьдесят шесть сотых";
+    const std::vector<Diagnostic> first =
+        en ? std::vector<Diagnostic>{{11, 7, generic}} : std::vector<Diagnostic>{};
+    const auto clock = en ? "twelve hours thirty minutes" : "двенадцать часов тридцать минут";
+    for (const auto* gap : {" ", "\t", "\n", "\u00a0", "\u202f"}) {
+        if (!check(std::string("Сумма 1234,56") + gap + "12:30",
+                   "Сумма " + amount + gap + clock,
+                   first,
+                   false,
+                   "Сумма " + amount + " " + clock))
+            return false;
+    }
+    if (!check("Итого 1234,56 20%",
+               "Итого " + amount + (en ? " twenty percent" : " двадцать процентов"),
+               first) ||
+        !check("Сумма 1234,56 100%",
+               "Сумма " + amount + (en ? " one hundred percent" : " сто процентов"),
+               first) ||
+        !check("Сумма 1234,56 -100%",
+               "Сумма " + amount + (en ? " minus one hundred percent" : " минус сто процентов"),
+               first) ||
+        !check("Сумма 1234,56 192.168.1.1", "Сумма " + amount + " 192.168.1.1", first))
+        return false;
+    auto plus = first;
+    plus.push_back({19, 5, generic});
+    if (!check("Сумма 1234,56 +100%", "Сумма " + amount + " +100%", plus) ||
+        !check("Сумма 1234,56 −100%", "Сумма 1234,56 −100%", {{11, 15, generic}}))
+        return false;
+    if (en)
+        return check("Сумма 1234,56 2,5 кг",
+                     "Сумма 1234,56 2,5 кг",
+                     {{11, 7, generic}, {19, 8, generic}}) &&
+               check("Курс 1234,56 22.05.2024",
+                     "Курс 1234,56 22.05.2024",
+                     {{9, 7, generic}, {17, 10, generic}});
+    constexpr auto decimal = "Unable to parse Russian decimal";
+    for (const auto* sign : {"+", "-", "−"}) {
+        const auto attached = std::string("1234,56") + sign + "2";
+        if (check.mode == Mode::Ru && !check(attached, attached, {{0, attached.size(), decimal}}))
+            return false;
+    }
+    if (check.mode == Mode::Ru && !check("20241,2 3,14%",
+                                         "двадцать тысяч двести сорок одна целая две десятых три "
+                                         "целых четырнадцать сотых процента",
+                                         {}))
+        return false;
+    return check(
+               "Сумма 123,56 12:30",
+               "Сумма сто двадцать три целых пятьдесят шесть сотых двенадцать часов тридцать минут",
+               {}) &&
+           check("Сумма 1234,56 12 345 кг",
+                 "Сумма " + amount + " двенадцать тысяч триста сорок пять килограммов",
+                 {}) &&
+           check("Сумма 1234,56 100 000 кг", "Сумма 1234,56 100 000 кг", {{11, 15, decimal}}) &&
+           check("Сумма 345,1234 567 руб.", "Сумма 345,1234 567 руб.", {{11, 12, decimal}}) &&
+           check("Сумма 1234,2 000 192.168.1.1",
+                 "Сумма 1234,2 000 192.168.1.1",
+                 {{11, 10, decimal}}) &&
+           check("Сумма 1234,56 100 кѓ слово",
+                 "Сумма 1234,56 100 кѓ слово",
+                 {{11, 18, check.mode == Mode::Segment ? mixed : generic}}) &&
+           check("Курс 1234,56 22.05.2024",
+                 "Курс " + amount + " двадцать второе мая две тысячи двадцать четвёртого года",
+                 {}) &&
+           check("Сумма 1234,56 2,5 кг",
+                 "Сумма " + amount + " две целых пять десятых килограмма",
+                 {}) &&
+           check("Сумма 1234,56 100,5 кг",
+                 "Сумма " + amount + " сто целых пять десятых килограмма",
+                 {}) &&
+           check("Сумма 1234,56 100 кг", "Сумма " + amount + " сто килограммов", {}) &&
+           check("Сумма 1234,56 100 kg",
+                 "Сумма " + amount +
+                     (check.mode == Mode::Segment ? " one hundred kilograms" : " сто kg"),
+                 {},
+                 check.mode != Mode::Ru) &&
+           check("Сумма 1234,56 2 kg",
+                 "Сумма " + amount + (check.mode == Mode::Segment ? " two kilograms" : " два kg"),
+                 {},
+                 check.mode != Mode::Ru);
+}
+
 bool rejected_compounds(const Check& check) {
     const bool automatic = check.mode == Mode::Auto || check.mode == Mode::Segment;
     const auto count = check.mode == Mode::En ? "zero" : "ноль";
@@ -910,6 +995,7 @@ int main() {
     for (const auto mode : {Mode::Ru, Mode::En, Mode::Auto, Mode::Segment}) {
         const Check check{mode, {}};
         ok = independent_decimal_fields(check) && ok;
+        ok = fields_after_decimal(check) && ok;
         ok = group_separators(check) && ok;
         ok = rejected_compounds(check) && ok;
         if (!nonbreaking_groups(check) || !order(check) || !money(check) || !intersections(check) ||

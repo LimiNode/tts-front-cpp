@@ -504,7 +504,65 @@ bool is_numeric_surface_start(const Utf8Document& document, const std::size_t be
            (begin == 0 || !text::is_digit(document.points[begin - 1].value));
 }
 
-DecimalGroupIndex::DecimalGroupIndex(const Utf8Document& input) : document(input) {
+namespace {
+
+bool numeric_field_follows(const Utf8Document& document, std::size_t separator) {
+    const auto& points = document.points;
+    return separator + 1 < points.size() && text::is_numeric_separator(points[separator].value) &&
+           text::is_digit(points[separator + 1].value);
+}
+
+// Return the start of one complete triple, not a prefix of a longer run.
+std::optional<std::size_t>
+next_grouped_triple(const Utf8Document& document, std::size_t end, std::size_t limit) {
+    const auto& points = document.points;
+    if (end >= limit || !text::is_group_space(points[end].value))
+        return std::nullopt;
+    while (end < limit && text::is_group_space(points[end].value))
+        ++end;
+    const auto start = end;
+    while (end < limit && text::is_digit(points[end].value))
+        ++end;
+    if (end - start != 3)
+        return std::nullopt;
+    return start;
+}
+
+std::size_t decimal_continuation(const Utf8Document& document,
+                                 std::size_t end,
+                                 const SourceRangeIndex* fields,
+                                 const SourceRangeIndex& barriers) {
+    const auto& points = document.points;
+    const auto fraction_end = end;
+    if (numeric_field_follows(document, end) && text::is_numeric_sign(points[end].value))
+        end = scan_numeric_prefix(document, end).digits_end;
+    // Only the first triple can start a field of its own. A unit on the
+    // last triple of an ambiguous group cannot authorize a partial reading.
+    while (const auto next = next_grouped_triple(document, end, points.size())) {
+        const auto after = *next + 3;
+        const SourceRange triple{points[*next].offset, 3};
+        if (barriers.overlaps(triple) ||
+            (end == fraction_end &&
+             ((fields && fields->overlaps(triple)) || numeric_field_follows(document, after) ||
+              percent_end(document.bytes, triple.offset + triple.length))))
+            break;
+        end = after;
+    }
+    if (end == fraction_end)
+        return end;
+    while (end < points.size() &&
+           (text::is_letter(points[end].value) || text::is_combining_mark(points[end].value)))
+        ++end;
+    if (end < points.size() && points[end].value == '.')
+        ++end;
+    return end;
+}
+
+} // namespace
+
+DecimalGroupIndex::DecimalGroupIndex(const Utf8Document& input,
+                                     const SourceRangeIndex& admitted,
+                                     const SourceRangeIndex& barriers) {
     // A separator without an attached digit is punctuation, not a fractional field.
     std::size_t digits = 0;
     for (auto point = std::size_t{0}; point < input.points.size(); ++point) {
@@ -519,82 +577,57 @@ DecimalGroupIndex::DecimalGroupIndex(const Utf8Document& input) : document(input
                 ++end;
             const auto width = end - point - 1;
             if (width && (digits > 3 || width > 3)) {
-                while (end < input.points.size() && text::is_group_space(input.points[end].value))
-                    ++end;
-                fields.push_back(
-                    {input.points[point + 1].offset, input.span_from_codepoints(0, end).byte_end});
+                const auto& points = input.points;
+                // A suffix on the final triple cannot validate an overwide fraction.
+                const auto tail =
+                    decimal_continuation(input, end, width <= 3 ? &admitted : nullptr, barriers);
+                SourceRange compound{};
+                if (tail > end) {
+                    // A refusal also owns an attached sign and currency prefix.
+                    auto start = point - digits;
+                    if (start && text::is_numeric_sign(points[start - 1].value))
+                        --start;
+                    start = scan_currency_prefix_begin(input, start);
+                    const auto span = input.span_from_codepoints(start, tail);
+                    compound = {span.byte_begin, span.byte_end - span.byte_begin};
+                    while (end < points.size() && text::is_group_space(points[end].value))
+                        ++end;
+                }
+                fields.push_back({points[point + 1].offset,
+                                  input.span_from_codepoints(0, end).byte_end,
+                                  compound});
             }
         }
         digits = 0;
     }
 }
 
-bool DecimalGroupIndex::contains(const std::size_t byte_offset) const {
+const DecimalGroupIndex::Field* DecimalGroupIndex::find(const std::size_t byte_offset) const {
     const auto field = std::lower_bound(
         fields.begin(), fields.end(), byte_offset, [](const Field& range, std::size_t offset) {
             return range.end < offset;
         });
-    return field != fields.end() && field->begin <= byte_offset;
+    return field != fields.end() && field->begin <= byte_offset ? &*field : nullptr;
+}
+
+bool DecimalGroupIndex::contains(const std::size_t byte_offset) const {
+    return find(byte_offset) != nullptr;
 }
 
 std::optional<SourceRange> DecimalGroupIndex::compound(const NumericLiteral& decimal) const {
     if (!decimal.decimal())
         return std::nullopt;
-    const auto end = continuation_end(decimal.end);
-    if (end == decimal.end)
+    const auto* field = find(decimal.end);
+    if (!field || !field->compound.length)
         return std::nullopt;
-    // Recognition only accepts an ASCII minus. A refusal owns any attached
-    // sign and currency prefix, even when they cannot be pronounced.
-    auto point = codepoint_index_at_or_after(document, decimal.begin);
-    if (point && text::is_digit(document.points[point].value) &&
-        text::is_numeric_sign(document.points[point - 1].value))
-        --point;
-    const auto begin = document.points[scan_currency_prefix_begin(document, point)].offset;
-    return SourceRange{begin, end - begin};
+    return field->compound;
 }
 
 std::size_t DecimalGroupIndex::continuation_end(const std::size_t decimal_end) const {
-    if (!contains(decimal_end))
-        return decimal_end;
-    auto point = codepoint_index_at_or_after(document, decimal_end);
-    while (point < document.points.size() && text::is_group_space(document.points[point].value))
-        ++point;
-    if (point < document.points.size() && text::is_numeric_sign(document.points[point].value))
-        ++point;
-    const auto digits_begin = point;
-    while (point < document.points.size() && text::is_digit(document.points[point].value))
-        ++point;
-    if (point == digits_begin)
-        return decimal_end;
-    while (point < document.points.size() && text::is_group_space(document.points[point].value)) {
-        auto next = point;
-        while (next < document.points.size() && text::is_group_space(document.points[next].value))
-            ++next;
-        const auto group_begin = next;
-        while (next < document.points.size() && text::is_digit(document.points[next].value))
-            ++next;
-        if (next - group_begin != 3)
-            break;
-        point = next;
-    }
-    while (point < document.points.size() &&
-           (text::is_letter(document.points[point].value) ||
-            text::is_combining_mark(document.points[point].value)))
-        ++point;
-    if (point < document.points.size() && document.points[point].value == '.')
-        ++point;
-    return document.span_from_codepoints(0, point).byte_end;
+    const auto* field = find(decimal_end);
+    return field && field->compound.length ? field->compound.offset + field->compound.length
+                                           : decimal_end;
 }
-
-namespace {
-
-bool numeric_field_follows(const Utf8Document& document, std::size_t separator) {
-    const auto& points = document.points;
-    return separator + 1 < points.size() && text::is_numeric_separator(points[separator].value) &&
-           text::is_digit(points[separator + 1].value);
-}
-
-} // namespace
 
 NumericLeftBoundary numeric_left_boundary(const Utf8Document& document, std::size_t begin) {
     if (begin == 0)
@@ -930,18 +963,8 @@ std::size_t scan_currency_numeric_end(const Utf8Document& document,
 std::size_t scan_grouped_digits_end(const Utf8Document& document,
                                     std::size_t digits_end,
                                     const std::size_t limit) {
-    const auto& points = document.points;
-    while (digits_end < limit && text::is_group_space(points[digits_end].value)) {
-        auto next = digits_end;
-        while (next < limit && text::is_group_space(points[next].value))
-            ++next;
-        const auto start = next;
-        while (next < limit && text::is_digit(points[next].value))
-            ++next;
-        if (next - start != 3)
-            break;
-        digits_end = next;
-    }
+    while (const auto next = next_grouped_triple(document, digits_end, limit))
+        digits_end = *next + 3;
     return digits_end;
 }
 

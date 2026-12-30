@@ -48,7 +48,22 @@ bool check_decimal_fields() {
         return false;
     const Utf8Document adjacent("1234.5678:9 001; 2");
     const DecimalGroupIndex nested(adjacent);
-    return nested.continuation_end(12) == 15 && nested.continuation_end(9) == 9;
+    if (nested.continuation_end(12) != 15 || nested.continuation_end(9) != 9)
+        return false;
+    for (const auto* field : {"12:30", "22.05.2024", "20%", "100%", "100,5", "1234", "-100"}) {
+        const auto text = std::string("1234,56 ") + field;
+        const DecimalGroupIndex separate{Utf8Document(text)};
+        if (separate.contains(8) || separate.continuation_end(7) != 7)
+            return false;
+    }
+    const Utf8Document shielded("1234,56 100 kg; -1234,2 000 192.168.1.1");
+    SourceRangeIndex units, barriers;
+    units.insert({8, 6});
+    barriers.insert({shielded.bytes.find("192"), 11});
+    const DecimalGroupIndex indexed(shielded, units, barriers);
+    const auto owner = indexed.compound({16, 21, 23});
+    return !indexed.contains(8) && !indexed.compound({0, 4, 7}) && owner && owner->offset == 16 &&
+           owner->length == 11;
 }
 
 bool check_groups() {

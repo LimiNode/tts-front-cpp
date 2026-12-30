@@ -30,6 +30,11 @@ void TypedCandidates::build_groups(const std::vector<SourceRange>& technical_bar
         grouping_barriers.insert(range);
     for (const auto& range : technical_barriers)
         grouping_barriers.insert(range);
+    SourceRangeIndex fields;
+    for (const auto& core : typed_cores)
+        if (!rejected.overlaps(core))
+            fields.insert(core);
+    decimals = DecimalGroupIndex(document, fields, grouping_barriers);
     SourceRangeIndex malformed_groups;
     groups = scan_grouped_numeric_ranges(document, grouping_barriers, &malformed_groups);
     for (const auto& core : typed_cores)

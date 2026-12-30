@@ -47,11 +47,10 @@ enum class MixedRejection { Candidate, Boundary, Unparsed };
 // over any proposed rewrite intersecting the same numeric surface.
 struct TypedCandidates {
     TypedCandidates(Utf8Document input, SourceRangeIndex signed_colon_ranges);
-    // The decimal index borrows this object's immutable document.
     TypedCandidates(const TypedCandidates&) = delete;
     TypedCandidates& operator=(const TypedCandidates&) = delete;
     const Utf8Document document;
-    const DecimalGroupIndex decimals{document};
+    DecimalGroupIndex decimals;
     std::vector<SourceRange> groups;
     SourceRangeIndex grouping_barriers;
     SourceRangeIndex rejected;

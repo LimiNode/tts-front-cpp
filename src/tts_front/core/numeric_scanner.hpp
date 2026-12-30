@@ -248,17 +248,21 @@ bool has_context_boundary(std::string_view input, std::size_t byte_begin);
 // Both mixed recognition and decimal formatting query the same local byte interval.
 class DecimalGroupIndex {
   public:
-    explicit DecimalGroupIndex(const Utf8Document& input);
+    DecimalGroupIndex() = default;
+    explicit DecimalGroupIndex(const Utf8Document& input,
+                               const SourceRangeIndex& fields = {},
+                               const SourceRangeIndex& grouping_barriers = {});
     bool contains(std::size_t byte_offset) const;
     std::size_t continuation_end(std::size_t byte_end) const;
     std::optional<SourceRange> compound(const NumericLiteral& decimal) const;
 
   private:
-    const Utf8Document& document;
     struct Field {
         std::size_t begin;
         std::size_t end;
+        SourceRange compound;
     };
+    const Field* find(std::size_t byte_offset) const;
     std::vector<Field> fields;
 };
 
