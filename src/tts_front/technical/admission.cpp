@@ -417,7 +417,7 @@ MappedText protect_numeric_candidates(MappedText text,
         }
 
         const auto numeric = scan_numeric_prefix(document, index);
-        auto end_index = scan_grouped_digits_end(document, numeric.digits_end);
+        auto end_index = scan_grouped_digits_end(document, numeric);
         if (end_index < points.size() &&
             (points[end_index].value == '.' || points[end_index].value == ',' ||
              points[end_index].value == ':') &&

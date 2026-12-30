@@ -151,8 +151,11 @@ std::optional<std::size_t> scan_signed_colon_prefix(const Utf8Document& document
 // complete neutral boundary used before typed continuation admission.
 std::size_t scan_currency_numeric_end(const Utf8Document& document, std::size_t numeric_begin);
 
-// Continue a digit run across horizontal whitespace and exact triples.
-std::size_t scan_grouped_digits_end(const Utf8Document& document, std::size_t digits_end);
+// The digit run at begin follows an immediately adjacent numeric field separator.
+bool has_left_numeric_field(const Utf8Document& document, std::size_t begin);
+
+// Continue a grouping head across horizontal whitespace and exact triples.
+std::size_t scan_grouped_digits_end(const Utf8Document& document, const NumericSurface& numeric);
 
 // Ordered, disjoint grouping extents. A recognized owner ends one scan and
 // starts another. An overwide head still belongs to the rejection extent;

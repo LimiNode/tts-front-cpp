@@ -448,18 +448,22 @@ std::vector<SourceRange> scan_unsupported_currency_cores(const Utf8Document& doc
         const auto simple_symbol = literal_end(document, suffix, "₽");
         // All interior groups share the next separator and suffix, but the
         // final group can still match on its own. Never skip past it on a miss.
-        grouped.advance(document, numeric.digits_end);
+        const bool grouping_head = !has_left_numeric_field(document, point);
+        if (grouping_head)
+            grouped.advance(document, numeric.digits_end);
+        const auto grouped_word = grouping_head ? grouped.word_end : 0;
+        const auto grouped_symbol = grouping_head ? grouped.symbol_end : 0;
         auto begin = point;
         const bool first_group_fits = numeric.digits_end - numeric.digits_begin <= 3;
         auto end = simple_word;
         if (!end && first_group_fits)
-            end = grouped.word_end;
+            end = grouped_word;
         if (!end)
-            end = first_group_fits && grouped.symbol_end ? grouped.symbol_end : simple_symbol;
+            end = first_group_fits && grouped_symbol ? grouped_symbol : simple_symbol;
         if (!end && !first_group_fits) {
             // The old unanchored grammar may start at the last three digits.
             begin = numeric.digits_end - 3;
-            end = grouped.word_end ? grouped.word_end : grouped.symbol_end;
+            end = grouped_word ? grouped_word : grouped_symbol;
         }
         if (end != 0) {
             const auto span = document.span_from_codepoints(begin, end);

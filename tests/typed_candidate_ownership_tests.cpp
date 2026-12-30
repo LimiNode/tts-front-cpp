@@ -236,6 +236,24 @@ bool governed_group_before_protection(const Check& check) {
            check("после 0 123 192.168.1.1; 4", "после ста двадцати трёх" + tail, {});
 }
 
+bool currency_after_decimal(const Check& check) {
+    if (check.mode == Mode::En)
+        return check("Сумма 1234,56 100,10 $; 4",
+                     "Сумма 1234,56 100,10 $; four",
+                     {{19, 8, generic}, {11, 7, generic}});
+    const std::string amount =
+        "Сумма одна тысяча двести тридцать четыре целых пятьдесят шесть сотых";
+    const auto refusal = check.mode == Mode::Segment ? mixed : generic;
+    return check("Сумма 1234,56 100,10 руб.", amount + " сто рублей десять копеек.", {}) &&
+           check("Сумма 12,50 100,10 руб.",
+                 "Сумма двенадцать целых пятьдесят сотых сто рублей десять копеек.",
+                 {}) &&
+           check("Сумма 1234,56 200,50 ₽; 4", amount + " 200,50 ₽; четыре", {{19, 10, refusal}}) &&
+           check("Сумма 1234,56 100,10 $; 4", amount + " 100,10 $; четыре", {{19, 8, generic}}) &&
+           check(
+               "Сумма 1234,56 100,10 руб́; 4", amount + " 100,10 руб́; четыре", {{19, 15, refusal}});
+}
+
 bool rejected_compounds(const Check& check) {
     const bool automatic = check.mode == Mode::Auto || check.mode == Mode::Segment;
     const auto count = check.mode == Mode::En ? "zero" : "ноль";
@@ -1050,6 +1068,7 @@ int main() {
         const Check check{mode, {}};
         ok = independent_decimal_fields(check) && ok;
         ok = fields_after_decimal(check) && ok;
+        ok = currency_after_decimal(check) && ok;
         ok = governed_group_before_protection(check) && ok;
         ok = group_separators(check) && ok;
         ok = rejected_compounds(check) && ok;

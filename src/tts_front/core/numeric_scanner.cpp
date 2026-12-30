@@ -641,6 +641,13 @@ NumericLeftBoundary numeric_left_boundary(const Utf8Document& document, std::siz
     return NumericLeftBoundary::Independent;
 }
 
+bool has_left_numeric_field(const Utf8Document& document, const std::size_t begin) {
+    const auto& points = document.points;
+    return begin > 1 && begin < points.size() && text::is_digit(points[begin - 2].value) &&
+           text::is_field_separator(points[begin - 1].value) &&
+           numeric_field_follows(document, begin - 1);
+}
+
 AdmissionResult scan_admission(const Utf8Document& document, SourceSpan match) {
     const auto& points = document.points;
     const auto end = match.codepoint_end;
@@ -1096,8 +1103,10 @@ std::size_t scan_currency_numeric_end(const Utf8Document& document, std::size_t 
     return scan_currency_numeric_end(document, numeric_begin, document.points.size());
 }
 
-std::size_t scan_grouped_digits_end(const Utf8Document& document, std::size_t digits_end) {
-    return scan_grouped_digits_end(document, digits_end, document.points.size());
+std::size_t scan_grouped_digits_end(const Utf8Document& document, const NumericSurface& numeric) {
+    return has_left_numeric_field(document, numeric.digits_begin)
+               ? numeric.digits_end
+               : scan_grouped_digits_end(document, numeric.digits_end, document.points.size());
 }
 
 std::vector<SourceRange> scan_grouped_numeric_ranges(const Utf8Document& document,
