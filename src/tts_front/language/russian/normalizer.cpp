@@ -160,6 +160,13 @@ bool unsupported_genitive_value(const long long value) {
     return genitive_requires_noun_gender(value) || std::llabs(value) > 999;
 }
 
+constexpr auto grouped_genitive_message = "Unable to inflect compound genitive";
+
+bool unsupported_genitive_group(std::string_view compact) {
+    long long value = 0;
+    return !try_parse_long(compact, value) || unsupported_genitive_value(value);
+}
+
 std::string
 number_or_original(const std::string& token, WarningSink& warnings, SourceRange source) {
     long long value = 0;
@@ -639,7 +646,7 @@ void collect_typed_rejections(const MappedText& text,
     collect_typed_continuations(text, document, technical_ranges, years, warnings, candidates);
 }
 
-void collect_compound_rejections(const MappedText& text, TypedCandidates& candidates) {
+SourceRangeIndex collect_compound_rejections(const MappedText& text, TypedCandidates& candidates) {
     const auto& document = candidates.document;
     SourceRangeIndex competing;
     for (const auto& core : candidates.typed_cores)
@@ -686,29 +693,27 @@ void collect_compound_rejections(const MappedText& text, TypedCandidates& candid
         if (!overlaps_preserved_range(text, begin, end))
             candidates.rejected.insert({begin, end - begin});
     }
+    SourceRangeIndex deferred_groups;
     for (const auto& match : governed_numbers(text.text, patterns().genitive_governor, ".,")) {
         const auto begin = match.number.begin;
         if (!has_genitive_prefix(text, begin))
             continue;
         const auto digits = begin + (text.text[begin] == '-');
         const auto group = grouped_literal_end(text.text, digits, DigitGrouping::Space);
-        // A lexical attachment or another decimal field makes the triple a
-        // fragment, not a compactable integer. Leave it to structural admission.
-        if (group && !scan_admission(document, document.span_from_bytes(begin, group)).complete())
+        // A fragment has no final magnitude yet. Keep only the head: a
+        // shielded neighbor may expose a shorter group with the same origin.
+        if (group && !scan_admission(document, document.span_from_bytes(begin, group)).complete()) {
+            deferred_groups.insert(text.source_range(begin, match.number.integer_end));
             continue;
+        }
         // The last triple has the same suffix and endpoint as the compact number.
         const auto end = unsupported_genitive_end(document, group ? group - 3 : begin);
         if (end > begin)
             candidates.reject_local({begin, end - begin},
                                     "Unable to inflect a compound numeric surface");
-        else if (group) {
-            long long value = 0;
-            const auto compact =
-                compact_group(document.bytes.substr(begin, group - begin), DigitGrouping::Space);
-            if (!try_parse_long(compact, value) || unsupported_genitive_value(value))
-                candidates.reject_local({begin, group - begin},
-                                        "Unable to inflect compound genitive");
-        }
+        else if (group && unsupported_genitive_group(compact_group(
+                              document.bytes.substr(begin, group - begin), DigitGrouping::Space)))
+            candidates.reject_local({begin, group - begin}, grouped_genitive_message);
     }
     std::size_t cursor = 0;
     while (const auto token = next_numeric_literal(text.text, cursor, ",")) {
@@ -718,13 +723,18 @@ void collect_compound_rejections(const MappedText& text, TypedCandidates& candid
                             {token->begin, token->integer_end - token->begin}))
             candidates.reject_local(*compound, "Unable to parse Russian decimal");
     }
+    return deferred_groups;
 }
 
-MappedText normalize(MappedText text, WarningSink& warnings, ProtectedSpans protected_spans) {
+MappedText normalize(MappedText text,
+                     WarningSink& warnings,
+                     ProtectedSpans protected_spans,
+                     const SourceRangeIndex& deferred_groups) {
     text = technical::protect_numeric_candidates(std::move(text), warnings, protected_spans);
     text = technical::protect(std::move(text), protected_spans);
     text = protect_malformed_numeric_candidates(
         std::move(text), warnings, protected_spans, admission_rules());
+    std::vector<SourceRange> pending_genitives;
     {
         const Utf8Document document(text.text);
         auto edits = grouped_number_edits(text, document, DigitGrouping::Space);
@@ -736,11 +746,20 @@ MappedText normalize(MappedText text, WarningSink& warnings, ProtectedSpans prot
                             const auto point = codepoint_index_at_or_after(document, edit.end) - 3;
                             const auto tail = scan_candidate_surface(
                                 document, point, CandidateSurfaceKind::Contextual, &cursor);
-                            return preserve_adjacent_protected_continuation(
-                                text,
-                                edit.begin,
-                                scan_protected_connector_end(document, tail.end),
-                                warnings);
+                            if (preserve_adjacent_protected_continuation(
+                                    text,
+                                    edit.begin,
+                                    scan_protected_connector_end(document, tail.end),
+                                    warnings))
+                                return true;
+                            const auto source = text.source_range(edit.begin, edit.end);
+                            if (!deferred_groups.overlaps(source) ||
+                                !unsupported_genitive_group(edit.replacement))
+                                return false;
+                            // Reserve the bytes now, report in the genitive pass.
+                            warnings.preserve(source);
+                            pending_genitives.push_back(source);
+                            return true;
                         }),
                     edits.end());
         if (!edits.empty())
@@ -878,18 +897,31 @@ MappedText normalize(MappedText text, WarningSink& warnings, ProtectedSpans prot
                 // gender-neutral enough for the supported plural contexts.
                 if (unsupported_genitive_value(value)) {
                     warnings.add(WarningCode::UnresolvedNumber,
-                                 "Unable to inflect compound genitive",
+                                 grouped_genitive_message,
                                  source.source_range(number.begin, number.end));
                     return source.text.substr(begin, number.end - begin);
                 }
                 return source.text.substr(begin, number.begin - begin) + genitive_number(value);
             };
         std::vector<SourceEdit> edits;
+        auto pending = pending_genitives.begin();
+        const auto report_through = [&](std::size_t offset) {
+            while (pending != pending_genitives.end() && pending->offset <= offset) {
+                warnings.add_range(WarningCode::UnresolvedNumber,
+                                   grouped_genitive_message,
+                                   pending->offset,
+                                   pending->length);
+                ++pending;
+            }
+        };
         for (const auto& match : governed_numbers(text.text, patterns().genitive_governor, ".,")) {
+            if (pending != pending_genitives.end())
+                report_through(text.source_range(match.number.begin, match.number.end).offset);
             if (!overlaps_preserved_range(text, match.prefix, match.number.end))
                 edits.push_back(
                     {match.prefix, match.number.end, inflect(match.prefix, match.number, text)});
         }
+        report_through(std::string::npos);
         if (!edits.empty())
             text = apply_source_edits(text, std::move(edits));
     }

@@ -182,6 +182,42 @@ bool fields_after_decimal(const Check& check) {
                  check.mode != Mode::Ru);
 }
 
+bool governed_group_before_protection(const Check& check) {
+    constexpr auto inflection = "Unable to inflect compound genitive";
+    const bool en = check.mode == Mode::En;
+    const std::string tail = en ? " 192.168.1.1; four" : " 192.168.1.1; четыре";
+    for (const std::string gap : {" ", "\u00a0", "\u202f"}) {
+        const auto input = "после 1" + gap + "200 192.168.1.1; 4";
+        const auto literal = "после 1" + gap + "200" + tail;
+        const auto target = en ? "после one thousand two hundred" + tail : "после 1 200" + tail;
+        const std::vector<Diagnostic> warnings =
+            en ? std::vector<Diagnostic>{}
+               : std::vector<Diagnostic>{{11, 4 + gap.size(), inflection}};
+        if (!check.expect(input, true, target, warnings, false) ||
+            !(gap == " "
+                  ? check.expect(input, false, target, warnings, false)
+                  : check.expect(input, false, literal, {{11, 4 + gap.size(), generic}}, false)))
+            return false;
+    }
+    if (en)
+        return check("после 2 000:5 ₽", "после 2 000:5 ₽", {{11, 11, generic}});
+    const std::vector<Diagnostic> currency =
+        check.mode == Mode::Segment
+            ? std::vector<Diagnostic>{{11, 11, mixed}}
+            : std::vector<Diagnostic>{{17, 5, generic}, {11, 5, inflection}};
+    return check("после 2 000:5 ₽", "после 2 000:5 ₽", currency) &&
+           check("после 12345; после 1 200 192.168.1.1; 4",
+                 "после 12345; после 1 200" + tail,
+                 {{11, 5, inflection}, {29, 5, inflection}}) &&
+           check("после 1 200,15.50 $; 4",
+                 "после 1 200,15.50 $; четыре",
+                 {{17, 7, generic}, {11, 5, inflection}}) &&
+           check("после 1 200 22.05.2024; 4",
+                 "после 1 200 22.05.2024; четыре",
+                 {{11, 5, inflection}, {17, 11, generic}}) &&
+           check("после 0 123 192.168.1.1; 4", "после ста двадцати трёх" + tail, {});
+}
+
 bool rejected_compounds(const Check& check) {
     const bool automatic = check.mode == Mode::Auto || check.mode == Mode::Segment;
     const auto count = check.mode == Mode::En ? "zero" : "ноль";
@@ -996,6 +1032,7 @@ int main() {
         const Check check{mode, {}};
         ok = independent_decimal_fields(check) && ok;
         ok = fields_after_decimal(check) && ok;
+        ok = governed_group_before_protection(check) && ok;
         ok = group_separators(check) && ok;
         ok = rejected_compounds(check) && ok;
         if (!nonbreaking_groups(check) || !order(check) || !money(check) || !intersections(check) ||
