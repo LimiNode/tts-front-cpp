@@ -146,6 +146,24 @@ bool fields_after_decimal(const Check& check) {
                                          "целых четырнадцать сотых процента",
                                          {}))
         return false;
+    if (check.mode == Mode::Segment) {
+        // An intact quantity delimits the decimal even when its own left
+        // boundary prevents a mixed reading. A marked unit is not intact.
+        for (const std::string gap : {"\u00a0", "\u202f"}) {
+            const auto input = "Сумма 1234,56" + gap + "100 кг";
+            if (!check.expect(input,
+                              false,
+                              "Сумма " + amount + gap + "100 кг",
+                              {{18 + gap.size(), 8, boundary}}) ||
+                !check.expect(input, true, "Сумма " + amount + " сто килограммов", {}) ||
+                !check(input + "\u0301 слово",
+                       input + "\u0301 слово",
+                       {{11, 17 + gap.size(), mixed}},
+                       false,
+                       "Сумма 1234,56 100 кѓ слово"))
+                return false;
+        }
+    }
     return check(
                "Сумма 123,56 12:30",
                "Сумма сто двадцать три целых пятьдесят шесть сотых двенадцать часов тридцать минут",

@@ -30,10 +30,11 @@ void TypedCandidates::build_groups(const std::vector<SourceRange>& technical_bar
         grouping_barriers.insert(range);
     for (const auto& range : technical_barriers)
         grouping_barriers.insert(range);
+    // A complete typed core starts a separate field even if the mixed
+    // formatter must leave it literal. Rejections still veto edits in apply().
     SourceRangeIndex fields;
     for (const auto& core : typed_cores)
-        if (!rejected.overlaps(core))
-            fields.insert(core);
+        fields.insert(core);
     decimals = DecimalGroupIndex(document, fields, grouping_barriers);
     SourceRangeIndex malformed_groups;
     groups = scan_grouped_numeric_ranges(document, grouping_barriers, &malformed_groups);
