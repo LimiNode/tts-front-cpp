@@ -143,3 +143,65 @@ Repeated RU dimensions fitted 2.112x, isolated replacements 2.195x.
 A separate three-sample reproduction at 80,000 repetitions of `24×7.`
 measured 4.187 s on #114 and 3.653 s here (medians).
 These are local results, not cross-machine timing thresholds.
+
+## Follow-up after review of da4cab0
+
+The public result on `da4cab0` could still read only the integer part in
+`Сумма 1234,56 100,10 руб.`. The word and symbol currency passes were
+treating `56` as a new grouping head; the technical postfix pass did
+the same for `$`. The shared scanner now distinguishes a digit run
+inside a decimal or clock field from a head that can own spaced triples.
+Only grouping uses that distinction. Simple nested currency candidates
+are still checked, including the legacy cases from #108.
+
+| Input (Russian, cleanup off) | Result and original byte span |
+| --- | --- |
+| `Сумма 1234,56 100,10 руб.` | Both fields read completely, no numeric warning |
+| `Сумма 1234,56 200,50 ₽; 4` | Read the decimal and final number; preserve the right field at 19:10 |
+| `Вес 1234,56 100.5 кг; 4` | Read the decimal and final number; preserve the dotted measurement at 15:10 |
+| `Сумма 1234,56+2,5` / `Сумма 1234,56-2.5` | Preserve both operands at 11:11 |
+| `Сумма 1234,56−12:30` | Preserve both operands at 11:15 |
+| `Сумма 1234,56+12:30/4; 4` | Preserve the compound at 11:15; read the final number |
+
+A dotted measurement has a scanner-owned boundary but no Russian reading.
+The Russian preflight retains the extent for grouping and defers the refusal
+until complete mixed replacements have been proposed. This preserves the
+English reading of `100.5 kg` in SegmentCandidates. Comma measurements,
+technical owners and dates keep their existing paths. A sign on a literal
+unsupported measurement is included in its span.
+
+An attached sign keeps the full immediately following numeric field,
+including comma, dot and clock separators. A completed right-hand field
+does not start a new space-grouped number. Attached suffixes and connectors
+reuse typed continuation admission with a document-local cursor; a semicolon
+still ends the compound. In particular `$/4` must not become readable just
+because a longer preceding span is already preserved.
+
+The independent review's 720 currency, 864 neighbor, 1,152 measurement and
+432 attached-sign checks pass. The earlier independent tests and the quality
+baseline remain unchanged. Two new workloads are in the same scaling gate
+with the existing 3.25x limit:
+
+```sh
+.build/release/tts_front_numeric_suffix_benchmark adjacent-fields ru
+.build/release/tts_front_numeric_suffix_benchmark signed-fields ru
+```
+
+The comparison against da4cab0 replays the same 2,564,832 public rows,
+including all 20 previous streams. Of 18,604 changed results, 3,358
+are due to currency starts, 14,212 to dotted measurements and 1,034
+to attached right-hand fields. There are 7,586 text changes and 6,763
+new refusals, all new refusals for unsupported Russian dotted measurements.
+There are no new duplicate/overlapping spans or missing rejected
+strings in these streams. The 174 inherited pronunciation observations
+are unchanged. Another 33,600 boundary-neighbor calls in all four modes
+account for 3,588 changes. The evidence records both output fields and
+the complete ordered diagnostics for every changed row, before and after
+each stage. LF and CRLF copies of the 57,246-entry independent stream
+produce the same 457,968 results.
+
+This is not a new technical-identifier policy. For example, attached
+lexical prefixes such as `АБ-7,1 100,10 руб.` still produce a structural
+refusal; neither output partially reads those bytes. The exact extent of
+technical ownership and the inherited pronunciation observations remain
+separate from these fixes.
