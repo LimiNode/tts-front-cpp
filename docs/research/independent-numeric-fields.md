@@ -6,14 +6,16 @@ This does not change the public API, calibration data or published archives.
 
 ## Ownership
 
-* **R113-01** (`4ad201e`). The language collectors already identify admissible
-  unit and currency cores. Admission supplies these and its existing technical,
+* **R113-01** (`4ad201e`, `3d9fa36`). The language collectors already identify
+  complete unit and currency cores. Admission supplies these and its existing technical,
   calendar and signed-colon barriers to the decimal index before asking for
   grouped extents. A wide integer or fraction does not by itself own the next
   number. Only a complete whitespace-linked triple can start a group. A sign
   attached directly to the fraction is still a continuation. A separate sign,
-  a new numeric field such as a date or clock, a percentage, an admitted core
+  a new numeric field such as a date or clock, a percentage, a complete core
   after a supported-width fraction, or a protected neighbor prevents capture.
+  Recognition is independent of permission to rewrite: a mixed boundary
+  rejection does not undo the boundary of an otherwise complete quantity.
   Other structural rules may still reject an entire range, such as a spaced
   Unicode minus. A suffix cannot split an already ambiguous group.
   The index stores the refusal extent, including attached signs and currency
@@ -45,6 +47,7 @@ Both output fields are checked. Unless noted, the mode is Russian.
 | `Сумма 1234,56 2,5 кг` | 11:9 | read both quantities, no warning |
 | `20241,2 3,14%` (field-neighbors 227817) | 0:9 | exact #112 reading, no warning |
 | `Сумма 1234,56 100 кг` | 11:11 | separate `сто килограммов` |
+| `Сумма 1234,56 100 кг` (NNBSP, Segment, no cleanup) | 11:18 | decimal read, literal `100 кг` with 21:8 |
 | `1234,2 000 кѓ` | 0:17 | unchanged, one refusal |
 | `Сумма 1234,56 100 000 кг` | 11:15 | unchanged, no partial reading of the final triple |
 | `Сумма 1234,2 000 192.168.1.1` | 11:15 | same bytes, 11:10 excludes the IP |
@@ -67,13 +70,13 @@ The original 134-row overlap check passed all 1,072 calls.
 
 | Public streams (sets may intersect) | Calls | Changed vs #114 | Exact #112 among changed | R113-02 only |
 | --- | ---: | ---: | ---: | ---: |
-| 13 previous main streams | 1,377,872 | 5,734 | 4,789 | 0 |
+| 13 previous main streams | 1,377,872 | 5,927 | 4,982 | 0 |
 | mini, nouns, signed, focus | 6,240 | 30 | 13 | 0 |
 | neighbors-extra | 459,960 | 24,440 | 14,213 | 1,494 |
-| custom | 692,344 | 23,845 | 20,285 | 18 |
-| adjacent-fields | 28,416 | 3,660 | 2,946 | 336 |
+| custom | 692,344 | 24,642 | 21,082 | 18 |
+| adjacent-fields | 28,416 | 3,684 | 2,970 | 336 |
 
-The main streams include 5,226 text changes and 508 diagnostic-only
+The main streams include 5,287 text changes and 640 diagnostic-only
 changes. Of the 945 changed rows not identical to #112, 62 changed only
 diagnostics, 546 now read the fields without a numeric refusal, and 337
 still have a local refusal. For example, in Segment mode `Цена: 1234,2 000 MB`
@@ -90,9 +93,14 @@ numeric warning. In the new stream 12 warnings on triples before an IP
 narrow in scope where #112 had read a standalone zero across NBSP/NNBSP.
 The remaining group is still ambiguous; its warning is retained.
 
-Comparing the scanner-only commit with the full correction isolates
-R113-02. All differences preserve non-whitespace bytes and **ordered**
-diagnostics. Neither output loses the governed group on either independent
+Comparing `4ad201e` with `bf86333` isolates R113-02. All differences
+preserve non-whitespace bytes and **ordered** diagnostics. The subsequent
+field-boundary simplification changes 1,014 rows across all streams,
+only in Segment mode without cleanup. Each now matches #112 exactly.
+A further 8,190 comparisons check that the combined result agrees with
+both fields in isolation, using the same intervening whitespace and
+shifting the right-hand warnings by the byte length of the inserted text.
+Neither output loses the governed group on either independent
 stream. There are no duplicate or overlapping numeric spans. The 174
 pronunciation-only literal mismatches involving technical readings in
 neighbors-extra (e.g. `после 1 RTX 4090; 4`) match #114 byte for byte.
@@ -123,15 +131,15 @@ python3 -B tools/generate_typed_ownership_probes.py .temp/fields
 The previous nine generated input streams have unchanged bytes.
 `adjacent-fields.hex`: 3,552 unique inputs in eight mode/spacing combinations,
 SHA-256 `04f7835642d143f4cf17e3796823af1c3c4ebf5bf8fff9264aa5ba2242478ebf`.
-Result SHA-256 `87341d329ac713dcf362d2b4fbda31da2ca16d8836b8a9bc485b38bf8ea6b446`
+Result SHA-256 `29ced394f11cc554550c819b68d3585fc51604a10974e5d3684e01d786a18f44`
 (#114: `0591e3379117c41b6cf7bdce89d7204cc8c52114c0f00511177bed4a62d641ff`).
 
 All 49 prior numeric suffix and 19 Russian typed workloads passed.
 Including the new calendar workload, the highest fitted doubling of the
-69 was 2.204x (limit 3.25x). The calendar workload verifies both texts
+69 was 2.232x (limit 3.25x). The calendar workload verifies both texts
 and no warnings for 500 through 8,000 successive `1234,56 22.05.2024`
-pairs: 0.076 / 0.152 / 0.308 / 0.597 / 1.278 seconds, 2.018x fitted.
-Repeated RU dimensions fitted 2.085x, isolated replacements 2.173x.
+pairs: 0.071 / 0.144 / 0.297 / 0.620 / 1.233 seconds, 2.049x fitted.
+Repeated RU dimensions fitted 2.112x, isolated replacements 2.195x.
 A separate three-sample reproduction at 80,000 repetitions of `24×7.`
-measured 4.187 s on #114 and 3.893 s here (medians).
+measured 4.187 s on #114 and 3.653 s here (medians).
 These are local results, not cross-machine timing thresholds.
