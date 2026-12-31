@@ -192,6 +192,7 @@ TextFrontendResult TextFrontend::process(std::string_view input,
                                                 &signed_colon_ranges);
         detail::ProtectedSpans protected_spans;
         detail::SourceRangeIndex deferred_groups;
+        detail::NumericOwnership numeric_ownership;
         {
             detail::TypedCandidates candidates(std::move(document), std::move(signed_colon_ranges));
             const bool segmented =
@@ -220,12 +221,15 @@ TextFrontendResult TextFrontend::process(std::string_view input,
                     text, candidates, dominant, foreign, language, has_latin, *technical_index);
             if (russian)
                 deferred_groups = detail::russian::collect_compound_rejections(
-                    text, candidates, dotted_measurements);
+                    text, candidates, dotted_measurements, numeric_ownership);
             candidates.apply(text, warning_sink, protected_spans);
         }
         if (language == Language::Russian)
-            text = detail::russian::normalize(
-                std::move(text), warning_sink, std::move(protected_spans), deferred_groups);
+            text = detail::russian::normalize(std::move(text),
+                                              warning_sink,
+                                              std::move(protected_spans),
+                                              deferred_groups,
+                                              numeric_ownership);
         else
             text = detail::english::normalize(
                 std::move(text), warning_sink, std::move(protected_spans));

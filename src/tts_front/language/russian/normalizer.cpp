@@ -663,11 +663,14 @@ collect_typed_rejections(const MappedText& text,
 
 SourceRangeIndex collect_compound_rejections(const MappedText& text,
                                              TypedCandidates& candidates,
-                                             const std::vector<SourceRange>& dotted_measurements) {
+                                             const std::vector<SourceRange>& dotted_measurements,
+                                             NumericOwnership& ownership) {
     const auto& document = candidates.document;
     SourceRangeIndex competing;
-    for (const auto& core : candidates.typed_cores)
+    for (const auto& core : candidates.typed_cores) {
         competing.insert(core);
+        ownership.fields.insert(text.source_range(core.offset, core.offset + core.length));
+    }
     for (const auto& edit : candidates.replacements)
         competing.insert({edit.begin, edit.end - edit.begin});
     for (const auto& group : candidates.groups)
@@ -740,22 +743,33 @@ SourceRangeIndex collect_compound_rejections(const MappedText& text,
                             {token->begin, token->integer_end - token->begin}))
             candidates.reject_local(*compound, "Unable to parse Russian decimal");
     }
-    // Recognition supplies a boundary, not a Russian reading. Mixed mode can
-    // still propose a complete English measurement before this local refusal.
-    for (const auto& range : dotted_measurements)
-        if (!candidates.grouping_barriers.overlaps(range))
+    // Let a joined structural owner include the unreadable unit before either
+    // range is emitted. A complete mixed reading remains opaque in that pass.
+    for (const auto& range : dotted_measurements) {
+        if (candidates.grouping_barriers.overlaps(range))
+            continue;
+        const auto start = codepoint_index_at_or_after(document, range.offset);
+        if (candidates.rejected.overlaps(range) || candidates.has_proposed_edit(range) ||
+            has_opaque_left_numeric_connector(document, start) ||
+            scan_currency_prefix_begin(document, start) != start)
             candidates.reject_local(range, "Unable to parse Russian measurement");
+        else
+            ownership.pending_measurements.insert(
+                text.source_range(range.offset, range.offset + range.length));
+    }
     return deferred_groups;
 }
 
 MappedText normalize(MappedText text,
                      WarningSink& warnings,
                      ProtectedSpans protected_spans,
-                     const SourceRangeIndex& deferred_groups) {
-    text = technical::protect_numeric_candidates(std::move(text), warnings, protected_spans);
+                     const SourceRangeIndex& deferred_groups,
+                     const NumericOwnership& ownership) {
+    text = technical::protect_numeric_candidates(
+        std::move(text), warnings, protected_spans, &ownership.fields);
     text = technical::protect(std::move(text), protected_spans);
     text = protect_malformed_numeric_candidates(
-        std::move(text), warnings, protected_spans, admission_rules());
+        std::move(text), warnings, protected_spans, admission_rules(), &ownership);
     std::vector<SourceRange> pending_genitives;
     {
         const Utf8Document document(text.text);

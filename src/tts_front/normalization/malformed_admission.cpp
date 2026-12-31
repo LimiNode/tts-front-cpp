@@ -67,7 +67,8 @@ std::vector<SourceEdit> numeric_candidate_edits(const MappedText& text,
                                                 ProtectedSpans& protected_spans,
                                                 const AdmissionRules& rules,
                                                 const std::vector<SourceRange>* technical_ranges,
-                                                SourceRangeIndex* signed_colon_ranges = nullptr) {
+                                                SourceRangeIndex* signed_colon_ranges = nullptr,
+                                                const NumericOwnership* ownership = nullptr) {
     if (!source_document.valid)
         return {};
     std::optional<Utf8Document> masked;
@@ -86,6 +87,13 @@ std::vector<SourceEdit> numeric_candidate_edits(const MappedText& text,
     }
     const auto& document = masked ? *masked : source_document;
     const auto& points = document.points;
+    auto fields = ownership ? text.project_visible_ranges(ownership->fields) : SourceRangeIndex{};
+    if (ownership && text.preserved_ranges)
+        for (const auto& range : text.project_visible_ranges(*text.preserved_ranges))
+            fields.insert(range);
+    const auto measurements = ownership
+                                  ? text.project_visible_ranges(ownership->pending_measurements)
+                                  : SourceRangeIndex{};
     std::vector<SourceEdit> edits;
     // Protected spans are emitted as well-formed control-byte markers. Carry
     // one forward state instead of searching backwards through the text for
@@ -157,7 +165,8 @@ std::vector<SourceEdit> numeric_candidate_edits(const MappedText& text,
             continue;
         }
 
-        auto structure_scan = scan_numeric_structure(document, index, numeric, contextual);
+        auto structure_scan = scan_numeric_structure(
+            document, index, numeric, contextual, ownership ? &fields : nullptr);
         if (!structure_scan) {
             ++index;
             continue;
@@ -197,8 +206,9 @@ std::vector<SourceEdit> numeric_candidate_edits(const MappedText& text,
             rules.classify_surface(
                 unit, document, suffix.codepoint_begin, known_stem, valid_surface);
         }
-        finish_numeric_structure(document, analysis, suffix, known_stem, valid_surface);
-        const auto end = document.span_from_codepoints(index, analysis.end_index).byte_end;
+        finish_numeric_structure(
+            document, analysis, suffix, known_stem, valid_surface, ownership ? &fields : nullptr);
+        auto end = document.span_from_codepoints(index, analysis.end_index).byte_end;
         const auto candidate = document.bytes.substr(begin, end - begin);
         const auto currency_prefix_begin = analysis.prefix_begin;
         const auto currency_symbol = analysis.currency_symbol;
@@ -255,6 +265,12 @@ std::vector<SourceEdit> numeric_candidate_edits(const MappedText& text,
             candidate.find('/') != std::string::npos || analysis.has_range_connector ||
             analysis.has_unsupported_numeric_connector;
         const auto protected_begin = currency_prefix ? points[currency_prefix_begin].offset : begin;
+        const auto measurement =
+            measurements.first_overlap({protected_begin, end - protected_begin});
+        if (measurement && measurement->offset + measurement->length > end) {
+            end = measurement->offset + measurement->length;
+            analysis.end_index = codepoint_index_at_or_after(document, end);
+        }
         const bool already_preserved = [&] {
             if (text.preserved_ranges == nullptr)
                 return false;
@@ -278,7 +294,13 @@ std::vector<SourceEdit> numeric_candidate_edits(const MappedText& text,
         preservation.supported_dotted_date = supported_dotted_date;
         preservation.valid_currency_group_surface = valid_currency_group_surface;
         preservation.already_preserved = already_preserved;
-        if (requires_preservation(analysis, preservation)) {
+        if (!already_preserved && measurement && measurement->offset == protected_begin &&
+            measurement->offset + measurement->length == end) {
+            warnings.add(WarningCode::UnresolvedNumber,
+                         "Unable to parse Russian measurement",
+                         text.source_range(protected_begin, end));
+        } else if (requires_preservation(analysis, preservation) ||
+                   (!already_preserved && measurement)) {
             NumericCandidate candidate{
                 document.span_from_bytes(protected_begin, end),
                 currency_prefix ? NumericCandidateKind::Currency
@@ -312,9 +334,16 @@ void protect_signed_colon_candidates(const MappedText& text,
 MappedText protect_malformed_numeric_candidates(MappedText text,
                                                 WarningSink& warnings,
                                                 ProtectedSpans& protected_spans,
-                                                const AdmissionRules& rules) {
-    auto edits = numeric_candidate_edits(
-        text, Utf8Document(text.text), warnings, protected_spans, rules, nullptr);
+                                                const AdmissionRules& rules,
+                                                const NumericOwnership* ownership) {
+    auto edits = numeric_candidate_edits(text,
+                                         Utf8Document(text.text),
+                                         warnings,
+                                         protected_spans,
+                                         rules,
+                                         nullptr,
+                                         nullptr,
+                                         ownership);
     if (edits.empty())
         return text;
     return apply_source_edits(text, std::move(edits));

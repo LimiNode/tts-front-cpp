@@ -48,6 +48,33 @@ SourceRange MappedText::source_range(std::size_t begin, std::size_t end) const {
     return result;
 }
 
+SourceRangeIndex MappedText::project_visible_ranges(const SourceRangeIndex& sources) const {
+    SourceRangeIndex projected;
+    for (const auto& source : sources) {
+        auto run = std::lower_bound(
+            runs.begin(), runs.end(), source.offset, [](const MappedRun& r, std::size_t point) {
+                return r.source.offset + r.source.length <= point;
+            });
+        if (run == runs.end() || !run->direct_copy || run->source.offset > source.offset)
+            continue;
+        const auto begin = run->output_begin + source.offset - run->source.offset;
+        const auto end = source.offset + source.length;
+        while (run->source.offset + run->source.length < end) {
+            const auto next_source = run->source.offset + run->source.length;
+            ++run;
+            if (run == runs.end() || run->source.offset != next_source ||
+                (!run->direct_copy &&
+                 (run->output_end != run->output_begin + 1 || text[run->output_begin] != ' '))) {
+                run = runs.end();
+                break;
+            }
+        }
+        if (run != runs.end() && run->direct_copy)
+            projected.insert({begin, run->output_begin + end - run->source.offset - begin});
+    }
+    return projected;
+}
+
 void MappedText::append_copy(const MappedText& source, std::size_t begin, std::size_t end) {
     auto run = source.run_at(begin);
     for (; run != source.runs.end() && run->output_begin < end; ++run) {

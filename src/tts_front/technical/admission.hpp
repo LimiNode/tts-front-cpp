@@ -10,8 +10,10 @@ namespace tts_front::detail::technical {
 
 MappedText protect(MappedText text, ProtectedSpans& protected_spans);
 MappedText restore(MappedText text, const ProtectedSpans& protected_spans);
-MappedText
-protect_numeric_candidates(MappedText text, WarningSink& warnings, ProtectedSpans& protected_spans);
+MappedText protect_numeric_candidates(MappedText text,
+                                      WarningSink& warnings,
+                                      ProtectedSpans& protected_spans,
+                                      const SourceRangeIndex* fields = nullptr);
 
 // Return merged ranges that technical shielding will protect. Language
 // admission may use this preflight index to avoid diagnosing numeric-looking

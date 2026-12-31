@@ -38,6 +38,12 @@ struct AdmissionRules {
     CandidateValidityClassifier classify_candidate = nullptr;
 };
 
+// Original source coordinates; projected once after typed/technical edits.
+struct NumericOwnership {
+    SourceRangeIndex fields;
+    SourceRangeIndex pending_measurements;
+};
+
 bool try_parse_long(std::string_view token, long long& value);
 bool valid_date(int day, int month, int year);
 
@@ -66,6 +72,7 @@ struct TypedCandidates {
 
     void reject_mixed(SourceRange range, MixedRejection reason);
     void reject_marked(SourceRange range);
+    bool has_proposed_edit(SourceRange range) const;
     void reject_local(SourceRange range, const char* message);
     void build_groups(const std::vector<SourceRange>& technical_barriers);
     void apply(MappedText& text, WarningSink& warnings, ProtectedSpans& protected_spans);
@@ -88,7 +95,8 @@ void protect_signed_colon_candidates(const MappedText& text,
 MappedText protect_malformed_numeric_candidates(MappedText text,
                                                 WarningSink& warnings,
                                                 ProtectedSpans& protected_spans,
-                                                const AdmissionRules& rules);
+                                                const AdmissionRules& rules,
+                                                const NumericOwnership* ownership = nullptr);
 std::string compact_group(std::string_view input, DigitGrouping grouping);
 std::vector<SourceEdit>
 grouped_number_edits(const MappedText& input, const Utf8Document& document, DigitGrouping grouping);

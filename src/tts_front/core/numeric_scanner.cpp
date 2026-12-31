@@ -711,6 +711,14 @@ NumericLeftBoundary numeric_left_boundary(const Utf8Document& document, std::siz
     return NumericLeftBoundary::Independent;
 }
 
+bool has_opaque_left_numeric_connector(const Utf8Document& document, const std::size_t begin) {
+    if (numeric_left_boundary(document, begin) != NumericLeftBoundary::Connected)
+        return false;
+    const auto previous = document.points[begin - 1].value;
+    return !text::is_numeric_separator(previous) && !text::is_currency_symbol(previous) &&
+           !text::is_lexical_numeric_boundary(previous);
+}
+
 bool has_left_numeric_field(const Utf8Document& document, const std::size_t begin) {
     return begin < document.points.size() &&
            has_left_numeric_field(document.bytes, document.points[begin].offset);
@@ -1143,7 +1151,8 @@ void append_grouped_ranges(const Utf8Document& document,
                            const std::size_t begin,
                            const std::size_t limit,
                            std::vector<SourceRange>& groups,
-                           SourceRangeIndex* malformed) {
+                           SourceRangeIndex* malformed,
+                           const SourceRangeIndex& fields) {
     for (auto point = begin; point < limit;) {
         if (!is_numeric_surface_start(document, point)) {
             ++point;
@@ -1153,6 +1162,11 @@ void append_grouped_ranges(const Utf8Document& document,
         const auto numeric = scan_numeric_prefix(document, point);
         point = numeric.digits_end;
         if (!grouped_number_start(document, start, begin, numeric.sign))
+            continue;
+        // A barrier ending at the integer of a decimal makes its comma
+        // look like a segment prefix. Do not group its fraction with a
+        // neighboring field that already owns its own decimal.
+        if (start - begin <= 1 && fraction_before_typed_decimal(document, numeric, &fields))
             continue;
         const auto grouped = scan_grouped_component(document, point, limit);
         if (grouped == point)
@@ -1187,7 +1201,8 @@ std::size_t scan_grouped_digits_end(const Utf8Document& document, const NumericS
 
 std::vector<SourceRange> scan_grouped_numeric_ranges(const Utf8Document& document,
                                                      const SourceRangeIndex& barriers,
-                                                     SourceRangeIndex* malformed) {
+                                                     SourceRangeIndex* malformed,
+                                                     const SourceRangeIndex& fields) {
     std::vector<SourceRange> groups;
     const auto& points = document.points;
     std::size_t point = 0;
@@ -1195,11 +1210,11 @@ std::vector<SourceRange> scan_grouped_numeric_ranges(const Utf8Document& documen
         const auto begin = point;
         while (point < points.size() && points[point].offset < barrier.offset)
             ++point;
-        append_grouped_ranges(document, begin, point, groups, malformed);
+        append_grouped_ranges(document, begin, point, groups, malformed, fields);
         while (point < points.size() && points[point].offset < barrier.offset + barrier.length)
             ++point;
     }
-    append_grouped_ranges(document, point, points.size(), groups, malformed);
+    append_grouped_ranges(document, point, points.size(), groups, malformed, fields);
     return groups;
 }
 

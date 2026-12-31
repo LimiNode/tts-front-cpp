@@ -3,6 +3,7 @@
 #include "tts_front/core/source_span.hpp"
 
 #include <cstddef>
+#include <optional>
 #include <set>
 #include <vector>
 
@@ -16,6 +17,7 @@ class SourceRangeIndex {
   public:
     void insert(SourceRange range);
     bool overlaps(SourceRange source) const;
+    std::optional<SourceRange> first_overlap(SourceRange source) const;
     void extend_overlaps(const std::vector<SourceRange>& ranges);
     void discard_overlaps(const SourceRangeIndex& owners);
     auto begin() const {

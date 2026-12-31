@@ -36,8 +36,10 @@ void TypedCandidates::build_groups(const std::vector<SourceRange>& technical_bar
     for (const auto& core : typed_cores)
         fields.insert(core);
     decimals = DecimalGroupIndex(document, fields, grouping_barriers);
+    for (const auto& range : rejected)
+        fields.insert(range);
     SourceRangeIndex malformed_groups;
-    groups = scan_grouped_numeric_ranges(document, grouping_barriers, &malformed_groups);
+    groups = scan_grouped_numeric_ranges(document, grouping_barriers, &malformed_groups, fields);
     for (const auto& core : typed_cores)
         if (malformed_groups.overlaps(core))
             rejected.insert(core);
@@ -56,6 +58,11 @@ void TypedCandidates::reject_marked(SourceRange range) {
         return;
     marked.insert(range);
     rejected.insert(range);
+}
+
+bool TypedCandidates::has_proposed_edit(SourceRange range) const {
+    const auto edit = first_edit(replacements, range.offset);
+    return edit != replacements.end() && edit->begin < range.offset + range.length;
 }
 
 void TypedCandidates::reject_local(SourceRange range, const char* message) {

@@ -154,6 +154,21 @@ std::size_t scan_currency_numeric_end(const Utf8Document& document, std::size_t 
 // The digit run at begin follows an immediately adjacent numeric field separator.
 bool has_left_numeric_field(const Utf8Document& document, std::size_t begin);
 
+// A whitespace-separated typed decimal at the cursor is an independent field
+// after a joined lexical decimal, not a triple belonging to that decimal.
+bool starts_typed_decimal(const Utf8Document& document,
+                          std::size_t point,
+                          const SourceRangeIndex* fields);
+
+// Skip one clause boundary or a whitespace run and test the next field.
+std::size_t next_separated_field(const Utf8Document& document, std::size_t boundary);
+bool independent_typed_decimal_follows(const Utf8Document& document,
+                                       std::size_t boundary,
+                                       const SourceRangeIndex* fields);
+bool fraction_before_typed_decimal(const Utf8Document& document,
+                                   const NumericSurface& numeric,
+                                   const SourceRangeIndex* fields);
+
 std::size_t numeric_sign_begin(const Utf8Document& document, std::size_t digits_begin);
 
 // Continue a grouping head across horizontal whitespace and exact triples.
@@ -164,7 +179,8 @@ std::size_t scan_grouped_digits_end(const Utf8Document& document, const NumericS
 // recording that extent does not make it valid for formatting.
 std::vector<SourceRange> scan_grouped_numeric_ranges(const Utf8Document& document,
                                                      const SourceRangeIndex& barriers,
-                                                     SourceRangeIndex* malformed = nullptr);
+                                                     SourceRangeIndex* malformed,
+                                                     const SourceRangeIndex& fields);
 
 // Signed-colon admission can end after an overwide head or after the
 // head of a dash-linked operand. Recover the uncovered triples and their
@@ -217,6 +233,7 @@ struct NumericStructure {
     bool signed_currency = false;
     bool phone = false;
     bool embedded = false;
+    bool joined_lexical_decimal = false;
     bool dotted_decimal = false;
     bool dotted_suffix = false;
     std::size_t end_index = 0;
@@ -234,7 +251,8 @@ struct NumericStructure {
 std::optional<NumericStructure> scan_numeric_structure(const Utf8Document& document,
                                                        std::size_t begin,
                                                        NumericScanCursor& numeric,
-                                                       AdmissionCursor& contextual);
+                                                       AdmissionCursor& contextual,
+                                                       const SourceRangeIndex* fields = nullptr);
 // Resolve percent/technical tails and return the lexical suffix for classification.
 SourceSpan scan_numeric_postfix(const Utf8Document& document,
                                 NumericStructure& structure,
@@ -243,7 +261,8 @@ void finish_numeric_structure(const Utf8Document& document,
                               NumericStructure& structure,
                               SourceSpan suffix,
                               bool known_stem,
-                              bool valid_suffix);
+                              bool valid_suffix,
+                              const SourceRangeIndex* fields = nullptr);
 
 // Returns whether `begin` is the first codepoint of a signed or unsigned
 // numeric surface. Language and mixed-mode passes use this admission endpoint
@@ -275,6 +294,9 @@ class DecimalGroupIndex {
 // starts may expose malformed tails but cannot own a local rewrite.
 enum class NumericLeftBoundary { Independent, Connected, Embedded };
 NumericLeftBoundary numeric_left_boundary(const Utf8Document& document, std::size_t begin);
+// Typed rejection must precede text protection when an unclassified connector
+// at the left edge can be hidden by that protection.
+bool has_opaque_left_numeric_connector(const Utf8Document& document, std::size_t begin);
 
 // Narrow cardinal+noun admission. Reject attached words, unsupported signs,
 // signed-token fragments, compound connector tails (even without a following

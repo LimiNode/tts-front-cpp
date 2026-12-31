@@ -23,11 +23,13 @@ std::vector<SourceRange> collect_typed_rejections(const MappedText& text,
 // Group heads whose extent is not final until protection has run, in source bytes.
 SourceRangeIndex collect_compound_rejections(const MappedText& text,
                                              TypedCandidates& candidates,
-                                             const std::vector<SourceRange>& dotted_measurements);
+                                             const std::vector<SourceRange>& dotted_measurements,
+                                             NumericOwnership& ownership);
 
 MappedText normalize(MappedText text,
                      WarningSink& warnings,
                      ProtectedSpans protected_spans,
-                     const SourceRangeIndex& deferred_groups);
+                     const SourceRangeIndex& deferred_groups,
+                     const NumericOwnership& ownership);
 
 } // namespace tts_front::detail::russian

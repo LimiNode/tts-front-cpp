@@ -7,6 +7,77 @@ namespace tts_front::detail {
 
 namespace {
 
+bool embedded_start(const Utf8Document& document, const std::size_t index) {
+    const auto& points = document.points;
+    if (!index)
+        return false;
+    const auto previous = points[index - 1].value;
+    return text::is_lexical_numeric_boundary(previous) ||
+           (index > 1 &&
+            (previous == '-' || previous == '/' || previous == '+' || previous == '=') &&
+            text::is_lexical_numeric_boundary(points[index - 2].value));
+}
+
+// Only a joined lexical decimal may end before a separately owned decimal.
+// A lexical integer, by contrast, may still own grouped or dimension tails.
+bool joined_lexical_decimal(const Utf8Document& document,
+                            const std::size_t index,
+                            const std::size_t digits_end) {
+    const auto& points = document.points;
+    if (!index || digits_end >= points.size() ||
+        (points[digits_end].value != ',' && points[digits_end].value != '.') ||
+        !has_left_numeric_field(document, digits_end + 1))
+        return false;
+    const auto previous = points[index - 1].value;
+    return (text::is_numeric_sign(points[index].value) && text::is_letter(previous)) ||
+           (index > 1 && text::is_letter(points[index - 2].value) &&
+            (text::is_numeric_sign(previous) || previous == '/' || previous == '='));
+}
+
+} // namespace
+
+bool starts_typed_decimal(const Utf8Document& document,
+                          const std::size_t point,
+                          const SourceRangeIndex* fields) {
+    if (!fields || point >= document.points.size())
+        return false;
+    const auto offset = document.points[point].offset;
+    const auto field = fields->first_overlap({offset, 1});
+    if (!field || field->offset != offset)
+        return false;
+    const auto prefix = scan_numeric_prefix(document, point);
+    return prefix.valid() && has_left_numeric_field(document, prefix.digits_end + 1);
+}
+
+std::size_t next_separated_field(const Utf8Document& document, const std::size_t boundary) {
+    const auto& points = document.points;
+    if (boundary >= points.size() ||
+        (points[boundary].value != ';' && !text::is_context_space(points[boundary].value)))
+        return boundary;
+    auto next = boundary + 1;
+    while (next < points.size() && text::is_context_space(points[next].value))
+        ++next;
+    return next;
+}
+
+bool independent_typed_decimal_follows(const Utf8Document& document,
+                                       const std::size_t boundary,
+                                       const SourceRangeIndex* fields) {
+    if (!fields)
+        return false;
+    const auto next = next_separated_field(document, boundary);
+    return next != boundary && starts_typed_decimal(document, next, fields);
+}
+
+bool fraction_before_typed_decimal(const Utf8Document& document,
+                                   const NumericSurface& numeric,
+                                   const SourceRangeIndex* fields) {
+    return fields && has_left_numeric_field(document, numeric.digits_begin) &&
+           independent_typed_decimal_follows(document, numeric.digits_end, fields);
+}
+
+namespace {
+
 // Only a possible phone starts with a plain '+' followed by digits. Exponents,
 // punctuated numbers and signed lexical quantities remain numeric candidates.
 bool is_positive_quantity(const Utf8Document& document, const NumericSurface& surface) {
@@ -28,7 +99,8 @@ bool is_positive_quantity(const Utf8Document& document, const NumericSurface& su
 bool scan_structural_surface(const Utf8Document& document,
                              bool parenthesized_prefix,
                              std::size_t initial_digit_count,
-                             NumericStructure& analysis) {
+                             NumericStructure& analysis,
+                             const SourceRangeIndex* fields) {
     const auto& points = document.points;
     bool saw_dot_decimal = false;
     if (analysis.phone) {
@@ -143,6 +215,9 @@ bool scan_structural_surface(const Utf8Document& document,
             }
             break;
         }
+        if (value == ';' && analysis.joined_lexical_decimal &&
+            independent_typed_decimal_follows(document, analysis.end_index, fields))
+            break;
         // A dimension ends before the next clause; other embedded fields
         // (e.g. a slash-delimited date tail) retain their connector grammar.
         if (value == ';' && analysis.begin >= 2 && points[analysis.begin - 1].value == 0x00d7 &&
@@ -215,13 +290,16 @@ std::size_t scan_nonterminal_ellipsis(const std::vector<Utf8CodePoint>& points, 
 std::optional<NumericStructure> scan_numeric_structure(const Utf8Document& document,
                                                        std::size_t index,
                                                        NumericScanCursor& numeric,
-                                                       AdmissionCursor& contextual) {
+                                                       AdmissionCursor& contextual,
+                                                       const SourceRangeIndex* fields) {
     const auto& points = document.points;
     const auto candidate_surface =
         scan_candidate_surface(document, index, CandidateSurfaceKind::Numeric, &numeric);
     if (!candidate_surface.valid())
         return std::nullopt;
     const auto& surface = candidate_surface.numeric;
+    if (fraction_before_typed_decimal(document, surface, fields))
+        return std::nullopt;
     const bool positive =
         surface.sign == NumericSign::Plus && is_positive_quantity(document, surface);
     const bool negative =
@@ -256,6 +334,8 @@ std::optional<NumericStructure> scan_numeric_structure(const Utf8Document& docum
         analysis.malformed_compound = true;
     const auto initial_digit_index = surface.digits_end;
     const auto initial_digit_count = analysis.phone ? 0 : surface.digits_end - surface.digits_begin;
+    analysis.joined_lexical_decimal =
+        fields && joined_lexical_decimal(document, index, initial_digit_index);
     // A leading sign is not part of the supported clock-time grammar. Keep
     // the complete signed expression atomic so the time normalizer cannot
     // match the unsigned suffix after this admission pass.
@@ -265,8 +345,8 @@ std::optional<NumericStructure> scan_numeric_structure(const Utf8Document& docum
                              text::is_digit(points[initial_digit_index + 1].value);
     if (surface.sign == NumericSign::UnicodeMinus)
         analysis.malformed_compound = true;
-    analysis.dotted_decimal =
-        scan_structural_surface(document, parenthesized_prefix, initial_digit_count, analysis);
+    analysis.dotted_decimal = scan_structural_surface(
+        document, parenthesized_prefix, initial_digit_count, analysis, fields);
     // Currency-prefixed malformed forms (`$ 1`, `$-1`, `$−1`) enter this
     // pass at their numeric component.  Once that context is known, use
     // the same typed endpoint as supported currency cores so an attached
@@ -517,7 +597,8 @@ void finish_numeric_structure(const Utf8Document& document,
                               NumericStructure& analysis,
                               SourceSpan suffix,
                               bool known_stem,
-                              bool valid_surface) {
+                              bool valid_surface,
+                              const SourceRangeIndex* fields) {
     const auto& points = document.points;
     const auto index = analysis.begin;
     if (known_stem) {
@@ -549,13 +630,7 @@ void finish_numeric_structure(const Utf8Document& document,
             }
         }
     }
-    const bool previous_is_connector =
-        index > 0 && (points[index - 1].value == '-' || points[index - 1].value == '/' ||
-                      points[index - 1].value == '+' || points[index - 1].value == '=');
-    const bool embedded =
-        index > 0 && (text::is_lexical_numeric_boundary(points[index - 1].value) ||
-                      (previous_is_connector && index > 1 &&
-                       text::is_lexical_numeric_boundary(points[index - 2].value)));
+    const bool embedded = embedded_start(document, index);
     if (embedded) {
         std::size_t grouped_end = analysis.end_index;
         while (grouped_end < points.size()) {
@@ -565,6 +640,9 @@ void finish_numeric_structure(const Utf8Document& document,
                     points[probe].value == '\r'))
                 ++probe;
             const auto group_begin = probe;
+            if (analysis.joined_lexical_decimal && group_begin != grouped_end &&
+                starts_typed_decimal(document, group_begin, fields))
+                break;
             while (probe < points.size() && text::is_digit(points[probe].value))
                 ++probe;
             if (probe == group_begin)
