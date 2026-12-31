@@ -313,6 +313,84 @@ bool attached_numeric_fields(const Check& check) {
                {{19, 5, generic}});
 }
 
+bool numeric_ownership_after_late_protection(const Check& check) {
+    constexpr auto measurement = "Unable to parse Russian measurement";
+    const bool en = check.mode == Mode::En;
+    for (const auto* connector : {"+", "-", "−", "/", "="}) {
+        const bool technical = connector[0] == '+' || connector[0] == '-';
+        const bool ambiguous =
+            check.mode == Mode::Auto || (check.mode == Mode::Segment && !technical);
+        const auto left = std::string("Цена AB") + connector + "7,1";
+        const std::size_t offset = connector[0] == '/' || connector[0] == '=' ? 12 : 11;
+        if (!check(left + " 100.5 кг; 4",
+                   left + (en ? " 100.5 кг; four" : " 100.5 кг; четыре"),
+                   en ? std::vector<Diagnostic>{{offset, left.size() + 6 - offset, generic}}
+                      : std::vector<Diagnostic>{{offset, left.size() - offset, generic},
+                                                {left.size() + 1, 10, measurement}},
+                   ambiguous))
+            return false;
+    }
+    if (en)
+        return true;
+    return check("Цена AB-7,1 100,10 ₽; 4",
+                 "Цена AB-7,1 100,10 ₽; четыре",
+                 {{16, 10, check.mode == Mode::Segment ? mixed : generic}, {11, 4, generic}},
+                 check.mode == Mode::Auto) &&
+           check("Цена АБ-7,1 100,10 руб.",
+                 "Цена АБ-7,1 сто рублей десять копеек.",
+                 {{13, 4, generic}}) &&
+           check("Цена АБ+7,1 100.5 кг; 4",
+                 "Цена АБ+7,1 100.5 кг; четыре",
+                 {{13, 4, generic}, {18, 10, measurement}}) &&
+           check("Цена АБ+7,1; 2.5 кг",
+                 "Цена АБ+7,1; 2.5 кг",
+                 {{13, 4, generic}, {19, 8, measurement}}) &&
+           check("Вес 1,5–2.5 кг; 4", "Вес 1,5–2.5 кг; четыре", {{7, 14, generic}}) &&
+           check("Вес 1 200,50-2.5 кг; 4", "Вес 1 200,50-2.5 кг; четыре", {{7, 17, generic}}) &&
+           check("$1 234.5 кг", "$1 234.5 кг", {{0, 13, generic}});
+}
+
+bool dotted_measurement_context_space(const Check& check) {
+    const bool en = check.mode == Mode::En;
+    constexpr auto measurement = "Unable to parse Russian measurement";
+    for (const std::string gap : {"\u00a0", "\u202f"}) {
+        const auto input = "Вес 100.5" + gap + "кг";
+        const auto length = 9 + gap.size();
+        if (en) {
+            if (!check.expect(input, false, "Вес one hundred point five" + gap + "кг", {}) ||
+                !check.expect(input, true, "Вес 100.5 кг", {{7, length, generic}}))
+                return false;
+        } else if (!check(input, input, {{7, length, measurement}}, false, "Вес 100.5 кг")) {
+            return false;
+        }
+    }
+    const std::string compound = "Вес 1.2.3\u202fkǵ";
+    return check.expect(compound,
+                        false,
+                        compound,
+                        {{7, 5, generic}},
+                        check.mode == Mode::Auto || check.mode == Mode::Segment);
+}
+
+bool grouped_field_and_integer_continuation(const Check& check) {
+    if (check.mode == Mode::En)
+        return check(
+            "Вес 2,5 100 000 кг", "Вес 2,5 100 000 кг", {{7, 3, generic}, {11, 12, generic}});
+    constexpr auto decimal = "Unable to parse Russian decimal";
+    return check("Вес 2,5 100 000 кг", "Вес две целых пять десятых сто тысяч килограммов", {}) &&
+           check("Сумма 1234,56+2,5+2,5 100 000 руб.; 4",
+                 "Сумма 1234,56+2,5+2,5 сто тысяч рублей; четыре",
+                 {{11, 15, decimal}}) &&
+           check("В 12:30 100 000 человек пришли на площадь.",
+                 "В двенадцать часов тридцать минут сто тысяч человек пришли на площадь.",
+                 {}) &&
+           check("Сумма 1234,56+2 $/4; 4", "Сумма 1234,56+2 $/4; четыре", {{11, 13, decimal}}) &&
+           check("Сумма 1234,56+2/4; 4", "Сумма 1234,56+2/4; четыре", {{11, 11, decimal}}) &&
+           check("Сумма 1234,56+2+100 000; 4",
+                 "Сумма 1234,56+2+100 000; четыре",
+                 {{11, 17, decimal}});
+}
+
 bool rejected_compounds(const Check& check) {
     const bool automatic = check.mode == Mode::Auto || check.mode == Mode::Segment;
     const auto count = check.mode == Mode::En ? "zero" : "ноль";
@@ -1130,6 +1208,9 @@ int main() {
         ok = currency_after_decimal(check) && ok;
         ok = dotted_measurements(check) && ok;
         ok = attached_numeric_fields(check) && ok;
+        ok = numeric_ownership_after_late_protection(check) && ok;
+        ok = dotted_measurement_context_space(check) && ok;
+        ok = grouped_field_and_integer_continuation(check) && ok;
         ok = governed_group_before_protection(check) && ok;
         ok = group_separators(check) && ok;
         ok = rejected_compounds(check) && ok;
