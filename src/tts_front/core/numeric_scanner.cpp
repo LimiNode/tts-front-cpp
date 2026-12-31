@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <unordered_map>
 #include <utility>
 
 namespace tts_front::detail {
@@ -536,15 +537,43 @@ next_grouped_triple(const Utf8Document& document, std::size_t end, std::size_t l
     return start;
 }
 
+// A chain of wide decimals can reach the same final signed integer. Cache
+// the decision and the end of its grouped magnitude by admission endpoint.
+std::size_t final_signed_group_end(const Utf8Document& document,
+                                   const std::size_t admitted,
+                                   const SourceRangeIndex& barriers,
+                                   std::unordered_map<std::size_t, std::size_t>& ends) {
+    const auto [cached, inserted] = ends.try_emplace(admitted, admitted);
+    if (!inserted)
+        return cached->second;
+    const auto& points = document.points;
+    auto digits = admitted;
+    while (digits && text::is_digit(points[digits - 1].value))
+        --digits;
+    if (digits == admitted || digits < 2 || !text::is_numeric_sign(points[digits - 1].value) ||
+        !text::is_digit(points[digits - 2].value))
+        return admitted;
+    auto end = admitted;
+    while (const auto next = next_grouped_triple(document, end, points.size())) {
+        if (barriers.overlaps({points[*next].offset, 3}))
+            break;
+        end = *next + 3;
+    }
+    return cached->second = end;
+}
+
 std::size_t decimal_continuation(const Utf8Document& document,
                                  std::size_t end,
                                  const SourceRangeIndex* fields,
                                  const SourceRangeIndex& barriers,
-                                 std::optional<AdmissionCursor>& cursor) {
+                                 std::optional<AdmissionCursor>& cursor,
+                                 std::unordered_map<std::size_t, std::size_t>& group_ends) {
     const auto& points = document.points;
     const auto fraction_end = end;
     bool attached_field = false;
-    if (numeric_field_follows(document, end) && text::is_numeric_sign(points[end].value)) {
+    const bool attached_operand =
+        numeric_field_follows(document, end) && text::is_numeric_sign(points[end].value);
+    if (attached_operand) {
         end = scan_numeric_prefix(document, end).digits_end;
         while (has_left_numeric_field(document, end + 1)) {
             const auto next = scan_numeric_prefix(document, end + 1).digits_end;
@@ -553,16 +582,6 @@ std::size_t decimal_continuation(const Utf8Document& document,
                 break;
             end = next;
             attached_field = true;
-        }
-        if (attached_field) {
-            if (!cursor)
-                cursor.emplace(document);
-            const auto admitted =
-                scan_admission(document, end, CandidateSurfaceKind::Contextual, &*cursor).end;
-            const auto suffix = document.span_from_codepoints(end, admitted);
-            if (admitted > end &&
-                !barriers.overlaps({suffix.byte_begin, suffix.byte_end - suffix.byte_begin}))
-                return admitted;
         }
     }
     // Only the first triple can start a field of its own. A unit on the
@@ -578,6 +597,26 @@ std::size_t decimal_continuation(const Utf8Document& document,
               percent_end(document.bytes, triple.offset + triple.length))))
             break;
         end = after;
+    }
+    if (attached_operand) {
+        if (!cursor)
+            cursor.emplace(document);
+        const auto admitted =
+            scan_admission(document, end, CandidateSurfaceKind::Contextual, &*cursor).end;
+        const auto suffix = document.span_from_codepoints(end, admitted);
+        if (admitted > end &&
+            !barriers.overlaps({suffix.byte_begin, suffix.byte_end - suffix.byte_begin})) {
+            end = final_signed_group_end(document, admitted, barriers, group_ends);
+            if (end == admitted)
+                return admitted;
+            // A final grouped operand can itself be followed by a typed tail.
+            const auto group_tail =
+                scan_admission(document, end, CandidateSurfaceKind::Contextual, &*cursor).end;
+            const auto consumed = document.span_from_codepoints(end, group_tail);
+            return barriers.overlaps({consumed.byte_begin, consumed.byte_end - consumed.byte_begin})
+                       ? end
+                       : group_tail;
+        }
     }
     if (end == fraction_end)
         return end;
@@ -597,6 +636,7 @@ DecimalGroupIndex::DecimalGroupIndex(const Utf8Document& input,
     // A separator without an attached digit is punctuation, not a fractional field.
     std::size_t digits = 0;
     std::optional<AdmissionCursor> cursor;
+    std::unordered_map<std::size_t, std::size_t> group_ends;
     for (auto point = std::size_t{0}; point < input.points.size(); ++point) {
         const auto value = input.points[point].value;
         if (text::is_digit(value)) {
@@ -612,7 +652,7 @@ DecimalGroupIndex::DecimalGroupIndex(const Utf8Document& input,
                 const auto& points = input.points;
                 // A suffix on the final triple cannot validate an overwide fraction.
                 const auto tail = decimal_continuation(
-                    input, end, width <= 3 ? &admitted : nullptr, barriers, cursor);
+                    input, end, width <= 3 ? &admitted : nullptr, barriers, cursor, group_ends);
                 SourceRange compound{};
                 if (tail > end) {
                     // A refusal also owns an attached sign and currency prefix.
