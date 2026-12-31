@@ -9,6 +9,12 @@ namespace tts_front::detail {
 
 namespace {
 
+bool has_left_numeric_field(std::string_view input, std::size_t begin) {
+    // Both the digits and field separators are ASCII, also in a UTF-8 input.
+    return begin > 1 && begin < input.size() && text::is_digit(input[begin - 2]) &&
+           text::is_field_separator(input[begin - 1]) && text::is_digit(input[begin]);
+}
+
 std::size_t scan_candidate_continuation_impl(const Utf8Document& document,
                                              std::size_t begin,
                                              CandidateSurfaceKind kind,
@@ -244,7 +250,9 @@ next_grouped_literal(std::string_view input, std::size_t from, DigitGrouping gro
         cursor = token->end;
         auto begin = token->begin;
         const auto digits = begin + (input[begin] == '-');
-        if (cursor - digits > 3)
+        // Do not walk a grouped tail from a fractional/clock component:
+        // its next digit run can be the head of an independent amount.
+        if (cursor - digits > 3 || has_left_numeric_field(input, digits))
             continue;
         if (begin && (begin == from || text::is_digit(input[begin - 1]))) {
             if (begin == digits)
@@ -664,10 +672,8 @@ NumericLeftBoundary numeric_left_boundary(const Utf8Document& document, std::siz
 }
 
 bool has_left_numeric_field(const Utf8Document& document, const std::size_t begin) {
-    const auto& points = document.points;
-    return begin > 1 && begin < points.size() && text::is_digit(points[begin - 2].value) &&
-           text::is_field_separator(points[begin - 1].value) &&
-           numeric_field_follows(document, begin - 1);
+    return begin < document.points.size() &&
+           has_left_numeric_field(document.bytes, document.points[begin].offset);
 }
 
 std::size_t numeric_sign_begin(const Utf8Document& document, const std::size_t digits_begin) {

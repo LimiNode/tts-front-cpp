@@ -67,6 +67,14 @@ bool check_decimal_fields() {
 }
 
 bool check_groups() {
+    for (const std::string_view input :
+         {"12:30 100 000", "2,5 100 000", "1234,56+2,5+2,5 100 000"}) {
+        const auto token = next_grouped_literal(input, 0, DigitGrouping::Space);
+        if (!token || token->offset != input.find("100 000") || token->length != 7)
+            return false;
+    }
+    if (next_grouped_literal("1234,345,234", 0, DigitGrouping::Comma))
+        return false;
     static const std::regex commas{R"((^|[^0-9])(-?\d{1,3}(?:,\d{3})+(?:\.\d+)?))"};
     static const std::regex spaces{R"((^|[^0-9])(-?\d{1,3}(?:\s+\d{3})+)(?![0-9]))"};
     for (auto shape : {DigitGrouping::Space, DigitGrouping::Comma}) {
@@ -80,10 +88,18 @@ bool check_groups() {
                     for (std::sregex_iterator it(input.begin(), input.end(), pattern), end;
                          it != end;
                          ++it) {
+                        const auto begin = static_cast<std::size_t>(it->position(2));
+                        // The frozen grammar can match inside an overwide comma
+                        // chain. No continuation of that chain can own a group.
+                        if (shape == DigitGrouping::Comma && begin > 1 && input[begin - 1] == ',' &&
+                            input[begin - 2] >= '0' && input[begin - 2] <= '9')
+                            continue;
                         const auto token = next_grouped_literal(input, next, shape);
-                        if (!token || token->offset != static_cast<std::size_t>(it->position(2)) ||
-                            token->length != static_cast<std::size_t>(it->length(2)))
+                        if (!token || token->offset != begin ||
+                            token->length != static_cast<std::size_t>(it->length(2))) {
+                            std::cerr << "grouped literal mismatch: " << input << '\n';
                             return false;
+                        }
                         next = token->offset + token->length;
                     }
                     if (next_grouped_literal(input, next, shape))
