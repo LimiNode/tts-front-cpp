@@ -39,7 +39,8 @@ std::vector<SourceRange> scan_unsupported_currency_cores(const Utf8Document& doc
 
 // Match the numeric core plus one supported measurement suffix without
 // invoking a backtracking regex. The caller owns continuation admission.
-std::vector<SourceRange> scan_admission_measurements(const Utf8Document& document);
+std::vector<SourceRange> scan_admission_measurements(const Utf8Document& document,
+                                                     bool include_dotted_context_space = false);
 
 std::vector<SourceRange> scan_admission_currencies(const Utf8Document& document);
 

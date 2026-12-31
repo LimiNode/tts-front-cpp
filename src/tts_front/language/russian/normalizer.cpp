@@ -357,7 +357,7 @@ collect_typed_continuations(const MappedText& text,
         for (const auto& range : ranges)
             protect_core(range.offset, range.offset + range.length, kind, false, &cursor);
     };
-    protect_typed(scan_admission_measurements(document), CandidateSurfaceKind::Unit);
+    protect_typed(scan_admission_measurements(document, true), CandidateSurfaceKind::Unit);
     protect_typed(scan_admission_currencies(document), CandidateSurfaceKind::Currency);
     // The governor already owns the left edge. Attached nouns and year ranges
     // are unsupported; admission still expands continuations of their cores.
