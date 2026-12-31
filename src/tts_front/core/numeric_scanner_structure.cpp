@@ -72,8 +72,14 @@ bool independent_typed_decimal_follows(const Utf8Document& document,
 bool fraction_before_typed_decimal(const Utf8Document& document,
                                    const NumericSurface& numeric,
                                    const SourceRangeIndex* fields) {
-    return fields && has_left_numeric_field(document, numeric.digits_begin) &&
-           independent_typed_decimal_follows(document, numeric.digits_end, fields);
+    if (!fields || !has_left_numeric_field(document, numeric.digits_begin) ||
+        !independent_typed_decimal_follows(document, numeric.digits_end, fields))
+        return false;
+    const auto fraction = numeric.digits_begin - 1;
+    auto digits = fraction;
+    while (digits && text::is_digit(document.points[digits - 1].value))
+        --digits;
+    return joined_lexical_decimal(document, numeric_sign_begin(document, digits), fraction);
 }
 
 namespace {

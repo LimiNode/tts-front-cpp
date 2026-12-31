@@ -61,8 +61,12 @@ SourceRangeIndex MappedText::project_visible_ranges(const SourceRangeIndex& sour
         const auto end = source.offset + source.length;
         while (run->source.offset + run->source.length < end) {
             const auto next_source = run->source.offset + run->source.length;
+            const auto next_output = run->output_end;
             ++run;
-            if (run == runs.end() || run->source.offset != next_source ||
+            // Cleanup can delete spaces before punctuation, so require a
+            // continuous visible extent, not contiguous original offsets.
+            if (run == runs.end() || run->source.offset < next_source ||
+                run->output_begin != next_output || run->source.offset >= end ||
                 (!run->direct_copy &&
                  (run->output_end != run->output_begin + 1 || text[run->output_begin] != ' '))) {
                 run = runs.end();

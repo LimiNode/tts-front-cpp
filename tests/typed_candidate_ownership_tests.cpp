@@ -324,7 +324,9 @@ bool numeric_ownership_after_late_protection(const Check& check) {
         const std::size_t offset = connector[0] == '/' || connector[0] == '=' ? 12 : 11;
         if (!check(left + " 100.5 кг; 4",
                    left + (en ? " 100.5 кг; four" : " 100.5 кг; четыре"),
-                   en ? std::vector<Diagnostic>{{offset, left.size() + 6 - offset, generic}}
+                   en ? std::vector<Diagnostic>{{offset,
+                                                 left.size() + 6 + technical - offset,
+                                                 generic}}
                       : std::vector<Diagnostic>{{offset, left.size() - offset, generic},
                                                 {left.size() + 1, 10, measurement}},
                    ambiguous))
@@ -353,6 +355,10 @@ bool numeric_ownership_after_late_protection(const Check& check) {
 bool dotted_measurement_context_space(const Check& check) {
     const bool en = check.mode == Mode::En;
     constexpr auto measurement = "Unable to parse Russian measurement";
+    if (!check("Оплата +1 234.5 000,5 кг",
+               "Оплата +1 234.5 000,5 кг",
+               {{13, 6, generic}, {20, en ? 12u : 7u, generic}}))
+        return false;
     for (const std::string gap : {"\u00a0", "\u202f"}) {
         const auto input = "Вес 100.5" + gap + "кг";
         const auto length = 9 + gap.size();
@@ -364,6 +370,25 @@ bool dotted_measurement_context_space(const Check& check) {
             return false;
         }
     }
+    // Cleanup removes space before the point, but diagnostics still use
+    // the whole original range and no later pass can read its digits.
+    for (const std::string gap : {" ", "\u202f"}) {
+        const auto input = "Вес 100" + gap + ".5 кг; 4";
+        const auto expected = en ? "Вес 100.5 кг; four" : "Вес 100.5 кг; четыре";
+        if (!check.expect(
+                input, true, expected, {{7, 10 + gap.size(), en ? generic : measurement}}))
+            return false;
+        if (!en && !check.expect("Цена АБ+7,1 100" + gap + ".5 кг; 4",
+                                 true,
+                                 "Цена АБ+7,1 100.5 кг; четыре",
+                                 {{13, 4, generic}, {18, 10 + gap.size(), measurement}}))
+            return false;
+    }
+    if (!en && !check.expect("Цена АБ+7,1 100 ,10 руб.; 4",
+                             true,
+                             "Цена АБ+7,1 сто рублей десять копеек; четыре",
+                             {{13, 4, generic}}))
+        return false;
     const std::string compound = "Вес 1.2.3\u202fkǵ";
     return check.expect(compound,
                         false,
