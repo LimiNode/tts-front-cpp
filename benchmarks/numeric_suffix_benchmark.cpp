@@ -36,7 +36,9 @@ bool replace_warnings(std::size_t count) {
 }
 
 bool is_field_workload(std::string_view kind) {
-    return kind == "adjacent-fields" || kind == "signed-fields";
+    return kind == "adjacent-fields" || kind == "signed-fields" || kind == "clock-group" ||
+           kind == "chain-group" || kind == "terminal-group" || kind == "lexical-pair" ||
+           kind == "lexical-latin";
 }
 
 double
@@ -68,12 +70,35 @@ sample(std::size_t count, std::string_view kind, std::string_view mode, bool pro
     constexpr std::string_view calendar_reading =
         "одна тысяча двести тридцать четыре целых пятьдесят шесть сотых "
         "двадцать второе мая две тысячи двадцать четвёртого года";
-    const auto cell = calendar ? "1234,56 22.05.2024" : adjacent_fields ? adjacent : signed_fields;
-    const auto reading = calendar ? calendar_reading : adjacent_fields ? adjacent_reading : cell;
-    const std::array<std::string_view, 2> refused =
+    auto cell = calendar ? "1234,56 22.05.2024" : adjacent_fields ? adjacent : signed_fields;
+    auto reading = calendar ? calendar_reading : adjacent_fields ? adjacent_reading : cell;
+    std::array<std::string_view, 2> refused =
         adjacent_fields ? std::array<std::string_view, 2>{"100.5 кг", ""}
                         : std::array<std::string_view, 2>{"1234,56+2,5", "1234,56−12:30"};
-    const auto refusals_per_cell = adjacent_fields ? 1u : 2u;
+    auto refusals_per_cell = adjacent_fields ? 1u : 2u;
+    if (kind == "clock-group") {
+        cell = "В 12:30 100 000 человек; 4.";
+        reading = "В двенадцать часов тридцать минут сто тысяч человек; четыре.";
+        refusals_per_cell = 0;
+    } else if (kind == "chain-group") {
+        cell = "Сумма 1234,56+2,5+2,5 100 000 руб.; 4.";
+        reading = "Сумма 1234,56+2,5+2,5 сто тысяч рублей; четыре.";
+        refused = {"1234,56+2,5+2,5", ""};
+        refusals_per_cell = 1;
+    } else if (kind == "terminal-group") {
+        cell = "Сумма 1234,56+2+100 000; 4.";
+        reading = "Сумма 1234,56+2+100 000; четыре.";
+        refused = {"1234,56+2+100 000", ""};
+        refusals_per_cell = 1;
+    } else if (kind == "lexical-pair") {
+        cell = "Цена АБ+7,1 100.5 кг; 4.";
+        reading = "Цена АБ+7,1 100.5 кг; четыре.";
+        refused = {"+7,1", "100.5 кг"};
+    } else if (kind == "lexical-latin") {
+        cell = "Цена AB+7,1 100.5 кг; 4.";
+        reading = "Цена AB+7,1 100.5 кг; четыре.";
+        refused = {"+7,1", "100.5 кг"};
+    }
     const std::array offsets = {cell.find(refused[0]), cell.find(refused[1])};
     if (version || governed || kind == "magnitude") {
         input.append(count, '7');
@@ -149,7 +174,11 @@ sample(std::size_t count, std::string_view kind, std::string_view mode, bool pro
                 return false;
             for (std::size_t i = 0; i < count; ++i)
                 for (std::size_t j = 0; j < refusals_per_cell; ++j) {
-                    const auto& warning = result.warnings[i * refusals_per_cell + j];
+                    // The early technical pass records all Latin left fields
+                    // before the structural pass records the measurements.
+                    const auto index =
+                        kind == "lexical-latin" ? j * count + i : i * refusals_per_cell + j;
+                    const auto& warning = result.warnings[index];
                     if (warning.code != tts_front::WarningCode::UnresolvedNumber ||
                         warning.offset != i * (cell.size() + 1) + offsets[j] ||
                         warning.length != refused[j].size())
@@ -250,6 +279,11 @@ int main(int argc, char** argv) {
         {"calendar", decimals, {"ru"}},
         {"adjacent-fields", decimals, {"ru"}},
         {"signed-fields", decimals, {"ru"}},
+        {"clock-group", decimals, {"ru"}},
+        {"chain-group", decimals, {"ru"}},
+        {"terminal-group", decimals, {"ru"}},
+        {"lexical-pair", decimals, {"ru"}},
+        {"lexical-latin", decimals, {"ru"}},
         {"replacement", {5000, 10000, 20000, 40000, 80000}, {"ru"}},
         {"replacement", {800, 1600, 3200, 6400, 12800}, {"sink"}},
         {"magnitude", magnitudes, {"en"}},
