@@ -205,3 +205,49 @@ lexical prefixes such as `АБ-7,1 100,10 руб.` still produce a structural
 refusal; neither output partially reads those bytes. The exact extent of
 technical ownership and the inherited pronunciation observations remain
 separate from these fixes.
+
+## Follow-up after review of 9c08b7e
+
+The scanner owns numeric endpoints; a typed language match supplies a field
+boundary independently of whether it has a reading. Those boundaries and
+pending Russian dotted-measurement refusals are carried in original byte
+coordinates. The structural pass can include a dotted measurement in a
+joined range before recording the refusal. Once a formatter has accepted
+a complete mixed reading, its generated marker remains opaque. Projection
+across original runs allows whitespace removed or normalized by cleanup,
+but cannot cross a generated reading or a technical marker.
+
+An adjacent fraction cannot start a second grouping when the scanner can
+see a typed right-hand field and a linked lexical decimal to its left.
+This also applies before technical shielding of an ASCII identifier and
+during mixed-language reconciliation. It is not a new policy for known
+technical identifiers. A separate grouped magnitude after a clock or a
+decimal is available at its actual head, not at the last digit run of the
+preceding field. When the shared continuation endpoint reaches a final
+attached integer, its own grouped magnitude is resolved once per endpoint;
+a terminal fractional operand does not consume an independent amount.
+
+Key public probes, RU with cleanup off:
+
+| Input | Decision and original byte spans |
+| --- | --- |
+| `Цена АБ+7,1 100.5 кг; 4` | Keep both fields at 13:4 and 18:10; read the final four |
+| `Цена AB-7,1 100,10 ₽; 4` | Keep the prior currency refusal at 16:10 and a distinct lexical refusal at 11:4 |
+| `Вес 1 200,50-2.5 кг; 4` | One refusal at 7:17; read the final four |
+| `Вес 100.5 кг` / `Вес 100.5 кг` | Literal refusals at 7:11 and 7:12 |
+| `Сумма 1234,56+2,5+2,5 100 000 руб.; 4` | Refuse the chain at 11:15; read one hundred thousand rubles |
+| `Сумма 1234,56+2+100 000; 4` | The signed integer's triples belong to the same refusal at 11:17 |
+| `Сумма 1234,56+2 $/4; 4` | Keep the slash tail at 11:13; read only the final four |
+
+The differential audit checks protection in both directions: the current
+warning must describe source bytes still present in both outputs, and a
+reduced or removed old warning must not hide a partial rewrite. A previously
+overlong span can disappear only where a complete independent field is
+now read on its own. The separate technical-identifier and pronunciation
+observations remain tracked as F-03/F-04; F-02 is not changed here.
+
+New scaling loads in `tts_front_numeric_suffix_benchmark`: `clock-group`,
+`chain-group`, `terminal-group`, `lexical-pair`, and `lexical-latin`.
+All carry exact text and diagnostic checks and use the unchanged 3.25x
+limit. The release oracle, published audit archives, and public API are
+not part of this follow-up.
