@@ -47,12 +47,16 @@ sample(std::size_t count, std::string_view kind, std::string_view mode, bool pro
     const bool decimal = kind == "decimal";
     const bool calendar = kind == "calendar";
     const bool field_workload = is_field_workload(kind);
+    const bool triples = kind == "untyped-triples";
+    const bool chain = triples || kind == "operand-depth" || kind == "shared-tails";
     const bool adjacent_fields = kind == "adjacent-fields";
     const bool replacement = kind == "replacement";
     const bool version = kind == "version";
     const bool tail = kind == "tail";
     const bool governed = kind == "governed";
-    const std::string prefix = version                        ? "Report текст v1."
+    const std::string prefix = triples                        ? "АБ"
+                               : chain                        ? "Сумма "
+                               : version                      ? "Report текст v1."
                                : tail                         ? "Тест English "
                                : governed                     ? "после "
                                : decimal && mode == "segment" ? "Тест Test "
@@ -100,7 +104,15 @@ sample(std::size_t count, std::string_view kind, std::string_view mode, bool pro
         refused = {"+7,1", "100.5 кг"};
     }
     const std::array offsets = {cell.find(refused[0]), cell.find(refused[1])};
-    if (version || governed || kind == "magnitude") {
+    if (chain) {
+        // One growing expression, not a row of fixed-size sentences. In
+        // shared-tails every wide decimal can reach the same last group.
+        input += triples ? "-7,1 1" : "1234,56+2";
+        for (std::size_t i = 0; i != count; ++i)
+            input += triples ? " 200" : kind == "shared-tails" ? "+1234,56+100 000" : "+100 000";
+        expected = input + (mode == "en" ? "; four" : "; четыре");
+        input += "; 4";
+    } else if (version || governed || kind == "magnitude") {
         input.append(count, '7');
         if (governed)
             input += "%";
@@ -165,6 +177,18 @@ sample(std::size_t count, std::string_view kind, std::string_view mode, bool pro
             return invalid == count;
         }
         const auto result = frontend.process(input, options);
+        if (chain) {
+            if (result.original_text != input || result.normalized_text != expected ||
+                result.pronunciation_text != expected || result.warnings.size() != 1)
+                return false;
+            const auto& warning = result.warnings.front();
+            return warning.code == tts_front::WarningCode::UnresolvedNumber &&
+                   warning.offset == prefix.size() &&
+                   warning.length == input.find(';') - prefix.size() &&
+                   warning.message == (mode == "en" || triples
+                                           ? "Unsupported numeric-like candidate preserved verbatim"
+                                           : "Unable to parse Russian decimal");
+        }
         if (field_workload) {
             if (profile_only)
                 return result.original_text == input;
@@ -255,6 +279,7 @@ int main(int argc, char** argv) {
     constexpr Sizes complete = {1250, 2500, 5000, 10000, 20000};
     constexpr Sizes magnitudes = {6250, 12500, 25000, 50000, 100000};
     constexpr Sizes decimals = {500, 1000, 2000, 4000, 8000};
+    constexpr Sizes depths = {512, 1024, 2048, 4096, 8192};
     using Modes = std::array<std::string_view, 5>;
     constexpr Modes pipeline = {"ru", "en", "auto", "segment", ""};
     constexpr Modes both = {"ru", "en", "auto", "segment", "scanner"};
@@ -282,6 +307,9 @@ int main(int argc, char** argv) {
         {"clock-group", decimals, {"ru"}},
         {"chain-group", decimals, {"ru"}},
         {"terminal-group", decimals, {"ru"}},
+        {"operand-depth", depths, pipeline},
+        {"shared-tails", depths, {"ru"}},
+        {"untyped-triples", depths, {"ru"}},
         {"lexical-pair", decimals, {"ru"}},
         {"lexical-latin", decimals, {"ru"}},
         {"replacement", {5000, 10000, 20000, 40000, 80000}, {"ru"}},

@@ -428,16 +428,20 @@ bool complete_grouped_operands(const Check& check) {
             const auto left = "Вес АБ-7,1" + gap;
             ok = check(left + "1 200,50 кг; 4",
                        left + "1 200,50 кг; четыре",
-                       {{11, 4, generic}, {left.size(), 8, generic}}) && ok;
+                       {{11, 4, generic}, {left.size(), 8, generic}}) &&
+                 ok;
             ok = check(left + "1 200.50 кг; 4",
                        left + "1 200.50 кг; четыре",
-                       {{11, 4, generic}, {left.size(), 13, generic}}) && ok;
+                       {{11, 4, generic}, {left.size(), 13, generic}}) &&
+                 ok;
             ok = check(left + "100 000 руб.; 4",
                        left + "сто тысяч рублей; четыре",
-                       {{11, 4, generic}}) && ok;
+                       {{11, 4, generic}}) &&
+                 ok;
         }
     }
-    for (const auto* token : {"1 200,50-2 500.5 кг", "1,5-1 200,50 кг", "1,5+2 500.5 кг"}) {
+    for (const auto* token :
+         {"1 200,50-2 500.5 кг", "+1 200,50—2 500.5 кг", "1,5-1 200,50 кг", "1,5+2 500.5 кг"}) {
         const auto text = std::string("Вес ") + token;
         ok = check(text + "; 4", text + tail, {{7, text.size() - 7, generic}}) && ok;
     }
@@ -452,14 +456,62 @@ bool complete_grouped_operands(const Check& check) {
     ok = check("Сумма 1234,56+2 =100 000; 4",
                en ? "Сумма 1234,56+2 =one hundred thousand; four"
                   : "Сумма 1234,56+2 =сто тысяч; четыре",
-               {{11, 9, refusal}}) && ok;
+               {{11, 9, refusal}}) &&
+         ok;
+    const bool automatic = check.mode == Mode::Auto || check.mode == Mode::Segment;
+    for (const std::string op : {"×", "÷"}) {
+        const auto text = "Сумма 1234,56+2" + op + "100 000";
+        ok = check(text + "; 4",
+                   text + tail,
+                   {{11, 18, check.mode == Mode::Segment ? mixed : refusal}},
+                   automatic) &&
+             ok;
+    }
+    ok = check("Тест 4×2 000/ 3 метра; 4",
+               std::string("Тест 4×2 000/ 3 метра") + tail,
+               {{9,
+                 en || check.mode == Mode::Segment ? 11u : 22u,
+                 check.mode == Mode::Segment ? mixed : generic}},
+               automatic) &&
+         ok;
+    ok = check("Вес 100 000-200 000 руб.; 4",
+               std::string("Вес 100 000-200 000 руб.") + tail,
+               {{7, 22, generic}}) &&
+         ok;
+    ok = check("Сумма 1234,56+2+100 000 192.168.1.1; 4",
+               std::string("Сумма 1234,56+2+100 000 192.168.1.1") + tail,
+               {{11, 17, refusal}}) &&
+         ok;
+    ok = check("Оплата 2000,00+192.168.1.1; 4",
+               std::string("Оплата 2000,00+192.168.1.1") + tail,
+               {{13, 8, generic}}) &&
+         ok;
+    for (const std::string token : {"1234,56+2 #100 234", "1234,56+2$100 234"}) {
+        const auto text = "Сумма " + token;
+        ok = check(text + "; 4", text + tail, {{11, token.size(), refusal}}) && ok;
+    }
+    for (const std::string gap : {" ", "\t", "\u00a0", "\u202f"}) {
+        const auto text = "Вес 1234,56-1 200,50" + gap + "кг";
+        ok = check(text + "; 4",
+                   text + tail,
+                   {{7, text.size() - 7, en ? generic : refusal}},
+                   false,
+                   std::string("Вес 1234,56-1 200,50 кг") + tail) &&
+             ok;
+    }
     if (!en) {
+        ok = check("Сумма 1234,56+2 $100 000 руб.; 4",
+                   "Сумма 1234,56+2 $100 000 руб.; четыре",
+                   {{11, 18, refusal}}) &&
+             ok;
         ok = check("Сумма 1234,56+2+100 000+100 000 руб.; 4",
                    "Сумма 1234,56+2+100 000+100 000 руб.; четыре",
-                   {{11, 25, refusal}}) && ok;
+                   {{11, 25, refusal}}) &&
+             ok;
         ok = check("Сумма 1234,56+2+100 000+12:30 100 000; 4",
                    "Сумма 1234,56+2+100 000+12:30 сто тысяч; четыре",
-                   {{11, 23, refusal}}) && ok;
+                   {{11, 23, refusal}}) &&
+             ok;
     }
     return ok;
 }
