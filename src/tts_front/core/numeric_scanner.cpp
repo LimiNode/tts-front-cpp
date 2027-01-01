@@ -869,12 +869,26 @@ std::size_t attached_field_begin(const Utf8Document& document, std::size_t begin
             --end;
         return end;
     };
-    while (has_left_numeric_field(document, begin)) {
-        begin = start_of_digits(begin - 1);
-    }
-    // This is the inverse of the forward exact-triple step. A preceding
-    // fractional or clock field cannot head the group.
-    while (begin && text::is_group_space(points[begin - 1].value)) {
+    while (begin) {
+        if (has_left_numeric_field(document, begin)) {
+            begin = start_of_digits(begin - 1);
+            continue;
+        }
+        if (operand_connector(points[begin - 1].value)) {
+            auto left = begin - 1;
+            // A percent belongs to the left operand, not to the start
+            // of a new field after the immediately attached infix.
+            if (left && points[left - 1].value == '%')
+                --left;
+            if (left && text::is_digit(points[left - 1].value)) {
+                begin = start_of_digits(left);
+                continue;
+            }
+        }
+        // Inverse of the forward exact-triple step. A preceding
+        // fractional or clock field cannot head the group.
+        if (!text::is_group_space(points[begin - 1].value))
+            break;
         auto left = begin;
         while (left && text::is_group_space(points[left - 1].value))
             --left;
@@ -884,9 +898,6 @@ std::size_t attached_field_begin(const Utf8Document& document, std::size_t begin
         if (first == left || left - first > 3 || has_left_numeric_field(document, first))
             break;
         begin = first;
-        const auto sign = numeric_sign_begin(document, begin);
-        if (sign != begin)
-            return sign;
     }
     return numeric_sign_begin(document, begin);
 }

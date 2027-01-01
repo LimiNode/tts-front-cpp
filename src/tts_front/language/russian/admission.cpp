@@ -488,7 +488,8 @@ std::vector<SourceRange> scan_admission_currencies(const Utf8Document& document)
     return scan_typed_matches(document, TypedSuffix::Currency);
 }
 
-std::vector<SourceRange> scan_unsupported_currency_cores(const Utf8Document& document) {
+static std::vector<SourceRange> unsupported_currency_cores(const Utf8Document& document,
+                                                           SourceRangeIndex* complete_refusals) {
     std::vector<SourceRange> ranges;
     if (!document.valid)
         return ranges;
@@ -531,7 +532,7 @@ std::vector<SourceRange> scan_unsupported_currency_cores(const Utf8Document& doc
                         point = numeric.digits_end;
                         continue;
                     }
-                    scientific_start = owner->surface_begin;
+                    scientific_start = attached_field_begin(document, owner->surface_begin);
                     scientific_tail = codepoint_index_at_or_after(document, word->raw_end);
                 }
             }
@@ -552,12 +553,14 @@ std::vector<SourceRange> scan_unsupported_currency_cores(const Utf8Document& doc
         auto begin = scientific_start;
         const bool first_group_fits = numeric.digits_end - numeric.digits_begin <= 3;
         auto end = scientific_tail != 0 ? scientific_tail : simple_word;
+        bool complete = end != 0 && malformed != 0;
         if (word && !word->core_end && !word->malformed_end) {
             const auto boundary = codepoint_index_at_or_after(document, word->raw_end);
             const auto operand = attached_multiplicative_end(document, boundary);
             if (operand > boundary) {
                 begin = attached_field_begin(document, numeric.digits_begin);
                 end = operand;
+                complete = true;
             }
         }
         if (end && malformed && scientific_tail == 0) {
@@ -577,15 +580,22 @@ std::vector<SourceRange> scan_unsupported_currency_cores(const Utf8Document& doc
         if (end != 0) {
             const auto span = document.span_from_codepoints(begin, end);
             ranges.push_back({span.byte_begin, span.byte_end - span.byte_begin});
+            if (complete && complete_refusals)
+                complete_refusals->insert(ranges.back());
         }
         point = end != 0 ? end : numeric.digits_end;
     }
     return ranges;
 }
 
-std::vector<SourceRange> scan_unsupported_currency(const Utf8Document& document) {
+std::vector<SourceRange> scan_unsupported_currency_cores(const Utf8Document& document) {
+    return unsupported_currency_cores(document, nullptr);
+}
+
+std::vector<SourceRange> scan_unsupported_currency(const Utf8Document& document,
+                                                   SourceRangeIndex* complete_refusals) {
     std::vector<SourceRange> ranges;
-    const auto cores = scan_unsupported_currency_cores(document);
+    const auto cores = unsupported_currency_cores(document, complete_refusals);
     if (cores.empty())
         return ranges;
     AdmissionCursor cursor(document);

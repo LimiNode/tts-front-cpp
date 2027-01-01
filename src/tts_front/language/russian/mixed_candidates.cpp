@@ -112,11 +112,12 @@ std::vector<MixedCandidateMatch> scan_malformed_matches(const Utf8Document& docu
         }
         match.value = text.substr(begin, match_end - begin);
     }
-    for (const auto& range : scan_unsupported_currency(document)) {
+    SourceRangeIndex complete_refusals;
+    for (const auto& range : scan_unsupported_currency(document, &complete_refusals)) {
         matches.push_back({range.offset,
                            range.offset + range.length,
                            text.substr(range.offset, range.length),
-                           true});
+                           complete_refusals.overlaps(range)});
     }
     // The lexical matcher above cannot see combining marks. Scan every full
     // numeric start once so signs and dot/comma decimals receive the same

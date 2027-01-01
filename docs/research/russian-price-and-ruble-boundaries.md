@@ -32,6 +32,8 @@ currency candidate. Once a complete currency refusal is known, the mixed
 path makes its span opaque to later candidate discovery, as the RU path
 already does. This leaves an adjacent malformed percentage visible in its
 own right instead of treating it as part of an overlapping proposal.
+Legacy sign/precision/₽ refusal anchors are not this signal: their ranges
+can identify only an interior run, so existing ownership is retained.
 An attached `×` or `÷` takes the entire following numeric operand
 without extending over an independent clause. Operator signs in unrelated
 arithmetic do not change under this currency policy.

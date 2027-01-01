@@ -104,13 +104,19 @@ int main() {
                 const bool mixed = mode != 0 && (amount == "1250 рублейXYZ" || amount == "5 руб.x");
                 passed = check(options, {input, expected}, mixed, {amount}) && passed;
             }
-            for (const std::string_view amount : {"1.2.3рубx", "2024руб1 234", "2 руб×1 000"}) {
+            for (const std::string_view amount :
+                 {"1.2.3рубx", "2024руб1 234", "2 руб×1 000", "2,5%/2 руб×4"}) {
                 const std::string prefix = "Цена ";
                 const auto input = prefix + std::string(amount) + "; 3";
                 const auto expected = prefix + std::string(amount) + "; три";
                 const bool mixed = mode != 0 && amount != "2024руб1 234";
                 passed = check(options, {input, expected}, mixed, {amount}) && passed;
             }
+            passed = check(options,
+                           {"2,5% 2 руб×4; 3", "две целых пять десятых процента 2 руб×4; три"},
+                           mode != 0,
+                           {"2 руб×4"}) &&
+                     passed;
             constexpr std::string_view malformed_group = "2,5руб1 23410241 234это";
             passed = check(options,
                            {":2,5руб1 23410241 234это; 4", ":2,5руб1 23410241 234это; четыре"},
@@ -143,7 +149,26 @@ int main() {
                            mode != 0,
                            {"1e+2руб.1,2$2nd:г", "001%к"}) &&
                      passed;
+            passed = check(options,
+                           {"1234,1e+22024руб.2; 3", "1234,1e+22024руб.2; три"},
+                           mode == 1,
+                           {"1234,1e+22024руб.2"}) &&
+                     passed;
+            passed = check(options,
+                           {"1234, 1e+22024руб.2; 3",
+                            "одна тысяча двести тридцать четыре, 1e+22024руб.2; три"},
+                           mode == 1,
+                           {"1e+22024руб.2"}) &&
+                     passed;
             if (mode == 2) {
+                passed =
+                    check(options, {"В 1,000.00₽", "В 1,000.00₽"}, false, {"000.00₽"}) && passed;
+                passed = check(options, {"В 10:00₽.", "В 10:00₽."}, false, {"00₽"}) && passed;
+                passed = check(options,
+                               {"in -1,-2.3-2.31024руб.1st", "in minus one,-2.3-2.31024руб.1st"},
+                               true,
+                               {"-2.3-2.31024руб.1st"}) &&
+                         passed;
                 constexpr std::string_view hash_amount = "+1 001,1,234 руб.kg";
                 passed =
                     check(options,
