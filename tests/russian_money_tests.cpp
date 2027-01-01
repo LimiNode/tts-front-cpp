@@ -110,7 +110,20 @@ int main() {
                 const bool mixed = mode != 0 && amount != "2024руб1 234";
                 passed = check(options, {input, expected}, mixed, amount) && passed;
             }
+            constexpr std::string_view malformed_group = "2,5руб1 23410241 234это";
+            passed = check(options,
+                           {":2,5руб1 23410241 234это; 4", ":2,5руб1 23410241 234это; четыре"},
+                           false,
+                           malformed_group) &&
+                     passed;
             if (mode == 2) {
+                constexpr std::string_view hash_amount = "+1 001,1,234 руб.kg";
+                passed =
+                    check(options,
+                          {"OpenAI:#+1 001,1,234 руб.kg; 4", "OpenAI:#+1 001,1,234 руб.kg; four"},
+                          true,
+                          hash_amount) &&
+                    passed;
                 passed = check(options,
                                {"The current price is за 1250 рублей",
                                 "The current price is за одну тысячу двести пятьдесят рублей"},

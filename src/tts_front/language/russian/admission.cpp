@@ -493,6 +493,7 @@ std::vector<SourceRange> scan_unsupported_currency_cores(const Utf8Document& doc
     if (!document.valid)
         return ranges;
     GroupedCurrencyTail grouped;
+    std::optional<NumericSurfaceIndex> scientific;
     for (std::size_t point = 0; point < document.points.size();) {
         if (!is_numeric_surface_start(document, point)) {
             ++point;
@@ -507,6 +508,16 @@ std::vector<SourceRange> scan_unsupported_currency_cores(const Utf8Document& doc
                               ? scan_ruble_suffix(document.bytes, document.points[suffix].offset)
                               : std::nullopt;
         const auto malformed = word && !word->combining_suffix ? word->malformed_end : 0;
+        if (malformed) {
+            if (!scientific)
+                scientific = build_numeric_surface_index(document);
+            if (scientific->contains(point)) {
+                // The technical pass already owns the mantissa and its
+                // exponent tail. Do not mask an inner digit run before it.
+                point = numeric.digits_end;
+                continue;
+            }
+        }
         const auto word_end = !word ? 0
                               : (!supported_typed_sign(numeric) || extra_precision)
                                   ? std::max(word->raw_end, word->malformed_end)
@@ -534,7 +545,7 @@ std::vector<SourceRange> scan_unsupported_currency_cores(const Utf8Document& doc
         if (end && malformed) {
             begin = attached_field_begin(document, numeric.digits_begin);
             if (text::is_digit(document.points[end - 1].value))
-                end = scan_grouped_digits_end(document, end);
+                end = scan_rejected_group_tail(document, end);
         }
         if (!end && first_group_fits)
             end = grouped_word;

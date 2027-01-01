@@ -11,9 +11,8 @@ namespace tts_front::detail {
 namespace {
 
 bool mixed_quantity_left_boundary(const std::uint32_t value) {
-    return text::is_horizontal_space(value) || value == '\n' || value == '\r' || value == '(' ||
-           value == '"' || value == 0x00ab || value == 0x201c || value == 0x201e ||
-           value == 0x2018 || value == 0x2039;
+    return text::is_horizontal_space(value) || value == '\n' || value == '\r' ||
+           text::is_opening_delimiter(value);
 }
 
 bool has_left_numeric_field(std::string_view input, std::size_t begin) {
@@ -574,7 +573,8 @@ struct Operand {
 std::optional<Operand> next_operand(const Utf8Document& document,
                                     const std::size_t boundary,
                                     const SourceRangeIndex* barriers,
-                                    const bool attached_only) {
+                                    const bool attached_only,
+                                    const bool signed_right = false) {
     const auto& points = document.points;
     if (boundary >= points.size())
         return std::nullopt;
@@ -594,9 +594,8 @@ std::optional<Operand> next_operand(const Utf8Document& document,
     if (connector != boundary && (text::is_numeric_sign(link) || link == '=' || link == '*') &&
         is_numeric_surface_start(document, next))
         return Operand{boundary};
-    if (next == points.size() ||
-        (!text::is_digit(points[next].value) &&
-         !(text::is_multiplicative_operator(link) && is_numeric_surface_start(document, next))))
+    if (next == points.size() || (!text::is_digit(points[next].value) &&
+                                  !(signed_right && is_numeric_surface_start(document, next))))
         return std::nullopt;
 
     const auto prefix = scan_numeric_prefix(document, next);
@@ -758,7 +757,7 @@ std::size_t attached_multiplicative_end(const Utf8Document& document, const std:
     if (boundary >= document.points.size() ||
         !text::is_multiplicative_operator(document.points[boundary].value))
         return boundary;
-    const auto operand = next_operand(document, boundary, nullptr, false);
+    const auto operand = next_operand(document, boundary, nullptr, false, true);
     return operand ? scan_operand_chain(document, operand->end).end : boundary;
 }
 
@@ -864,10 +863,30 @@ bool has_left_numeric_field(const Utf8Document& document, const std::size_t begi
 }
 
 std::size_t attached_field_begin(const Utf8Document& document, std::size_t begin) {
+    const auto& points = document.points;
+    const auto start_of_digits = [&](std::size_t end) {
+        while (end && text::is_digit(points[end - 1].value))
+            --end;
+        return end;
+    };
     while (has_left_numeric_field(document, begin)) {
-        begin -= 2;
-        while (begin && text::is_digit(document.points[begin - 1].value))
-            --begin;
+        begin = start_of_digits(begin - 1);
+    }
+    // This is the inverse of the forward exact-triple step. A preceding
+    // fractional or clock field cannot head the group.
+    while (begin && text::is_group_space(points[begin - 1].value)) {
+        auto left = begin;
+        while (left && text::is_group_space(points[left - 1].value))
+            --left;
+        if (next_grouped_triple(document, left, points.size()) != begin)
+            break;
+        const auto first = start_of_digits(left);
+        if (first == left || left - first > 3 || has_left_numeric_field(document, first))
+            break;
+        begin = first;
+        const auto sign = numeric_sign_begin(document, begin);
+        if (sign != begin)
+            return sign;
     }
     return numeric_sign_begin(document, begin);
 }
@@ -1337,10 +1356,6 @@ std::size_t scan_grouped_digits_end(const Utf8Document& document, const NumericS
     return has_left_numeric_field(document, numeric.digits_begin)
                ? numeric.digits_end
                : scan_grouped_digits_end(document, numeric.digits_end, document.points.size());
-}
-
-std::size_t scan_grouped_digits_end(const Utf8Document& document, const std::size_t digits_end) {
-    return scan_grouped_digits_end(document, digits_end, document.points.size());
 }
 
 std::vector<SourceRange> scan_grouped_numeric_ranges(const Utf8Document& document,

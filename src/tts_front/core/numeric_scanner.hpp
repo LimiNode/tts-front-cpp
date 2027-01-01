@@ -153,8 +153,8 @@ std::size_t scan_currency_numeric_end(const Utf8Document& document, std::size_t 
 
 // The digit run at begin follows an immediately adjacent numeric field separator.
 bool has_left_numeric_field(const Utf8Document& document, std::size_t begin);
-// A rejected typed suffix belongs to the whole adjacent dotted/decimal
-// field, not just to the last run which matched the unit lexer.
+// Recover the dotted/decimal field and its contiguous triples before a
+// rejected typed suffix, even when a prior pass saw only the final run.
 std::size_t attached_field_begin(const Utf8Document& document, std::size_t begin);
 
 // A whitespace-separated typed decimal or group is an independent field
@@ -176,7 +176,7 @@ std::size_t numeric_sign_begin(const Utf8Document& document, std::size_t digits_
 
 // Continue a grouping head across horizontal whitespace and exact triples.
 std::size_t scan_grouped_digits_end(const Utf8Document& document, const NumericSurface& numeric);
-std::size_t scan_grouped_digits_end(const Utf8Document& document, std::size_t digits_end);
+std::size_t scan_rejected_group_tail(const Utf8Document& document, std::size_t digits_end);
 
 // A connector can introduce an entire magnitude, not merely its first digit
 // run. These are neutral bounds in codepoints, never permission to read it.

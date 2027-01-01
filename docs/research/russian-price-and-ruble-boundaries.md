@@ -22,6 +22,14 @@ is not a currency suffix. Supported signs and precision do not expand:
 e.g. `+2,50 руб.`, `−2,50 руб.`, `1 250,50 руб.`, and `2,500 руб.`
 keep their existing refusals.
 
+The numeric owner of a malformed ruble tail includes preceding digit fields
+and complete grouping parts, even if a lexical match arrived at the last
+triple. It never uses the fractional tail of a preceding clock or decimal
+as a grouping head. Scientific surfaces keep their existing technical
+owner. An attached `×` or `÷` takes the entire following numeric operand
+without extending over an independent clause. Operator signs in unrelated
+arithmetic do not change under this currency policy.
+
 A single abbreviation dot before ordinary following text keeps the old
 reading (`1 руб. сегодня` → `один рубль сегодня`). A dot after a full
 currency word belongs to the sentence, and an ellipsis is not an
@@ -37,7 +45,7 @@ surface, not promoted to an accepted genitive amount.
 | `5,50 рублей. Спасибо!` | `пять рублей пятьдесят копеек. Спасибо!` |
 | `«5 руб...»` | `«пять рублей...»` |
 | `За 1250 рублейка; 3` | Keep `1250 рублейка` (`5:21`); read only the final three |
-| `За 5 рубежей; 3` |`За пять рубежей; три`, with no currency warning |
+| `За 5 рубежей; 3` | `За пять рубежей; три`, with no currency warning |
 
 The historical component parity test retains the pinned regex expectations
 for unchanged shapes. Its intentional currency deltas now check exact
