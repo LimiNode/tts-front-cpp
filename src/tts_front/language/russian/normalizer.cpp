@@ -337,7 +337,7 @@ collect_typed_continuations(const MappedText& text,
         if (preserve_core || !admission.complete())
             rejected.insert(range);
         else if (kind == CandidateSurfaceKind::Unit || kind == CandidateSurfaceKind::Currency) {
-            candidates.typed_cores.push_back(range);
+            candidates.typed_cores.insert(range);
             if (kind == CandidateSurfaceKind::Unit &&
                 !has_left_numeric_field(document, core.codepoint_begin) &&
                 document.bytes.substr(begin, core_end - begin).find('.') !=

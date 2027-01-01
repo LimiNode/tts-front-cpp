@@ -18,7 +18,7 @@ bool embedded_start(const Utf8Document& document, const std::size_t index) {
             text::is_lexical_numeric_boundary(points[index - 2].value));
 }
 
-// Only a joined lexical decimal may end before a separately owned decimal.
+// Only a joined lexical decimal may end before a separately owned field.
 // A lexical integer, by contrast, may still own grouped or dimension tails.
 bool joined_lexical_decimal(const Utf8Document& document,
                             const std::size_t index,
@@ -41,12 +41,19 @@ bool starts_typed_decimal(const Utf8Document& document,
                           const SourceRangeIndex* fields) {
     if (!fields || point >= document.points.size())
         return false;
-    const auto offset = document.points[point].offset;
-    const auto field = fields->first_overlap({offset, 1});
-    if (!field || field->offset != offset)
-        return false;
     const auto prefix = scan_numeric_prefix(document, point);
-    return prefix.valid() && has_left_numeric_field(document, prefix.digits_end + 1);
+    if (!prefix.valid())
+        return false;
+    const auto integer_end = scan_grouped_digits_end(document, prefix);
+    const bool grouped = integer_end > prefix.digits_end;
+    if (!grouped && !has_left_numeric_field(document, integer_end + 1))
+        return false;
+    // During grouping a lexical matcher may still own only the last triple.
+    // Once grouped, the same field is indexed under its complete left edge.
+    const auto last = document.points[integer_end - 1].offset;
+    const auto field = fields->first_overlap({last, 1});
+    return field && (field->offset == document.points[point].offset ||
+                     (grouped && field->offset == document.points[integer_end - 3].offset));
 }
 
 std::size_t next_separated_field(const Utf8Document& document, const std::size_t boundary) {

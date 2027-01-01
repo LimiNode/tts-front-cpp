@@ -60,7 +60,8 @@ struct TypedCandidates {
     std::vector<SourceRange> groups;
     SourceRangeIndex grouping_barriers;
     SourceRangeIndex rejected;
-    std::vector<SourceRange> typed_cores;
+    // Language matches before grouping; complete field extents afterwards.
+    SourceRangeIndex typed_cores;
     std::vector<SourceEdit> replacements;
     // A contextual reading needs its lexical anchor as well as the digits.
     // Only the digits and their separator are rendered.

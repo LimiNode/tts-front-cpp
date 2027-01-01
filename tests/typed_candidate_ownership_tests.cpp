@@ -432,6 +432,9 @@ bool complete_grouped_operands(const Check& check) {
             ok = check(left + "1 200.50 кг; 4",
                        left + "1 200.50 кг; четыре",
                        {{11, 4, generic}, {left.size(), 13, generic}}) && ok;
+            ok = check(left + "100 000 руб.; 4",
+                       left + "сто тысяч рублей; четыре",
+                       {{11, 4, generic}}) && ok;
         }
     }
     for (const auto* token : {"1 200,50-2 500.5 кг", "1,5-1 200,50 кг", "1,5+2 500.5 кг"}) {

@@ -32,17 +32,19 @@ void TypedCandidates::build_groups(const std::vector<SourceRange>& technical_bar
         grouping_barriers.insert(range);
     // A complete typed core starts a separate field even if the mixed
     // formatter must leave it literal. Rejections still veto edits in apply().
-    SourceRangeIndex fields;
-    for (const auto& core : typed_cores)
-        fields.insert(core);
-    decimals = DecimalGroupIndex(document, fields, grouping_barriers);
+    decimals = DecimalGroupIndex(document, typed_cores, grouping_barriers);
+    auto fields = typed_cores;
     for (const auto& range : rejected)
         fields.insert(range);
     SourceRangeIndex malformed_groups;
     groups = scan_grouped_numeric_ranges(document, grouping_barriers, &malformed_groups, fields);
+    // A language matcher may only see the last triple and its unit. Supply
+    // the whole field to subsequent boundary queries, without widening the
+    // formatter's permission or changing the range of an isolated rejection.
     for (const auto& core : typed_cores)
         if (malformed_groups.overlaps(core))
             rejected.insert(core);
+    typed_cores.extend_overlaps(groups);
     // An objection already displaced by an earlier owner cannot absorb
     // a separate rejection through a newly discovered grouping extent.
     rejected.discard_overlaps(signed_colon_ranges);

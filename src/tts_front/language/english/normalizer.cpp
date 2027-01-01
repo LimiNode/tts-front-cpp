@@ -260,7 +260,7 @@ void collect_typed_rejections(const MappedText& text, TypedCandidates& candidate
         const auto span = document.span_from_codepoints(admission.begin, admission.end);
         const SourceRange range{span.byte_begin, span.byte_end - span.byte_begin};
         if (admission.complete())
-            candidates.typed_cores.push_back(range);
+            candidates.typed_cores.insert(range);
         else
             rejected.insert(range);
     };
