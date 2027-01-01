@@ -1,0 +1,46 @@
+# Russian price agreement and ruble boundaries (TF-R1-01/02)
+
+Branch base: `434fec440fcfefd9eee33e8328d1d8d6ee600bb7` (Draft #115).
+The two workstreams are separate. This patch does not change the public
+API, published archives, quality oracle, TTS runtime, voices, or Qwen pin.
+
+An accepted integer or decimal price uses the same ruble/kopeck formatter
+in the Russian and mixed paths. It preserves the major-unit rules and
+chooses the feminine form of kopecks, including the teens and zero
+omission. A standalone preceding `за`, matched case-insensitively and
+ignoring the written acute, selects the accusative forms at the thousands
+scale and in the minor units. An attached prefix such as `из-за` neither
+selects this case nor introduces a general inflection policy.
+
+The suffix scanner distinguishes an accepted core, an edit endpoint, and
+a malformed extent. The numeric scanner still owns continuation and
+left-boundary admission. A terminating quote or parenthesis is outside the
+amount; a lexical or combining continuation is not evidence that the shorter
+unit can be read. Known malformed full-unit tails are preserved with an
+original-byte warning. Short `руб` inside a Cyrillic word such as `рубежей`
+is not a currency suffix. Supported signs and precision do not expand:
+e.g. `+2,50 руб.`, `−2,50 руб.`, `1 250,50 руб.`, and `2,500 руб.`
+keep their existing refusals.
+
+A single abbreviation dot before ordinary following text keeps the old
+reading (`1 руб. сегодня` → `один рубль сегодня`). A dot after a full
+currency word belongs to the sentence, and an ellipsis is not an
+abbreviation dot. The ambiguous `руб. Потом` case keeps the preexisting
+policy. The currency matcher does not change RU measurement or genitive
+pronunciation policy. A malformed projected abbreviation is rejected as a
+surface, not promoted to an accepted genitive amount.
+
+| Input | Result or required original byte span |
+| --- | --- |
+| `За 1250 рублей; цена 1250 рублей.` | `За одну тысячу двести пятьдесят рублей; цена одна тысяча двести пятьдесят рублей.` |
+| `За 1,21 руб.` | `За один рубль двадцать одну копейку.` |
+| `5,50 рублей. Спасибо!` | `пять рублей пятьдесят копеек. Спасибо!` |
+| `«5 руб...»` | `«пять рублей...»` |
+| `За 1250 рублейка; 3` | Keep `1250 рублейка` (`5:21`); read only the final three |
+| `За 5 рубежей; 3` |`За пять рубежей; три`, with no currency warning |
+
+The historical component parity test retains the pinned regex expectations
+for unchanged shapes. Its intentional currency deltas now check exact
+Unicode spans, with no exception based on a scanner's actual output. The
+public tests independently check both texts and the diagnostics in RU, Auto,
+and SegmentCandidates, with both cleanup settings.
