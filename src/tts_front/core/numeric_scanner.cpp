@@ -1735,13 +1735,17 @@ AdmissionResult scan_admission(const Utf8Document& document,
     return result;
 }
 
-bool NumericSurfaceIndex::contains(std::size_t point) const {
+const NumericSurfaceRange* NumericSurfaceIndex::containing(std::size_t point) const {
     const auto found = std::lower_bound(
         ranges.begin(),
         ranges.end(),
         point,
         [](const NumericSurfaceRange& range, std::size_t value) { return range.end <= value; });
-    return found != ranges.end() && found->continuation_begin <= point && point < found->end;
+    return found != ranges.end() && found->continuation_begin <= point ? &*found : nullptr;
+}
+
+bool NumericSurfaceIndex::contains(std::size_t point) const {
+    return containing(point) != nullptr;
 }
 
 bool NumericSurfaceIndex::overlaps(std::size_t begin, std::size_t end) const {

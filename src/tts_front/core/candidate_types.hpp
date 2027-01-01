@@ -96,6 +96,7 @@ struct NumericSurfaceRange {
 struct NumericSurfaceIndex {
     std::vector<NumericSurfaceRange> ranges;
 
+    const NumericSurfaceRange* containing(std::size_t point) const;
     bool contains(std::size_t point) const;
     bool overlaps(std::size_t begin, std::size_t end) const;
 };

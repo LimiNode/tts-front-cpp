@@ -494,6 +494,8 @@ std::vector<SourceRange> scan_unsupported_currency_cores(const Utf8Document& doc
         return ranges;
     GroupedCurrencyTail grouped;
     std::optional<NumericSurfaceIndex> scientific;
+    const NumericSurfaceRange* current_scientific = nullptr;
+    std::size_t scientific_core_end = 0;
     for (std::size_t point = 0; point < document.points.size();) {
         if (!is_numeric_surface_start(document, point)) {
             ++point;
@@ -508,14 +510,32 @@ std::vector<SourceRange> scan_unsupported_currency_cores(const Utf8Document& doc
                               ? scan_ruble_suffix(document.bytes, document.points[suffix].offset)
                               : std::nullopt;
         const auto malformed = word && !word->combining_suffix ? word->malformed_end : 0;
+        auto scientific_start = point;
+        auto scientific_tail = std::size_t{0};
         if (malformed) {
             if (!scientific)
                 scientific = build_numeric_surface_index(document);
-            if (scientific->contains(point)) {
-                // The technical pass already owns the mantissa and its
-                // exponent tail. Do not mask an inner digit run before it.
-                point = numeric.digits_end;
-                continue;
+            if (const auto* owner = scientific->containing(point)) {
+                if (owner != current_scientific) {
+                    current_scientific = owner;
+                    scientific_core_end = scan_numeric_surface(document, owner->surface_begin).end;
+                }
+                if (point < scientific_core_end) {
+                    // This is a digit of the exponent, not a local amount.
+                    // A dotted numeral can continue beyond its scientific
+                    // owner into a separate typed edit. Hand the dot and
+                    // its numeric continuation to shared currency admission
+                    // from the original exponent's head. Otherwise leave
+                    // the attached lexical suffix to its existing owner.
+                    if (numeric_left_boundary(document, owner->surface_begin) !=
+                            NumericLeftBoundary::Independent ||
+                        !text::is_digit(codepoint_at(document.bytes, word->raw_end).value)) {
+                        point = numeric.digits_end;
+                        continue;
+                    }
+                    scientific_start = owner->surface_begin;
+                    scientific_tail = codepoint_index_at_or_after(document, word->raw_end);
+                }
             }
         }
         const auto word_end = !word ? 0
@@ -531,9 +551,9 @@ std::vector<SourceRange> scan_unsupported_currency_cores(const Utf8Document& doc
             grouped.advance(document, numeric.digits_end);
         const auto grouped_word = grouping_head ? grouped.word_end : 0;
         const auto grouped_symbol = grouping_head ? grouped.symbol_end : 0;
-        auto begin = point;
+        auto begin = scientific_start;
         const bool first_group_fits = numeric.digits_end - numeric.digits_begin <= 3;
-        auto end = simple_word;
+        auto end = scientific_tail != 0 ? scientific_tail : simple_word;
         if (word && !word->core_end && !word->malformed_end) {
             const auto boundary = codepoint_index_at_or_after(document, word->raw_end);
             const auto operand = attached_multiplicative_end(document, boundary);
@@ -542,7 +562,7 @@ std::vector<SourceRange> scan_unsupported_currency_cores(const Utf8Document& doc
                 end = operand;
             }
         }
-        if (end && malformed) {
+        if (end && malformed && scientific_tail == 0) {
             begin = attached_field_begin(document, numeric.digits_begin);
             if (text::is_digit(document.points[end - 1].value))
                 end = scan_rejected_group_tail(document, end);

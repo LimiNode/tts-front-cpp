@@ -51,9 +51,13 @@ void TypedCandidates::build_groups(const std::vector<SourceRange>& technical_bar
     rejected.discard_overlaps(signed_colon_ranges);
 }
 
-void TypedCandidates::reject_mixed(SourceRange range, MixedRejection reason) {
+void TypedCandidates::reject_mixed(SourceRange range,
+                                   MixedRejection reason,
+                                   bool complete_refusal) {
     mixed_reasons.emplace(range.offset, reason);
     rejected.insert(range);
+    if (complete_refusal)
+        complete_refusals.insert(range);
 }
 
 void TypedCandidates::reject_marked(SourceRange range) {
@@ -109,6 +113,11 @@ void TypedCandidates::apply(MappedText& text,
                                      : "Unsupported mixed-language numeric candidate";
             warnings.add(
                 WarningCode::UnresolvedNumber, message, text.source_range(range.offset, end));
+            if (complete_refusals.overlaps(range))
+                edits.push_back(
+                    {range.offset,
+                     end,
+                     protected_spans.add(text.text, text.text.substr(range.offset, range.length))});
             continue;
         }
         const auto reason = local_reasons.find(range.offset);

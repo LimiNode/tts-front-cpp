@@ -25,8 +25,14 @@ keep their existing refusals.
 The numeric owner of a malformed ruble tail includes preceding digit fields
 and complete grouping parts, even if a lexical match arrived at the last
 triple. It never uses the fractional tail of a preceding clock or decimal
-as a grouping head. Scientific surfaces keep their existing technical
-owner. An attached `×` or `÷` takes the entire following numeric operand
+as a grouping head. The mantissa/exponent core and its speculative lookahead
+are distinct: a lookahead cannot mask the next rejected amount, and an
+attached dotted numeric tail cannot authorize edits within an exponent-led
+currency candidate. Once a complete currency refusal is known, the mixed
+path makes its span opaque to later candidate discovery, as the RU path
+already does. This leaves an adjacent malformed percentage visible in its
+own right instead of treating it as part of an overlapping proposal.
+An attached `×` or `÷` takes the entire following numeric operand
 without extending over an independent clause. Operator signs in unrelated
 arithmetic do not change under this currency policy.
 

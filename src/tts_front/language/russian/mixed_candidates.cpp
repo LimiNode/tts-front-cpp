@@ -113,8 +113,10 @@ std::vector<MixedCandidateMatch> scan_malformed_matches(const Utf8Document& docu
         match.value = text.substr(begin, match_end - begin);
     }
     for (const auto& range : scan_unsupported_currency(document)) {
-        matches.push_back(
-            {range.offset, range.offset + range.length, text.substr(range.offset, range.length)});
+        matches.push_back({range.offset,
+                           range.offset + range.length,
+                           text.substr(range.offset, range.length),
+                           true});
     }
     // The lexical matcher above cannot see combining marks. Scan every full
     // numeric start once so signs and dot/comma decimals receive the same
@@ -166,6 +168,8 @@ std::vector<MixedCandidateMatch> scan_malformed_matches(const Utf8Document& docu
     std::vector<MixedCandidateMatch> merged;
     for (const auto& match : matches) {
         if (!merged.empty() && match.begin < merged.back().end) {
+            merged.back().complete_refusal =
+                merged.back().complete_refusal || match.complete_refusal;
             merged.back().end = std::max(merged.back().end, match.end);
             merged.back().value =
                 text.substr(merged.back().begin, merged.back().end - merged.back().begin);

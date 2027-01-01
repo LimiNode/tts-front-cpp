@@ -310,8 +310,10 @@ void collect_malformed_candidates(const MappedText& input,
             technical_tails.push_back(range);
         else {
             // Retain the first language's reason for identical anchors.
-            candidates.reject_mixed(
-                range, admission.fragment ? MixedRejection::Boundary : MixedRejection::Candidate);
+            candidates.reject_mixed(range,
+                                    admission.fragment ? MixedRejection::Boundary
+                                                       : MixedRejection::Candidate,
+                                    match.complete_refusal);
         }
     }
 }

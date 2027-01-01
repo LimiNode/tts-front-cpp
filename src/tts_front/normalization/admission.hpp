@@ -68,7 +68,7 @@ struct TypedCandidates {
     };
     std::vector<ContextReading> contextual_readings;
 
-    void reject_mixed(SourceRange range, MixedRejection reason);
+    void reject_mixed(SourceRange range, MixedRejection reason, bool complete_refusal = false);
     void reject_marked(SourceRange range);
     bool has_proposed_edit(SourceRange range) const;
     void reject_local(SourceRange range, const char* message);
@@ -79,6 +79,7 @@ struct TypedCandidates {
   private:
     SourceRangeIndex signed_colon_ranges;
     SourceRangeIndex marked;
+    SourceRangeIndex complete_refusals;
     std::map<std::size_t, MixedRejection> mixed_reasons;
     std::map<std::size_t, const char*> local_reasons;
 };

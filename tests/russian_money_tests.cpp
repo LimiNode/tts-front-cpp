@@ -1,5 +1,5 @@
+#include <initializer_list>
 #include <iostream>
-#include <optional>
 #include <string>
 #include <string_view>
 #include <tts_front.hpp>
@@ -15,21 +15,22 @@ struct Reading {
 bool check(const TextFrontendOptions& options,
            const Reading& test,
            bool mixed = false,
-           std::optional<std::string_view> refused = std::nullopt) {
+           std::initializer_list<std::string_view> refused = {}) {
     const auto result = TextFrontend{}.process(std::string(test.input), options);
-    const auto count =
-        static_cast<std::size_t>(mixed) + static_cast<std::size_t>(refused.has_value());
+    const auto count = static_cast<std::size_t>(mixed) + refused.size();
     bool diagnostic = result.warnings.size() == count;
     if (diagnostic && mixed) {
         const auto& warning = result.warnings.front();
         diagnostic = warning.code == WarningCode::AmbiguousNormalization && warning.offset == 0 &&
                      warning.length == test.input.size();
     }
-    if (diagnostic && refused) {
-        const auto& warning = result.warnings.back();
-        diagnostic = warning.code == WarningCode::UnresolvedNumber &&
-                     warning.offset == test.input.find(*refused) &&
-                     warning.length == refused->size();
+    if (diagnostic) {
+        auto index = static_cast<std::size_t>(mixed);
+        for (auto part : refused) {
+            const auto& warning = result.warnings[index++];
+            diagnostic = diagnostic && warning.code == WarningCode::UnresolvedNumber &&
+                         warning.offset == test.input.find(part) && warning.length == part.size();
+        }
     }
     if (result.original_text == test.input && result.normalized_text == test.expected &&
         result.pronunciation_text == test.expected && diagnostic)
@@ -101,20 +102,41 @@ int main() {
                 const auto input = prefix + std::string(amount) + "»; 3";
                 const auto expected = prefix + std::string(amount) + "»; три";
                 const bool mixed = mode != 0 && (amount == "1250 рублейXYZ" || amount == "5 руб.x");
-                passed = check(options, {input, expected}, mixed, amount) && passed;
+                passed = check(options, {input, expected}, mixed, {amount}) && passed;
             }
             for (const std::string_view amount : {"1.2.3рубx", "2024руб1 234", "2 руб×1 000"}) {
                 const std::string prefix = "Цена ";
                 const auto input = prefix + std::string(amount) + "; 3";
                 const auto expected = prefix + std::string(amount) + "; три";
                 const bool mixed = mode != 0 && amount != "2024руб1 234";
-                passed = check(options, {input, expected}, mixed, amount) && passed;
+                passed = check(options, {input, expected}, mixed, {amount}) && passed;
             }
             constexpr std::string_view malformed_group = "2,5руб1 23410241 234это";
             passed = check(options,
                            {":2,5руб1 23410241 234это; 4", ":2,5руб1 23410241 234это; четыре"},
                            false,
-                           malformed_group) &&
+                           {malformed_group}) &&
+                     passed;
+            constexpr std::string_view near_exponent = "1руб.9кг";
+            passed = check(options,
+                           {"1e 1руб.9кг; 3", "1e 1руб.9кг; три"},
+                           mode != 0,
+                           {near_exponent, "1e"}) &&
+                     passed;
+            passed = check(options,
+                           {"001%к,1руб.9кг; 3", "001%к,1руб.9кг; три"},
+                           false,
+                           {near_exponent, "001%к"}) &&
+                     passed;
+            passed = check(options,
+                           {"1e+2руб.1,2$2nd:г; 3", "1e+2руб.1,2$2nd:г; три"},
+                           mode != 0,
+                           {"1e+2руб.1,2$2nd:г"}) &&
+                     passed;
+            passed = check(options,
+                           {"001%к,1e+2руб.́%", "001%к,1e+2руб.́%"},
+                           mode == 1,
+                           {"001%к,1e+2руб.́"}) &&
                      passed;
             if (mode == 2) {
                 constexpr std::string_view hash_amount = "+1 001,1,234 руб.kg";
@@ -122,7 +144,7 @@ int main() {
                     check(options,
                           {"OpenAI:#+1 001,1,234 руб.kg; 4", "OpenAI:#+1 001,1,234 руб.kg; four"},
                           true,
-                          hash_amount) &&
+                          {hash_amount}) &&
                     passed;
                 passed = check(options,
                                {"The current price is за 1250 рублей",

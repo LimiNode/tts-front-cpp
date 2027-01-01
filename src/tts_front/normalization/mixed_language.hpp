@@ -33,6 +33,7 @@ struct MixedCandidateMatch {
     std::size_t begin = 0;
     std::size_t end = 0;
     std::string_view value;
+    bool complete_refusal = false;
 };
 
 using MixedCandidateScanner = std::vector<MixedCandidateMatch> (*)(std::string_view);
