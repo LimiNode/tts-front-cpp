@@ -527,9 +527,7 @@ std::vector<SourceRange> scan_unsupported_currency_cores(const Utf8Document& doc
                     // its numeric continuation to shared currency admission
                     // from the original exponent's head. Otherwise leave
                     // the attached lexical suffix to its existing owner.
-                    if (numeric_left_boundary(document, owner->surface_begin) !=
-                            NumericLeftBoundary::Independent ||
-                        !text::is_digit(codepoint_at(document.bytes, word->raw_end).value)) {
+                    if (!text::is_digit(codepoint_at(document.bytes, word->raw_end).value)) {
                         point = numeric.digits_end;
                         continue;
                     }

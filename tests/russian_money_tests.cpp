@@ -138,6 +138,11 @@ int main() {
                            mode == 1,
                            {"001%к,1e+2руб.́"}) &&
                      passed;
+            passed = check(options,
+                           {"001%к,1e+2руб.1,2$2nd:г; 3", "001%к,1e+2руб.1,2$2nd:г; три"},
+                           mode != 0,
+                           {"1e+2руб.1,2$2nd:г", "001%к"}) &&
+                     passed;
             if (mode == 2) {
                 constexpr std::string_view hash_amount = "+1 001,1,234 руб.kg";
                 passed =
