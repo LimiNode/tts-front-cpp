@@ -20,10 +20,12 @@
 namespace tts_front::detail::russian {
 namespace {
 
+enum class PrefixMatch { Literal, Folded, StandaloneFolded };
+
 bool has_contextual_prefix(const MappedText& source,
                            const std::size_t position,
                            const std::initializer_list<std::string_view> suffixes,
-                           const bool ignore_case_and_stress = false) {
+                           const PrefixMatch mode = PrefixMatch::Literal) {
     const auto& text = source.text;
     auto end = position;
     while (end > 0) {
@@ -34,7 +36,7 @@ bool has_contextual_prefix(const MappedText& source,
     }
     const auto has_suffix = [&](const std::string_view suffix) {
         auto boundary = end;
-        if (ignore_case_and_stress) {
+        if (mode != PrefixMatch::Literal) {
             // Match only the governor, not a whole prefix; stress stays in the source.
             const auto lower = [](const std::uint32_t value) {
                 return value >= 0x0410 && value <= 0x042f ? value + 0x20 : value;
@@ -66,6 +68,9 @@ bool has_contextual_prefix(const MappedText& source,
         auto previous = previous_codepoint(text, boundary);
         while (text::is_combining_mark(previous.value))
             previous = previous_codepoint(text, previous.offset);
+        if (mode == PrefixMatch::StandaloneFolded &&
+            (end == position || previous.value == '-' || text::is_range_connector(previous.value)))
+            return false;
         return !text::is_lexical_numeric_boundary(previous.value);
     };
     return std::any_of(suffixes.begin(), suffixes.end(), has_suffix);
@@ -434,7 +439,7 @@ bool has_legacy_noun_prefix(const std::string_view noun) {
 }
 
 bool has_noun_case_governor(const MappedText& text, const std::size_t begin) {
-    return has_contextual_prefix(text, begin, {"до", "из", "после", "за"}, true);
+    return has_contextual_prefix(text, begin, {"до", "из", "после", "за"}, PrefixMatch::Folded);
 }
 
 std::string noun_number(const long long value, const NounGender gender) {
@@ -604,6 +609,12 @@ void normalize_bounded_nouns(MappedText& text,
 }
 
 } // namespace
+
+CardinalCase price_case(const MappedText& context, const std::size_t begin) {
+    return has_contextual_prefix(context, begin, {"за"}, PrefixMatch::StandaloneFolded)
+               ? CardinalCase::Accusative
+               : CardinalCase::Nominative;
+}
 
 std::optional<std::string> bounded_noun_number(const std::string_view token,
                                                const std::string_view noun,
@@ -995,14 +1006,8 @@ MappedText normalize(MappedText text,
                              text.source_range(token.begin, match.end));
                 return match.original(text.text);
             }
-            const auto formatted = monetary_decimal(value, integer, digits);
-            if (!formatted) {
-                warnings.add(WarningCode::UnresolvedNumber,
-                             "Unable to format Russian decimal currency",
-                             text.source_range(token.begin, match.end));
-                return match.original(text.text);
-            }
-            return *formatted + currency_punctuation(text.text, match);
+            return ruble_amount(value, integer, digits, price_case(text, token.begin)) +
+                   currency_punctuation(text.text, match);
         });
     text = replace_percentages(text, {}, [&](NumericLiteral token, std::size_t end) {
         const auto value = text.text.substr(token.begin, token.end - token.begin);
@@ -1037,8 +1042,7 @@ MappedText normalize(MappedText text,
                                  text.source_range(token.begin, match.unit_end));
                     return match.original(text.text);
                 }
-                return number_for_token(value, n) + " " +
-                       plural_form(n, "рубль", "рубля", "рублей") +
+                return ruble_amount(value, n, {}, price_case(text, token.begin)) +
                        currency_punctuation(text.text, match);
             });
     }

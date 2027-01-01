@@ -20,7 +20,7 @@ MixedQuantityPattern malformed_pattern() {
     return {".", "$+", patterns().malformed_suffix};
 }
 
-std::optional<std::string> format(std::string_view candidate) {
+std::optional<std::string> format(std::string_view candidate, const MappedText&, std::size_t) {
     const auto match = parse_mixed_quantity(candidate, candidate_pattern());
     if (!match)
         return std::nullopt;

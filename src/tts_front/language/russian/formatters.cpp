@@ -5,18 +5,6 @@
 
 namespace tts_front::detail::russian {
 
-std::string plural_form(long long value, const char* one, const char* few, const char* many) {
-    const auto n = std::llabs(value) % 100;
-    const auto last = n % 10;
-    if (n >= 11 && n <= 19)
-        return many;
-    if (last == 1)
-        return one;
-    if (last >= 2 && last <= 4)
-        return few;
-    return many;
-}
-
 std::string measurement_unit(std::string_view unit, long long value, bool fractional) {
     const auto form = [&](const char* one, const char* few, const char* many) {
         return fractional ? std::string(few) : plural_form(value, one, few, many);
@@ -36,23 +24,6 @@ std::string measurement_unit(std::string_view unit, long long value, bool fracti
     return form("мегабайт", "мегабайта", "мегабайт");
 }
 
-std::string feminine_number(long long value) {
-    const auto absolute = std::llabs(value);
-    const auto suffix = absolute % 100;
-    if (suffix >= 11 && suffix <= 14)
-        return number(value);
-    std::string result = number(value);
-    if (absolute % 10 == 1) {
-        const auto at = result.rfind("один");
-        if (at != std::string::npos)
-            result.replace(at, std::string("один").size(), "одна");
-    } else if (absolute % 10 == 2) {
-        const auto at = result.rfind("два");
-        if (at != std::string::npos)
-            result.replace(at, std::string("два").size(), "две");
-    }
-    return result;
-}
 std::string genitive_number(long long value) {
     const auto absolute = std::llabs(value);
     if (absolute <= 20) {
@@ -396,20 +367,20 @@ std::string decimal_genitive(long long integer, std::string_view fraction) {
            denominator_word;
 }
 
-std::optional<std::string> monetary_decimal(const std::string_view integer_token,
-                                            const long long integer,
-                                            const std::string_view fraction) {
-    if (fraction.empty() || fraction.size() > 2)
-        return std::nullopt;
-
-    auto minor = std::stoll(std::string(fraction));
-    if (fraction.size() == 1)
-        minor *= 10;
-
-    std::string result = number_for_token(integer_token, integer) + " " +
-                         plural_form(integer, "рубль", "рубля", "рублей");
-    if (minor != 0)
-        result += " " + number(minor) + " " + plural_form(minor, "копейка", "копейки", "копеек");
+std::string ruble_amount(const std::string_view integer_token,
+                         const long long integer,
+                         const std::string_view fraction,
+                         const CardinalCase form) {
+    auto result = number_for_token(integer_token, integer, form) + " " +
+                  plural_form(integer, "рубль", "рубля", "рублей");
+    if (fraction.empty())
+        return result;
+    const auto minor = 10 * (fraction[0] - '0') + (fraction.size() == 2 ? fraction[1] - '0' : 0);
+    if (minor != 0) {
+        const auto singular = form == CardinalCase::Accusative ? "копейку" : "копейка";
+        result += " " + feminine_number(minor, form) + " " +
+                  plural_form(minor, singular, "копейки", "копеек");
+    }
     return result;
 }
 

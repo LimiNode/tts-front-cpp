@@ -269,7 +269,8 @@ void collect_candidates(const MappedText& input,
             candidates.reject_mixed({begin, finish - begin}, MixedRejection::Unparsed);
             continue;
         }
-        const auto replacement = rules.formatter(document.bytes.substr(begin, finish - begin));
+        const auto replacement =
+            rules.formatter(document.bytes.substr(begin, finish - begin), input, begin);
         if (!replacement) {
             candidates.reject_mixed({begin, finish - begin}, MixedRejection::Unparsed);
             continue;
@@ -302,7 +303,7 @@ void collect_malformed_candidates(const MappedText& input,
         const auto span = document.span_from_codepoints(admission.begin, admission.end);
         if (admission.complete() && span.byte_end == finish &&
             !cursor.has_combining(core.codepoint_begin, admission.end) &&
-            rules.formatter(match.value))
+            rules.formatter(match.value, input, begin))
             continue;
         const SourceRange range{span.byte_begin, span.byte_end - span.byte_begin};
         if (candidate_inside_technical)

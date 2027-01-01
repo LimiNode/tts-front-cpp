@@ -27,7 +27,8 @@ MixedQuantityPattern malformed_pattern() {
     return {",", {}, patterns().malformed_suffix};
 }
 
-std::optional<std::string> format(std::string_view candidate) {
+std::optional<std::string>
+format(std::string_view candidate, const MappedText& context, std::size_t begin) {
     const auto match = parse_mixed_quantity(candidate, candidate_pattern());
     if (!match)
         return std::nullopt;
@@ -37,12 +38,8 @@ std::optional<std::string> format(std::string_view candidate) {
     long long integer = 0;
     if (!try_parse_long(number_text, integer) || fraction.size() > 2)
         return std::nullopt;
-    if (match->unit.find("руб") == 0) {
-        if (token.decimal())
-            return monetary_decimal(number_text, integer, fraction);
-        return number_for_token(number_text, integer) + " " +
-               plural_form(integer, "рубль", "рубля", "рублей");
-    }
+    if (match->unit.find("руб") == 0)
+        return ruble_amount(number_text, integer, fraction, price_case(context, begin));
     const auto unit = measurement_unit(match->unit, integer, token.decimal());
     if (!token.decimal())
         return number_for_token(number_text, integer) + " " + unit;

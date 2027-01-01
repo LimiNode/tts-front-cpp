@@ -1,6 +1,7 @@
 #pragma once
 
 #include "tts_front/core/mapped_text.hpp"
+#include "tts_front/language/russian/numbers.hpp"
 #include "tts_front/normalization/admission.hpp"
 
 #include <optional>
@@ -8,6 +9,8 @@
 #include <string_view>
 
 namespace tts_front::detail::russian {
+
+CardinalCase price_case(const MappedText& context, std::size_t begin);
 
 // Numeral-only rendering for an already agreed, scanner-bounded local noun.
 std::optional<std::string> bounded_noun_number(std::string_view token,

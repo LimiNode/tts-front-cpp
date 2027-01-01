@@ -36,7 +36,9 @@ struct MixedCandidateMatch {
 };
 
 using MixedCandidateScanner = std::vector<MixedCandidateMatch> (*)(std::string_view);
-using MixedCandidateFormatter = std::optional<std::string> (*)(std::string_view);
+using MixedCandidateFormatter = std::optional<std::string> (*)(std::string_view candidate,
+                                                               const MappedText& context,
+                                                               std::size_t begin);
 using MixedNumberFormatter = std::optional<std::string> (*)(std::string_view token,
                                                             std::string_view noun,
                                                             const MappedText& context,
