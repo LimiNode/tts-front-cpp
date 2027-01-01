@@ -212,6 +212,24 @@ int main() {
                 const auto control = "1 ₽" + display_gap + std::string(malformed) + "; три";
                 passed = check(options, {amount + "; 3", control}, mode != 0, {amount}) && passed;
             }
+            passed = check(options,
+                           {"1e+2 ₽2руб.7кг; 3", "1e+2 ₽2руб.7кг; три"},
+                           mode == 1,
+                           {"2руб.7кг", "1e+2"}) &&
+                     passed;
+            passed = check(options,
+                           {"v1.2 ₽2руб.́; 3", "v1.2 ₽2руб.́; три"},
+                           mode == 1,
+                           {"2руб.́", "2 ₽", "1"}) &&
+                     passed;
+            passed = check(options,
+                           {"192.168.1.1 ₽2руб.7кг; 3", "192.168.1.1 ₽2руб.7кг; три"},
+                           false,
+                           {"2руб.7кг", "1.1 ₽"}) &&
+                     passed;
+            passed =
+                check(options, {"1 ₽2руб.7кг; 3", "1 ₽2руб.7кг; три"}, false, {"1 ₽2руб.7кг"}) &&
+                passed;
             if (mode == 2) {
                 passed =
                     check(options, {"В 1,000.00₽", "В 1,000.00₽"}, false, {"000.00₽"}) && passed;

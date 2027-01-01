@@ -617,11 +617,22 @@ std::vector<SourceRange> scan_unsupported_currency(const Utf8Document& document,
                                                    const SourceRangeIndex& owners,
                                                    SourceRangeIndex* complete_refusals) {
     std::vector<SourceRange> ranges;
-    const auto cores = unsupported_currency_cores(document, owners, complete_refusals);
+    SourceRangeIndex local_refusals;
+    auto& complete = complete_refusals ? *complete_refusals : local_refusals;
+    const auto cores = unsupported_currency_cores(document, owners, &complete);
     if (cores.empty())
         return ranges;
     AdmissionCursor cursor(document);
-    for (const auto& core : cores) {
+    for (auto it = cores.begin(); it != cores.end(); ++it) {
+        const auto& core = *it;
+        const auto next = it + 1;
+        // An older owner already protects this legacy anchor. Do not use
+        // that anchor's speculative continuation to absorb a complete right
+        // refusal just because it starts immediately after a currency symbol.
+        if (next != cores.end() && core.offset + core.length == next->offset &&
+            owners.overlaps({core.offset, 1}) && !owners.overlaps({next->offset, 1}) &&
+            !complete.overlaps({core.offset, 1}) && complete.overlaps({next->offset, 1}))
+            continue;
         const auto continuation_begin =
             codepoint_index_at_or_after(document, core.offset + core.length);
         const auto end =

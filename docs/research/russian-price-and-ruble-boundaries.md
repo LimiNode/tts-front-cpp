@@ -39,6 +39,8 @@ technical and signed-colon owners. A symbol already ending a left proposal
 must not drag the independently rejected right field into that earlier
 owner. For example, `1e+2 ₽ 2рубx; 3` diagnoses `2рубx` at `11:8`;
 an ordinary `1 ₽ 2рубx; 3` can still be rejected as one compound.
+If the right refusal starts immediately after a legacy anchor owned
+on the left, its boundary wins over that anchor's speculative extension.
 An attached `×` or `÷` takes the entire following numeric operand
 without extending over an independent clause. Operator signs in unrelated
 arithmetic do not change under this currency policy.
