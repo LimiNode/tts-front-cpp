@@ -1,0 +1,78 @@
+#include <iostream>
+#include <string>
+#include <string_view>
+#include <tts_front.hpp>
+
+namespace {
+using namespace tts_front;
+
+struct Reading {
+    std::string_view input;
+    std::string_view expected;
+};
+
+bool check(const TextFrontendOptions& options, const Reading& test, bool mixed = false) {
+    const auto result = TextFrontend{}.process(std::string(test.input), options);
+    const bool diagnostic =
+        mixed ? result.warnings.size() == 1 &&
+                    result.warnings.front().code == WarningCode::AmbiguousNormalization &&
+                    result.warnings.front().offset == 0 &&
+                    result.warnings.front().length == test.input.size()
+              : result.warnings.empty();
+    if (result.original_text == test.input && result.normalized_text == test.expected &&
+        result.pronunciation_text == test.expected && diagnostic)
+        return true;
+    std::cerr << test.input << " => " << result.normalized_text << " / "
+              << result.pronunciation_text << " warnings=" << result.warnings.size() << '\n';
+    return false;
+}
+
+constexpr Reading amounts[] = {
+    {"За 1250 рублей; цена 1250 рублей.",
+     "За одну тысячу двести пятьдесят рублей; цена одна тысяча двести пятьдесят рублей."},
+    {"За́ 1 250 рублей", "За́ одну тысячу двести пятьдесят рублей"},
+    {"ЗА 21000 рублей", "ЗА двадцать одну тысячу рублей"},
+    {"за 1001250,01 руб.", "за один миллион одну тысячу двести пятьдесят рублей одну копейку."},
+    {"За 11000 рублей", "За одиннадцать тысяч рублей"},
+    {"За 22000 рублей", "За двадцать две тысячи рублей"},
+    {"За 1,21 руб.", "За один рубль двадцать одну копейку."},
+    {"1,01 руб.", "один рубль одна копейка."},
+    {"42,42 руб.", "сорок два рубля сорок две копейки."},
+    {"За 1,11 руб.", "За один рубль одиннадцать копеек."},
+    {"За 1,12 руб.", "За один рубль двенадцать копеек."},
+    {"За 1,00 руб.", "За один рубль."},
+    {"из-за 1250 рублей", "из-за одна тысяча двести пятьдесят рублей"},
+    {"глаза 1250 рублей", "глаза одна тысяча двести пятьдесят рублей"},
+    {"база 1250 рублей", "база одна тысяча двести пятьдесят рублей"},
+    {"За 2026 год", "За две тысячи двадцать шестой год"},
+};
+} // namespace
+
+int main() {
+    bool passed = true;
+    for (const bool cleanup : {false, true}) {
+        for (int mode = 0; mode != 3; ++mode) {
+            TextFrontendOptions options;
+            options.cleanup_spacing = cleanup;
+            if (mode == 0)
+                options.language = Language::Russian;
+            if (mode == 2)
+                options.mixed_language_policy = MixedLanguagePolicy::SegmentCandidates;
+            for (const auto& test : amounts)
+                passed = check(options, test) && passed;
+            if (mode == 2) {
+                passed = check(options,
+                               {"The current price is за 1250 рублей",
+                                "The current price is за одну тысячу двести пятьдесят рублей"},
+                               true) &&
+                         passed;
+                passed =
+                    check(options,
+                          {"Price за 1,01 руб. today", "Price за один рубль одну копейку today"},
+                          true) &&
+                    passed;
+            }
+        }
+    }
+    return passed ? 0 : 1;
+}
