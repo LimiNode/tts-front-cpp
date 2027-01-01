@@ -34,26 +34,39 @@ bool joined_lexical_decimal(const Utf8Document& document,
             (text::is_numeric_sign(previous) || previous == '/' || previous == '='));
 }
 
-} // namespace
+struct FieldLookahead {
+    std::size_t integer_end;
+    bool typed;
+};
 
-bool starts_typed_decimal(const Utf8Document& document,
-                          const std::size_t point,
-                          const SourceRangeIndex* fields) {
+FieldLookahead inspect_field(const Utf8Document& document,
+                             const std::size_t point,
+                             const SourceRangeIndex* fields) {
     if (!fields || point >= document.points.size())
-        return false;
+        return {point, false};
     const auto prefix = scan_numeric_prefix(document, point);
     if (!prefix.valid())
-        return false;
+        return {point, false};
     const auto integer_end = scan_grouped_digits_end(document, prefix);
     const bool grouped = integer_end > prefix.digits_end;
     if (!grouped && !has_left_numeric_field(document, integer_end + 1))
-        return false;
-    // During grouping a lexical matcher may still own only the last triple.
-    // Once grouped, the same field is indexed under its complete left edge.
+        return {integer_end, false};
+    // Before grouping a lexical matcher may own only the last triple.
+    // After grouping, the same field is indexed under its complete left edge.
     const auto last = document.points[integer_end - 1].offset;
     const auto field = fields->first_overlap({last, 1});
-    return field && (field->offset == document.points[point].offset ||
-                     (grouped && field->offset == document.points[integer_end - 3].offset));
+    const bool typed =
+        field && (field->offset == document.points[point].offset ||
+                  (grouped && field->offset == document.points[integer_end - 3].offset));
+    return {integer_end, typed};
+}
+
+} // namespace
+
+bool starts_typed_field(const Utf8Document& document,
+                        const std::size_t point,
+                        const SourceRangeIndex* fields) {
+    return inspect_field(document, point, fields).typed;
 }
 
 std::size_t next_separated_field(const Utf8Document& document, const std::size_t boundary) {
@@ -73,7 +86,7 @@ bool independent_typed_decimal_follows(const Utf8Document& document,
     if (!fields)
         return false;
     const auto next = next_separated_field(document, boundary);
-    return next != boundary && starts_typed_decimal(document, next, fields);
+    return next != boundary && starts_typed_field(document, next, fields);
 }
 
 bool fraction_before_typed_decimal(const Utf8Document& document,
@@ -654,8 +667,15 @@ void finish_numeric_structure(const Utf8Document& document,
                 ++probe;
             const auto group_begin = probe;
             if (analysis.joined_lexical_decimal && group_begin != grouped_end &&
-                starts_typed_decimal(document, group_begin, fields))
-                break;
+                group_begin < points.size()) {
+                const auto field = inspect_field(document, group_begin, fields);
+                if (field.typed)
+                    break;
+                // Reuse the complete integer even on a miss. Restarting at
+                // each untyped triple would walk the same suffix repeatedly.
+                if (text::is_digit(points[group_begin].value))
+                    probe = field.integer_end;
+            }
             while (probe < points.size() && text::is_digit(points[probe].value))
                 ++probe;
             if (probe == group_begin)

@@ -156,9 +156,9 @@ bool has_left_numeric_field(const Utf8Document& document, std::size_t begin);
 
 // A whitespace-separated typed decimal or group is an independent field
 // after a joined lexical decimal, not a triple belonging to that decimal.
-bool starts_typed_decimal(const Utf8Document& document,
-                          std::size_t point,
-                          const SourceRangeIndex* fields);
+bool starts_typed_field(const Utf8Document& document,
+                        std::size_t point,
+                        const SourceRangeIndex* fields);
 
 // Skip one clause boundary or a whitespace run and test the next field.
 std::size_t next_separated_field(const Utf8Document& document, std::size_t boundary);

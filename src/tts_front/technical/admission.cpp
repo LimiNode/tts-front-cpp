@@ -215,7 +215,7 @@ MappedText protect_numeric_candidates(MappedText text,
             const auto next = next_separated_field(document, boundary);
             if (next == boundary || next >= document.points.size())
                 return false;
-            if (starts_typed_decimal(document, next, &fields))
+            if (starts_typed_field(document, next, &fields))
                 return true;
             if (document.points[next].value != 0x01 || !text.preserved_ranges)
                 return false;
@@ -385,6 +385,7 @@ MappedText protect_numeric_candidates(MappedText text,
     const auto scientific_index = build_numeric_surface_index(document);
 
     std::vector<SourceEdit> edits;
+    std::size_t grouped_end = 0;
     for (std::size_t index = 0; index < points.size();) {
         if (index > 0 && text::is_digit(points[index].value) &&
             text::is_currency_symbol(points[index - 1].value) && points[index - 1].value != '$') {
@@ -455,7 +456,12 @@ MappedText protect_numeric_candidates(MappedText text,
         }
 
         const auto numeric = scan_numeric_prefix(document, index);
-        auto end_index = scan_grouped_digits_end(document, numeric);
+        // Every interior digit run in this forward scan is a complete
+        // triple with the same right edge. Reuse just that edge, not any
+        // currency/connector decision belonging to an earlier start.
+        if (numeric.digits_end > grouped_end)
+            grouped_end = scan_grouped_digits_end(document, numeric);
+        auto end_index = grouped_end;
         if (end_index < points.size() &&
             (points[end_index].value == '.' || points[end_index].value == ',' ||
              points[end_index].value == ':') &&
