@@ -1142,17 +1142,20 @@ NumericSurfaceRange scan_lexical_suffix(const Utf8Document& document,
 }
 
 std::size_t scan_currency_prefix_begin(const Utf8Document& document,
-                                       const std::size_t numeric_begin) {
+                                       const std::size_t numeric_begin,
+                                       const CurrencyPrefixSpace spacing) {
     const auto& points = document.points;
     if (numeric_begin > points.size())
         return numeric_begin;
 
+    const auto space =
+        spacing == CurrencyPrefixSpace::Group ? text::is_group_space : text::is_horizontal_space;
     auto probe = numeric_begin;
-    while (probe > 0 && text::is_horizontal_space(points[probe - 1].value))
+    while (probe > 0 && space(points[probe - 1].value))
         --probe;
     if (probe > 0 && text::is_numeric_sign(points[probe - 1].value)) {
         --probe;
-        while (probe > 0 && text::is_horizontal_space(points[probe - 1].value))
+        while (probe > 0 && space(points[probe - 1].value))
             --probe;
     }
     if (probe == 0 || !text::is_currency_symbol(points[probe - 1].value))
@@ -1160,7 +1163,7 @@ std::size_t scan_currency_prefix_begin(const Utf8Document& document,
 
     auto prefix = probe - 1;
     auto sign = prefix;
-    while (sign > 0 && text::is_horizontal_space(points[sign - 1].value))
+    while (sign > 0 && space(points[sign - 1].value))
         --sign;
     if (sign > 0 && text::is_numeric_sign(points[sign - 1].value))
         prefix = sign - 1;

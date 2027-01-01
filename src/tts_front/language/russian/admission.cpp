@@ -578,6 +578,8 @@ static std::vector<SourceRange> unsupported_currency_cores(const Utf8Document& d
             end = grouped_word ? grouped_word : grouped_symbol;
         }
         if (end != 0) {
+            if (complete)
+                begin = scan_currency_prefix_begin(document, begin, CurrencyPrefixSpace::Group);
             const auto span = document.span_from_codepoints(begin, end);
             ranges.push_back({span.byte_begin, span.byte_end - span.byte_begin});
             if (complete && complete_refusals)

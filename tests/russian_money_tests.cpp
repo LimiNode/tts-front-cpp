@@ -160,6 +160,24 @@ int main() {
                            mode == 1,
                            {"1e+22024руб.2"}) &&
                      passed;
+            for (const std::string_view amount :
+                 {"$1.2рубx", "€1.2рубx", "−$1.2рубx", "$-1.2рубx"}) {
+                const auto input = "1234 " + std::string(amount) + "; 3";
+                const auto expected =
+                    "одна тысяча двести тридцать четыре " + std::string(amount) + "; три";
+                passed = check(options, {input, expected}, mode != 0, {amount}) && passed;
+            }
+            passed = check(options,
+                           {"1234$1.2рубx; 3", "1234$1.2рубx; три"},
+                           mode != 0,
+                           {"1234$1.2рубx"}) &&
+                     passed;
+            for (const std::string gap : {" ", "\u00a0", "\u202f"}) {
+                const auto amount = "−$" + gap + "2рубx";
+                const auto input = "1 " + amount + "; 3";
+                const auto expected = "один −$" + (cleanup ? std::string(" ") : gap) + "2рубx; три";
+                passed = check(options, {input, expected}, mode != 0, {amount}) && passed;
+            }
             if (mode == 2) {
                 passed =
                     check(options, {"В 1,000.00₽", "В 1,000.00₽"}, false, {"000.00₽"}) && passed;

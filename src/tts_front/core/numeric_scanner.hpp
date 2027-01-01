@@ -126,7 +126,11 @@ NumericSurfaceRange scan_lexical_suffix(const Utf8Document& document,
 // Both sign placements (`-$1`, `$-1`) and intervening horizontal space are
 // admitted. The backward scan is bounded by the immediately preceding prefix,
 // so disjoint candidates remain linear over a document.
-std::size_t scan_currency_prefix_begin(const Utf8Document& document, std::size_t numeric_begin);
+enum class CurrencyPrefixSpace { Horizontal, Group };
+std::size_t
+scan_currency_prefix_begin(const Utf8Document& document,
+                           std::size_t numeric_begin,
+                           CurrencyPrefixSpace spacing = CurrencyPrefixSpace::Horizontal);
 
 // One document per cursor; increasing candidate queries visit each left-owner
 // codepoint once and classify each owner once, including excluded numeric chains.
