@@ -251,3 +251,50 @@ New scaling loads in `tts_front_numeric_suffix_benchmark`: `clock-group`,
 All carry exact text and diagnostic checks and use the unchanged 3.25x
 limit. The release oracle, published audit archives, and public API are
 not part of this follow-up.
+
+## Connected groups and adjacent measures (R115-08 to R115-11)
+
+The 12cc6bb review exposed two different ownership errors. A unit matcher
+could publish just the last triple, leaving the true start of its field
+invisible to the preceding scan. Conversely the decimal scanner could stop
+after one grouped continuation, allowing a later formatter to read the
+unclaimed triples. A non-overlapping set of warnings did not detect either.
+
+The field index now carries the grouping extent through source projection,
+including previously preserved fields. This is boundary information, not
+permission to format a substring. Before projection the last triple can
+still identify a typed field. The technical and malformed passes share the
+same projection. On a miss both forward walks reuse the complete integer
+extent rather than searching again from every triple.
+
+A structural range starts with an attached grouped operand. A wide decimal
+can already own its first connected field. Both advance over complete
+operands (groups, then fractional or clock fields); the decimal prepass
+also checks barriers and the language classifier for the final measurement.
+It memoizes suffixes by codepoint boundary, not by a fixed number of links.
+A connected group is reserved before edits even if a shorter objection
+already covered the first digit. Numeric infix recognition of × and ÷
+does not change script detection. Separated signs and the operators `=`
+and `*` introduce their own field. Postfix connectors can still bind across
+a gap. Unsupported chains are not arithmetic or phone-number readings.
+
+| RU input, cleanup off | Original byte ranges and independent readings |
+| --- | --- |
+| `Вес АБ-7,1; 1 200,50 кг; 4` | `11:4` and `17:8`; the unit stays literal and four is read |
+| `Сумма 1234,56+2+100 000+100 000 руб.; 4` | `11:25` covers both groups; four is read |
+| `Сумма 1234,56+2 =100 000; 4` | `11:9`; both one hundred thousand and four are read |
+| `Вес 1 200,50-2 500.5 кг; 4` | `7:21` covers both amounts and the unit, not the next clause |
+
+The signed and whitespace matrix includes both cleanup modes and all four
+language paths. The stricter foreign-unit check keeps its 448 pre-existing
+EN differences visible: `см` is not an English stem, so the warning owns
+the complete number but not that word. This is not a new unit policy.
+A terminal sentence dot and an already owned IP address are not pieces
+of the numeric operand. Shorts and removals are compared against the old
+source bytes as well as against the complete constructed operands.
+
+`operand-depth` exercises one growing chain in RU, EN, Auto and Segment.
+`shared-tails` interleaves wide decimals and groups. `untyped-triples`
+measures repeated triples after an embedded lexical decimal with no unit.
+The gates check both texts and one exact warning through 8,192 repetitions,
+at the same 3.25x limit as the previous loads.
