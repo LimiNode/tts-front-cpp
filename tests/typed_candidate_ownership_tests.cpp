@@ -416,6 +416,51 @@ bool grouped_field_and_integer_continuation(const Check& check) {
                  {{11, 17, decimal}});
 }
 
+bool complete_grouped_operands(const Check& check) {
+    const bool en = check.mode == Mode::En;
+    const auto refusal = en ? generic : "Unable to parse Russian decimal";
+    const auto tail = en ? "; four" : "; четыре";
+    bool ok = true;
+    if (!en) {
+        // The two warnings must match the fields in isolation, not just
+        // cover some prefix of the concatenation.
+        for (const std::string gap : {"; ", " "}) {
+            const auto left = "Вес АБ-7,1" + gap;
+            ok = check(left + "1 200,50 кг; 4",
+                       left + "1 200,50 кг; четыре",
+                       {{11, 4, generic}, {left.size(), 8, generic}}) && ok;
+            ok = check(left + "1 200.50 кг; 4",
+                       left + "1 200.50 кг; четыре",
+                       {{11, 4, generic}, {left.size(), 13, generic}}) && ok;
+        }
+    }
+    for (const auto* token : {"1 200,50-2 500.5 кг", "1,5-1 200,50 кг", "1,5+2 500.5 кг"}) {
+        const auto text = std::string("Вес ") + token;
+        ok = check(text + "; 4", text + tail, {{7, text.size() - 7, generic}}) && ok;
+    }
+    std::string chain = "1234,56+2";
+    for (int count = 1; count <= 32; ++count) {
+        chain += "+100 000";
+        if (count <= 3 || count == 32) {
+            const auto text = "Сумма " + chain;
+            ok = check(text + "; 4", text + tail, {{11, chain.size(), refusal}}) && ok;
+        }
+    }
+    ok = check("Сумма 1234,56+2 =100 000; 4",
+               en ? "Сумма 1234,56+2 =one hundred thousand; four"
+                  : "Сумма 1234,56+2 =сто тысяч; четыре",
+               {{11, 9, refusal}}) && ok;
+    if (!en) {
+        ok = check("Сумма 1234,56+2+100 000+100 000 руб.; 4",
+                   "Сумма 1234,56+2+100 000+100 000 руб.; четыре",
+                   {{11, 25, refusal}}) && ok;
+        ok = check("Сумма 1234,56+2+100 000+12:30 100 000; 4",
+                   "Сумма 1234,56+2+100 000+12:30 сто тысяч; четыре",
+                   {{11, 23, refusal}}) && ok;
+    }
+    return ok;
+}
+
 bool rejected_compounds(const Check& check) {
     const bool automatic = check.mode == Mode::Auto || check.mode == Mode::Segment;
     const auto count = check.mode == Mode::En ? "zero" : "ноль";
@@ -1236,6 +1281,7 @@ int main() {
         ok = numeric_ownership_after_late_protection(check) && ok;
         ok = dotted_measurement_context_space(check) && ok;
         ok = grouped_field_and_integer_continuation(check) && ok;
+        ok = complete_grouped_operands(check) && ok;
         ok = governed_group_before_protection(check) && ok;
         ok = group_separators(check) && ok;
         ok = rejected_compounds(check) && ok;
