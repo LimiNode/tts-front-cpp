@@ -50,25 +50,27 @@ struct TextWarning {
 
 /// \brief Pronunciation and semantic metadata for one normalized token.
 struct WordPronunciation {
-    std::string surface;           ///< Surface token from normalized_text.
-    std::string pronunciation;     ///< Rendered pronunciation; empty means unchanged.
-    std::size_t source_offset = 0; ///< Byte offset into normalized_text.
-    std::optional<std::size_t> dictionary_replacement; ///< Index of the covered replacement.
+    std::string surface; ///< Surface token from normalized_text.
+    /// Word metadata, not an edit. A covered word can be empty, and the first word
+    /// of an interval can carry the output for the whole interval.
+    std::string pronunciation;
+    std::size_t source_offset = 0;                     ///< Byte offset into normalized_text.
+    std::optional<std::size_t> dictionary_replacement; ///< Index into dictionary_replacements.
     std::optional<std::size_t> stressed_vowel;         ///< Zero-based vowel ordinal.
-    bool from_dictionary = false;        ///< Whether pronunciation came from the dictionary.
-    bool from_automatic_rewrite = false; ///< Whether an opt-in deterministic rewrite was applied.
+    bool from_dictionary = false;                      ///< Word is covered by a dictionary entry.
+    bool from_automatic_rewrite = false;               ///< Word is covered by a built-in rewrite.
 };
 
 /// \brief One dictionary replacement applied to pronunciation_text.
 struct DictionaryReplacement {
-    std::string input;      ///< Source token or phrase.
+    std::string input;      ///< Complete replaced substring of normalized_text.
     std::string output;     ///< Replacement pronunciation.
     std::size_t offset = 0; ///< UTF-8 byte offset in normalized_text.
 };
 
 /// \brief One deterministic, non-dictionary pronunciation rewrite.
 struct PronunciationRewrite {
-    std::string input;      ///< Original token being rewritten.
+    std::string input;      ///< Complete replaced substring of normalized_text.
     std::string output;     ///< Model-neutral pronunciation replacement.
     std::size_t offset = 0; ///< UTF-8 byte offset in normalized_text.
     std::string reason;     ///< Stable reason for the rewrite.
@@ -135,7 +137,7 @@ struct TextFrontendOptions {
     bool normalize = true;           ///< Apply deterministic language normalization.
     bool apply_dictionary = true;    ///< Apply the non-owning dictionary when present.
     bool resolve_stress = true;      ///< Resolve semantic stress.
-    bool diagnostics = false;        ///< Emit decisions without replacements.
+    bool diagnostics = false;        ///< Include explanatory decisions without a stress value.
     bool expand_initialisms = false; ///< Expand the conservative Russian allowlist.
     /// Optional verified Silero bundle root. If empty, the backend resolver checks
     /// TTS_FRONT_SILERO_BUNDLE and otherwise reports AutomaticStressUnavailable.
@@ -151,10 +153,10 @@ struct TextFrontendOptions {
 
 /// \brief All text stages, replacements, token metadata, and diagnostics.
 struct TextFrontendResult {
-    std::string original_text;            ///< Original UTF-8 input text.
-    std::string normalized_text;          ///< Deterministically normalized UTF-8 text.
-    std::string pronunciation_text;       ///< Text after semantic dictionary/automatic rewrites.
-    std::vector<WordPronunciation> words; ///< Token-level pronunciation metadata.
+    std::string original_text;      ///< Original UTF-8 input text.
+    std::string normalized_text;    ///< Deterministically normalized UTF-8 text.
+    std::string pronunciation_text; ///< Rendered text for consumers; do not rebuild from words.
+    std::vector<WordPronunciation> words; ///< Token-level metadata, not an edit sequence.
     std::vector<DictionaryReplacement>
         dictionary_replacements;                          ///< Applied dictionary replacements.
     std::vector<PronunciationRewrite> automatic_rewrites; ///< Applied built-in rewrites.
