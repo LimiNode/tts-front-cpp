@@ -10,6 +10,12 @@ namespace tts_front::detail {
 
 namespace {
 
+bool mixed_quantity_left_boundary(const std::uint32_t value) {
+    return text::is_horizontal_space(value) || value == '\n' || value == '\r' || value == '(' ||
+           value == '"' || value == 0x00ab || value == 0x201c || value == 0x201e ||
+           value == 0x2018 || value == 0x2039;
+}
+
 bool has_left_numeric_field(std::string_view input, std::size_t begin) {
     // Both the digits and field separators are ASCII, also in a UTF-8 input.
     return begin > 1 && begin < input.size() && text::is_digit(input[begin - 2]) &&
@@ -320,7 +326,7 @@ std::optional<NumericLiteral> next_mixed_literal(std::string_view input,
         const auto before = input[begin - 1];
         if (search == MixedSearch::Malformed)
             return !text::is_digit(before) && before != '.' && before != ',';
-        return before == ' ' || before == '\t' || before == '\r' || before == '\n' || before == '(';
+        return mixed_quantity_left_boundary(previous_codepoint(input, begin).value);
     };
     auto cursor = from;
     while (auto token = next_numeric_literal(input, cursor, separators)) {
@@ -541,7 +547,7 @@ bool operand_connector(const std::uint32_t value) {
     // Multiplication/division are numeric infixes here, not a change to
     // the language detector's classification of the surrounding text.
     return (is_spaced_connector(value, CandidateSurfaceKind::Contextual) && value != '%') ||
-           value == 0x00d7 || value == 0x00f7;
+           text::is_multiplicative_operator(value);
 }
 
 std::size_t scan_grouped_digits_end(const Utf8Document& document,
@@ -570,7 +576,7 @@ std::optional<Operand> next_operand(const Utf8Document& document,
                                     const SourceRangeIndex* barriers,
                                     const bool attached_only) {
     const auto& points = document.points;
-    if (!boundary || boundary >= points.size() || !text::is_digit(points[boundary - 1].value))
+    if (boundary >= points.size())
         return std::nullopt;
     auto connector = boundary;
     if (!attached_only)
@@ -588,7 +594,9 @@ std::optional<Operand> next_operand(const Utf8Document& document,
     if (connector != boundary && (text::is_numeric_sign(link) || link == '=' || link == '*') &&
         is_numeric_surface_start(document, next))
         return Operand{boundary};
-    if (next == points.size() || !text::is_digit(points[next].value))
+    if (next == points.size() ||
+        (!text::is_digit(points[next].value) &&
+         !(text::is_multiplicative_operator(link) && is_numeric_surface_start(document, next))))
         return std::nullopt;
 
     const auto prefix = scan_numeric_prefix(document, next);
@@ -659,6 +667,8 @@ ChainExtent scan_operand_chain(const Utf8Document& document,
                                DecimalChains* decimals = nullptr) {
     const auto* barriers = decimals ? &decimals->barriers : nullptr;
     ChainExtent chain{start};
+    if (start == 0 || !text::is_digit(document.points[start - 1].value))
+        return chain;
     auto& end = chain.end;
     const auto blocked = [&](std::size_t next) {
         if (!barriers)
@@ -679,7 +689,10 @@ ChainExtent scan_operand_chain(const Utf8Document& document,
             decimals->path.push_back(end);
         }
         const bool first_group = !decimals && end == start;
-        if (const auto operand = next_operand(document, end, barriers, first_group)) {
+        const auto operand = text::is_digit(document.points[end - 1].value)
+                                 ? next_operand(document, end, barriers, first_group)
+                                 : std::nullopt;
+        if (operand) {
             if (operand->end <= end || (first_group && !operand->grouped) || blocked(operand->end))
                 break;
             if (operand->grouped)
@@ -739,6 +752,14 @@ std::size_t decimal_continuation(const Utf8Document& document,
 
 std::size_t attached_group_end(const Utf8Document& document, const std::size_t boundary) {
     return scan_operand_chain(document, boundary).end;
+}
+
+std::size_t attached_multiplicative_end(const Utf8Document& document, const std::size_t boundary) {
+    if (boundary >= document.points.size() ||
+        !text::is_multiplicative_operator(document.points[boundary].value))
+        return boundary;
+    const auto operand = next_operand(document, boundary, nullptr, false);
+    return operand ? scan_operand_chain(document, operand->end).end : boundary;
 }
 
 DecimalGroupIndex::DecimalGroupIndex(const Utf8Document& input,
@@ -840,6 +861,15 @@ bool has_opaque_left_numeric_connector(const Utf8Document& document, const std::
 bool has_left_numeric_field(const Utf8Document& document, const std::size_t begin) {
     return begin < document.points.size() &&
            has_left_numeric_field(document.bytes, document.points[begin].offset);
+}
+
+std::size_t attached_field_begin(const Utf8Document& document, std::size_t begin) {
+    while (has_left_numeric_field(document, begin)) {
+        begin -= 2;
+        while (begin && text::is_digit(document.points[begin - 1].value))
+            --begin;
+    }
+    return numeric_sign_begin(document, begin);
 }
 
 std::size_t numeric_sign_begin(const Utf8Document& document, const std::size_t digits_begin) {
@@ -1309,6 +1339,10 @@ std::size_t scan_grouped_digits_end(const Utf8Document& document, const NumericS
                : scan_grouped_digits_end(document, numeric.digits_end, document.points.size());
 }
 
+std::size_t scan_grouped_digits_end(const Utf8Document& document, const std::size_t digits_end) {
+    return scan_grouped_digits_end(document, digits_end, document.points.size());
+}
+
 std::vector<SourceRange> scan_grouped_numeric_ranges(const Utf8Document& document,
                                                      const SourceRangeIndex& barriers,
                                                      SourceRangeIndex* malformed,
@@ -1677,8 +1711,7 @@ AdmissionResult scan_admission(const Utf8Document& document,
     // Its leading operator belongs to the same diagnostic as its tail.
     if (begin > 0 && kind == CandidateSurfaceKind::Contextual) {
         const auto previous = points[begin - 1].value;
-        result.fragment = !text::is_horizontal_space(previous) && previous != '\n' &&
-                          previous != '\r' && previous != '(';
+        result.fragment = !mixed_quantity_left_boundary(previous);
         if (previous == '/' || previous == '+' || previous == '-' ||
             text::is_range_connector(previous))
             --begin;

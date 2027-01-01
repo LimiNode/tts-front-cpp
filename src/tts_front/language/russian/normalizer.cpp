@@ -124,13 +124,44 @@ std::size_t unsupported_genitive_end(const Utf8Document& document, const std::si
     return full_end > point ? document.span_from_codepoints(point, full_end).byte_end : 0;
 }
 
-std::string currency_punctuation(const std::string& input, const Quantity& match) {
-    const auto suffix = match.delimiter(input);
-    if (suffix == "." && match.end < input.size() &&
-        (input[match.end] == ' ' || input[match.end] == '\t' ||
-         std::ispunct(static_cast<unsigned char>(input[match.end]))))
-        return {};
-    return suffix;
+MappedText replace_ruble_amounts(const MappedText& input, bool fractional, WarningSink& warnings) {
+    std::vector<SourceEdit> edits;
+    MatchDocument pass(input);
+    std::size_t cursor = 0;
+    while (const auto token = next_numeric_literal(input.text, cursor, fractional ? "," : "")) {
+        cursor = token->integer_end;
+        if (fractional && !token->decimal())
+            continue;
+        const auto suffix =
+            scan_ruble_suffix(input.text, skip_numeric_space(input.text, token->end));
+        if (!suffix || !suffix->core_end)
+            continue;
+        cursor = suffix->edit_end;
+        if (overlaps_preserved_range(input, token->begin, suffix->edit_end) ||
+            has_genitive_prefix(input, token->begin))
+            continue;
+
+        const auto& document = pass.get();
+        if (!document.valid ||
+            !scan_admission(document, document.span_from_bytes(token->begin, suffix->core_end))
+                 .complete())
+            continue;
+        const auto integer_token = token->integer(input.text);
+        const auto fraction = token->fraction(input.text);
+        long long value = 0;
+        if (!try_parse_long(integer_token, value) || fraction.size() > 2) {
+            warnings.add(WarningCode::UnresolvedNumber,
+                         fractional ? "Unable to parse Russian decimal currency"
+                                    : "Unable to parse Russian currency",
+                         input.source_range(token->begin, suffix->edit_end));
+            continue;
+        }
+        edits.push_back(
+            {token->begin,
+             suffix->edit_end,
+             ruble_amount(integer_token, value, fraction, price_case(input, token->begin))});
+    }
+    return apply_source_edits(input, std::move(edits));
 }
 
 struct GovernedNumber {
@@ -991,24 +1022,7 @@ MappedText normalize(MappedText text,
             return std::string(prefix) + decimal(integer, digits) + " процента" +
                    match.delimiter(text.text);
         });
-    text = replace_quantities(
-        text, {",", patterns().currency_decimal_suffix, true}, [&](const Quantity& match) {
-            const auto& token = match.number;
-            if (has_genitive_prefix(text, token.begin))
-                return match.original(text.text);
-            const auto value = token.integer(text.text);
-            const auto digits = token.fraction(text.text);
-            long long integer = 0, fraction = 0;
-            if (!try_parse_long(value, integer) || !try_parse_long(digits, fraction) ||
-                digits.size() > 2) {
-                warnings.add(WarningCode::UnresolvedNumber,
-                             "Unable to parse Russian decimal currency",
-                             text.source_range(token.begin, match.end));
-                return match.original(text.text);
-            }
-            return ruble_amount(value, integer, digits, price_case(text, token.begin)) +
-                   currency_punctuation(text.text, match);
-        });
+    text = replace_ruble_amounts(text, true, warnings);
     text = replace_percentages(text, {}, [&](NumericLiteral token, std::size_t end) {
         const auto value = text.text.substr(token.begin, token.end - token.begin);
         if (has_genitive_prefix(text, token.begin))
@@ -1023,29 +1037,7 @@ MappedText normalize(MappedText text,
         return number_for_token(value, n) + " " +
                plural_form(n, "процент", "процента", "процентов");
     });
-    {
-        MatchDocument pass(text);
-        text =
-            replace_quantities(text, {{}, patterns().currency_suffix}, [&](const Quantity& match) {
-                const auto& token = match.number;
-                const auto& document = pass.get();
-                if (!document.valid ||
-                    !scan_admission(document, document.span_from_bytes(token.begin, match.end))
-                         .complete() ||
-                    has_genitive_prefix(text, token.begin))
-                    return match.original(text.text);
-                const auto value = token.integer(text.text);
-                long long n = 0;
-                if (!try_parse_long(value, n)) {
-                    warnings.add(WarningCode::UnresolvedNumber,
-                                 "Unable to parse Russian currency",
-                                 text.source_range(token.begin, match.unit_end));
-                    return match.original(text.text);
-                }
-                return ruble_amount(value, n, {}, price_case(text, token.begin)) +
-                       currency_punctuation(text.text, match);
-            });
-    }
+    text = replace_ruble_amounts(text, false, warnings);
     text = replace_numeric_matches(
         text, russian::patterns().time, [&](const std::smatch& match, const MappedText& source) {
             if (has_genitive_prefix(source, static_cast<std::size_t>(match.position()))) {

@@ -1,4 +1,5 @@
 #include <iostream>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <tts_front.hpp>
@@ -11,14 +12,25 @@ struct Reading {
     std::string_view expected;
 };
 
-bool check(const TextFrontendOptions& options, const Reading& test, bool mixed = false) {
+bool check(const TextFrontendOptions& options,
+           const Reading& test,
+           bool mixed = false,
+           std::optional<std::string_view> refused = std::nullopt) {
     const auto result = TextFrontend{}.process(std::string(test.input), options);
-    const bool diagnostic =
-        mixed ? result.warnings.size() == 1 &&
-                    result.warnings.front().code == WarningCode::AmbiguousNormalization &&
-                    result.warnings.front().offset == 0 &&
-                    result.warnings.front().length == test.input.size()
-              : result.warnings.empty();
+    const auto count =
+        static_cast<std::size_t>(mixed) + static_cast<std::size_t>(refused.has_value());
+    bool diagnostic = result.warnings.size() == count;
+    if (diagnostic && mixed) {
+        const auto& warning = result.warnings.front();
+        diagnostic = warning.code == WarningCode::AmbiguousNormalization && warning.offset == 0 &&
+                     warning.length == test.input.size();
+    }
+    if (diagnostic && refused) {
+        const auto& warning = result.warnings.back();
+        diagnostic = warning.code == WarningCode::UnresolvedNumber &&
+                     warning.offset == test.input.find(*refused) &&
+                     warning.length == refused->size();
+    }
     if (result.original_text == test.input && result.normalized_text == test.expected &&
         result.pronunciation_text == test.expected && diagnostic)
         return true;
@@ -28,6 +40,19 @@ bool check(const TextFrontendOptions& options, const Reading& test, bool mixed =
 }
 
 constexpr Reading amounts[] = {
+    {"«За 1250 рублей»", "«За одну тысячу двести пятьдесят рублей»"},
+    {"5 рублей. Спасибо!", "пять рублей. Спасибо!"},
+    {"5,50 рублей. Спасибо!", "пять рублей пятьдесят копеек. Спасибо!"},
+    {"«5 рублей...»", "«пять рублей...»"},
+    {"«5 руб...»", "«пять рублей...»"},
+    {"1 руб. сегодня", "один рубль сегодня"},
+    {"5 рубежей", "пять рубежей"},
+    {"«5 руб.»", "«пять рублей.»"},
+    {"«5 рублей…»", "«пять рублей…»"},
+    {"(5 рублей)", "(пять рублей)"},
+    {"\"5 рублей\"", "\"пять рублей\""},
+    {"“5,50 рублей...”", "“пять рублей пятьдесят копеек...”"},
+    {"5 рублей! 2 рубля?", "пять рублей! два рубля?"},
     {"За 1250 рублей; цена 1250 рублей.",
      "За одну тысячу двести пятьдесят рублей; цена одна тысяча двести пятьдесят рублей."},
     {"За́ 1 250 рублей", "За́ одну тысячу двести пятьдесят рублей"},
@@ -60,6 +85,31 @@ int main() {
                 options.mixed_language_policy = MixedLanguagePolicy::SegmentCandidates;
             for (const auto& test : amounts)
                 passed = check(options, test) && passed;
+            for (const std::string_view amount : {"1250 рублейка",
+                                                  "+2,50 руб.",
+                                                  "−2,50 руб.",
+                                                  "2,500 руб.",
+                                                  "1 250,50 руб.",
+                                                  "5 рублей́",
+                                                  "1250,50 руб.́",
+                                                  "-1 250 руб.́",
+                                                  "5 рублей́ка",
+                                                  "5 рублей.../4",
+                                                  "1250 рублейXYZ",
+                                                  "5 руб.x"}) {
+                const std::string prefix = "«За ";
+                const auto input = prefix + std::string(amount) + "»; 3";
+                const auto expected = prefix + std::string(amount) + "»; три";
+                const bool mixed = mode != 0 && (amount == "1250 рублейXYZ" || amount == "5 руб.x");
+                passed = check(options, {input, expected}, mixed, amount) && passed;
+            }
+            for (const std::string_view amount : {"1.2.3рубx", "2024руб1 234", "2 руб×1 000"}) {
+                const std::string prefix = "Цена ";
+                const auto input = prefix + std::string(amount) + "; 3";
+                const auto expected = prefix + std::string(amount) + "; три";
+                const bool mixed = mode != 0 && amount != "2024руб1 234";
+                passed = check(options, {input, expected}, mixed, amount) && passed;
+            }
             if (mode == 2) {
                 passed = check(options,
                                {"The current price is за 1250 рублей",

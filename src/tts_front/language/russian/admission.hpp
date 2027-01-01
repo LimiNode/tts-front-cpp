@@ -12,6 +12,18 @@ namespace tts_front::detail::russian {
 
 const AdmissionRules& admission_rules();
 
+// UTF-8 byte endpoints. A raw word with dots can be a refusal anchor
+// without authorizing the corresponding replacement.
+struct RubleSuffix {
+    std::size_t raw_end;
+    std::size_t core_end;
+    std::size_t edit_end;
+    std::size_t malformed_end;
+    bool combining_suffix = false;
+};
+
+std::optional<RubleSuffix> scan_ruble_suffix(std::string_view input, std::size_t begin);
+
 struct GenitiveSurfaceAdmission {
     std::size_t end = 0;
     CandidateSurfaceKind kind = CandidateSurfaceKind::Contextual;

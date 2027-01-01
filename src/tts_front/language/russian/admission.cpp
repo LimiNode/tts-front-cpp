@@ -1,5 +1,6 @@
 #include "tts_front/core/numeric_scanner.hpp"
 #include "tts_front/core/text/codepoint_classification.hpp"
+#include "tts_front/core/utf8.hpp"
 #include "tts_front/core/utf8_document.hpp"
 #include "tts_front/language/russian.hpp"
 
@@ -32,15 +33,20 @@ void classify_surface(std::string_view unit,
                       const std::size_t unit_begin,
                       bool& known_stem,
                       bool& valid_surface) {
+    if (const auto ruble = scan_ruble_suffix(unit, 0)) {
+        known_stem = ruble->core_end != 0 || ruble->malformed_end != 0;
+        valid_surface = ruble->core_end == unit.size();
+        return;
+    }
     const auto starts_with = [unit](std::string_view prefix) {
         return unit.size() >= prefix.size() && unit.compare(0, prefix.size(), prefix) == 0;
     };
-    static constexpr std::array<std::string_view, 30> surfaces = {
-        "руб",       "руб.",       "рубль",      "рубля",       "рублей",     "кг",
-        "kg",        "килограмм",  "килограмма", "килограммов", "км",         "километр",
-        "километра", "километров", "см",         "сантиметр",   "сантиметра", "сантиметров",
-        "мм",        "миллиметр",  "миллиметра", "миллиметров", "ГБ",         "МБ",
-        "м",         "метр",       "метра",      "метров",      "GB",         "MB"};
+    static constexpr std::array<std::string_view, 25> surfaces = {
+        "кг",         "kg",          "килограмм",   "килограмма", "килограммов",
+        "км",         "километр",    "километра",   "километров", "см",
+        "сантиметр",  "сантиметра",  "сантиметров", "мм",         "миллиметр",
+        "миллиметра", "миллиметров", "ГБ",          "МБ",         "м",
+        "метр",       "метра",       "метров",      "GB",         "MB"};
     const auto has_combining_suffix = [unit, &document, unit_begin](const std::size_t byte_offset) {
         if (unit_begin >= document.points.size())
             return false;
@@ -269,6 +275,61 @@ const AdmissionRules& admission_rules() {
     return rules;
 }
 
+std::optional<RubleSuffix> scan_ruble_suffix(std::string_view input, std::size_t begin) {
+    std::string_view word;
+    for (const std::string_view form : {"рублей", "рубля", "рубль", "руб"}) {
+        if (input.compare(begin, form.size(), form) == 0) {
+            word = form;
+            break;
+        }
+    }
+    if (word.empty())
+        return std::nullopt;
+    const auto word_end = begin + word.size();
+    const auto next = codepoint_at(input, word_end);
+    auto raw_end = word_end;
+    while (raw_end < input.size() && raw_end - word_end < 3 && input[raw_end] == '.')
+        ++raw_end;
+
+    RubleSuffix result{raw_end, raw_end, word_end, 0};
+    auto tail = word_end;
+    // These are numeric operators even though the historical script
+    // classifier includes them in its Latin block. The numeric scanner
+    // owns their operands, not the lexical suffix's refusal extent.
+    if (text::is_multiplicative_operator(next.value))
+        return RubleSuffix{raw_end, 0, 0, 0};
+    if (text::is_lexical_numeric_boundary(next.value)) {
+        auto base = next;
+        while (text::is_combining_mark(base.value))
+            base = codepoint_at(input, base.offset + base.length);
+        // The short spelling is also an ordinary stem: рубеж, рубка.
+        if (word == "руб" && text::is_cyrillic(base.value))
+            return RubleSuffix{raw_end, 0, 0, 0};
+        result.core_end = 0;
+        // The existing marked-suffix pass owns a mark attached directly
+        // to the unit, but not a mark after a dot or within a longer token.
+        result.combining_suffix =
+            text::is_combining_mark(next.value) && !text::is_lexical_numeric_boundary(base.value);
+    } else if (raw_end > word_end) {
+        tail = raw_end;
+        while (tail < input.size() && input[tail] == '.')
+            ++tail;
+        const auto after = codepoint_at(input, tail);
+        if (text::is_lexical_numeric_boundary(after.value))
+            result.core_end = 0;
+        else if (word == "руб" && tail == word_end + 1 &&
+                 (text::is_context_space(after.value) || text::is_ascii_punctuation(after.value)))
+            result.edit_end = tail;
+    }
+    if (!result.core_end) {
+        for (auto point = codepoint_at(input, tail); text::is_lexical_numeric_boundary(point.value);
+             point = codepoint_at(input, tail))
+            tail += point.length;
+        result.malformed_end = tail;
+    }
+    return result;
+}
+
 namespace {
 
 std::size_t skip_admission_space(const Utf8Document& document, std::size_t point) {
@@ -318,29 +379,16 @@ std::size_t measurement_end(const Utf8Document& document, const std::size_t suff
     return 0;
 }
 
-std::size_t ruble_word_end(const Utf8Document& document,
-                           const std::size_t suffix,
-                           const bool require_boundary) {
-    for (const std::string_view word : {"рублей", "рубля", "рубль", "руб"}) {
-        const auto end = literal_end(document, suffix, word);
-        if (end == 0)
-            continue;
-        auto dotted_end = end;
-        while (dotted_end < document.points.size() && dotted_end - end < 3 &&
-               document.points[dotted_end].value == '.')
-            ++dotted_end;
-        if (!require_boundary || legacy_word_boundary(document, dotted_end))
-            return dotted_end;
-        // If the longest dot suffix failed the lookahead, the last dot
-        // itself satisfies it when left outside the match.
-        if (dotted_end > end)
-            return dotted_end - 1;
-    }
-    return 0;
-}
-
-std::size_t currency_end(const Utf8Document& document, const std::size_t suffix) {
-    return ruble_word_end(document, suffix, true);
+std::size_t
+ruble_word_end(const Utf8Document& document, const std::size_t start, const bool require_boundary) {
+    if (start >= document.points.size())
+        return 0;
+    const auto suffix = scan_ruble_suffix(document.bytes, document.points[start].offset);
+    if (!suffix)
+        return 0;
+    const auto bytes =
+        require_boundary ? suffix->core_end : std::max(suffix->raw_end, suffix->malformed_end);
+    return bytes ? codepoint_index_at_or_after(document, bytes) : 0;
 }
 
 enum class TypedSuffix { Measurement, MeasurementWithDottedContextSpace, Currency };
@@ -364,7 +412,7 @@ typed_end(const Utf8Document& document, const NumericSurface& numeric, const Typ
     } else {
         suffix = skip_admission_space(document, suffix);
     }
-    return kind == TypedSuffix::Currency ? currency_end(document, suffix)
+    return kind == TypedSuffix::Currency ? ruble_word_end(document, suffix, true)
                                          : measurement_end(document, suffix);
 }
 
@@ -455,9 +503,15 @@ std::vector<SourceRange> scan_unsupported_currency_cores(const Utf8Document& doc
         const auto suffix = skip_admission_space(document, simple_end);
         const bool extra_precision = simple_end - numeric.digits_end >= 4 &&
                                      document.points[numeric.digits_end].value == ',';
-        const auto simple_word = !supported_typed_sign(numeric) || extra_precision
-                                     ? ruble_word_end(document, suffix, false)
-                                     : 0;
+        const auto word = suffix < document.points.size()
+                              ? scan_ruble_suffix(document.bytes, document.points[suffix].offset)
+                              : std::nullopt;
+        const auto malformed = word && !word->combining_suffix ? word->malformed_end : 0;
+        const auto word_end = !word ? 0
+                              : (!supported_typed_sign(numeric) || extra_precision)
+                                  ? std::max(word->raw_end, word->malformed_end)
+                                  : malformed;
+        const auto simple_word = word_end ? codepoint_index_at_or_after(document, word_end) : 0;
         const auto simple_symbol = literal_end(document, suffix, "₽");
         // All interior groups share the next separator and suffix, but the
         // final group can still match on its own. Never skip past it on a miss.
@@ -469,6 +523,19 @@ std::vector<SourceRange> scan_unsupported_currency_cores(const Utf8Document& doc
         auto begin = point;
         const bool first_group_fits = numeric.digits_end - numeric.digits_begin <= 3;
         auto end = simple_word;
+        if (word && !word->core_end && !word->malformed_end) {
+            const auto boundary = codepoint_index_at_or_after(document, word->raw_end);
+            const auto operand = attached_multiplicative_end(document, boundary);
+            if (operand > boundary) {
+                begin = attached_field_begin(document, numeric.digits_begin);
+                end = operand;
+            }
+        }
+        if (end && malformed) {
+            begin = attached_field_begin(document, numeric.digits_begin);
+            if (text::is_digit(document.points[end - 1].value))
+                end = scan_grouped_digits_end(document, end);
+        }
         if (!end && first_group_fits)
             end = grouped_word;
         if (!end)

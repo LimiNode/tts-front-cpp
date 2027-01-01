@@ -19,16 +19,42 @@
 namespace tts_front::detail::russian {
 namespace {
 
+std::optional<std::size_t>
+currency_suffix_end(std::string_view input, std::size_t start, MixedSearch) {
+    const auto suffix = scan_ruble_suffix(input, start);
+    if (!suffix)
+        return std::nullopt;
+    // New malformed ruble tails come from the same complete owner used
+    // by the Russian prepass; do not emit a second range from a raw run.
+    return suffix->core_end;
+}
+
 MixedQuantityPattern candidate_pattern() {
-    return {",", {}, patterns().mixed_suffix};
+    return {",", {}, patterns().mixed_suffix, &currency_suffix_end};
 }
 
 MixedQuantityPattern malformed_pattern() {
-    return {",", {}, patterns().malformed_suffix};
+    return {",", {}, patterns().malformed_suffix, &currency_suffix_end};
 }
 
 std::optional<std::string>
 format(std::string_view candidate, const MappedText& context, std::size_t begin) {
+    const auto amount = next_numeric_literal(candidate, 0, ",");
+    if (amount && amount->begin == 0) {
+        const auto suffix =
+            scan_ruble_suffix(context.text, begin + skip_numeric_space(candidate, amount->end));
+        if (suffix) {
+            if (suffix->core_end != begin + candidate.size())
+                return std::nullopt;
+            long long integer = 0;
+            const auto digits = amount->integer(candidate);
+            const auto fraction = amount->fraction(candidate);
+            if (!try_parse_long(digits, integer) || fraction.size() > 2)
+                return std::nullopt;
+            return ruble_amount(digits, integer, fraction, price_case(context, begin)) +
+                   std::string(candidate.substr(suffix->edit_end - begin));
+        }
+    }
     const auto match = parse_mixed_quantity(candidate, candidate_pattern());
     if (!match)
         return std::nullopt;
@@ -38,8 +64,6 @@ format(std::string_view candidate, const MappedText& context, std::size_t begin)
     long long integer = 0;
     if (!try_parse_long(number_text, integer) || fraction.size() > 2)
         return std::nullopt;
-    if (match->unit.find("руб") == 0)
-        return ruble_amount(number_text, integer, fraction, price_case(context, begin));
     const auto unit = measurement_unit(match->unit, integer, token.decimal());
     if (!token.decimal())
         return number_for_token(number_text, integer) + " " + unit;

@@ -153,6 +153,9 @@ std::size_t scan_currency_numeric_end(const Utf8Document& document, std::size_t 
 
 // The digit run at begin follows an immediately adjacent numeric field separator.
 bool has_left_numeric_field(const Utf8Document& document, std::size_t begin);
+// A rejected typed suffix belongs to the whole adjacent dotted/decimal
+// field, not just to the last run which matched the unit lexer.
+std::size_t attached_field_begin(const Utf8Document& document, std::size_t begin);
 
 // A whitespace-separated typed decimal or group is an independent field
 // after a joined lexical decimal, not a triple belonging to that decimal.
@@ -173,11 +176,15 @@ std::size_t numeric_sign_begin(const Utf8Document& document, std::size_t digits_
 
 // Continue a grouping head across horizontal whitespace and exact triples.
 std::size_t scan_grouped_digits_end(const Utf8Document& document, const NumericSurface& numeric);
+std::size_t scan_grouped_digits_end(const Utf8Document& document, std::size_t digits_end);
 
 // A connector can introduce an entire magnitude, not merely its first digit
 // run. These are neutral bounds in codepoints, never permission to read it.
 // The structural scanner only needs directly attached grouped operands.
 std::size_t attached_group_end(const Utf8Document& document, std::size_t boundary);
+// A numeric operator immediately after a rejected typed suffix may own
+// a signed/grouped operand. A later clause is not part of that operand.
+std::size_t attached_multiplicative_end(const Utf8Document& document, std::size_t boundary);
 NumericSurfaceRange scan_operand_suffix(const Utf8Document& document, std::size_t end);
 
 // Ordered, disjoint grouping extents. A recognized owner ends one scan and
