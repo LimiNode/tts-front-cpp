@@ -47,7 +47,8 @@ std::vector<MixedCandidateMatch> scan_candidate_matches(std::string_view text) {
     return scan_mixed_quantities(text, candidate_pattern(), MixedSearch::Candidate);
 }
 
-std::vector<MixedCandidateMatch> scan_malformed_matches(const Utf8Document& document) {
+std::vector<MixedCandidateMatch> scan_malformed_matches(const Utf8Document& document,
+                                                        const SourceRangeIndex&) {
     return scan_mixed_quantities(document.bytes, malformed_pattern(), MixedSearch::Malformed);
 }
 

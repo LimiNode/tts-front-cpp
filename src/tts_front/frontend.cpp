@@ -196,7 +196,8 @@ TextFrontendResult TextFrontend::process(std::string_view input,
         detail::SourceRangeIndex deferred_groups;
         detail::NumericOwnership numeric_ownership;
         {
-            detail::TypedCandidates candidates(std::move(document), std::move(signed_colon_ranges));
+            detail::TypedCandidates candidates(
+                std::move(document), std::move(signed_colon_ranges), technical_index->ranges);
             const bool segmented =
                 options.language == Language::Auto &&
                 options.mixed_language_policy == MixedLanguagePolicy::SegmentCandidates &&

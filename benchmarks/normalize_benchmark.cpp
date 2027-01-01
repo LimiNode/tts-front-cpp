@@ -629,7 +629,7 @@ bool benchmark_russian_typed_scaling() {
                 return count == 2 * size;
             }
             if (load == "mixed-malformed") {
-                const auto matches = mixed_language_rules().scan_malformed(document);
+                const auto matches = mixed_language_rules().scan_malformed(document, {});
                 if (matches.size() != size)
                     return false;
                 for (std::size_t index = 0; index != matches.size(); ++index) {

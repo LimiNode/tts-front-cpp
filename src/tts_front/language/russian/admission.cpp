@@ -489,6 +489,7 @@ std::vector<SourceRange> scan_admission_currencies(const Utf8Document& document)
 }
 
 static std::vector<SourceRange> unsupported_currency_cores(const Utf8Document& document,
+                                                           const SourceRangeIndex& owners,
                                                            SourceRangeIndex* complete_refusals) {
     std::vector<SourceRange> ranges;
     if (!document.valid)
@@ -578,8 +579,26 @@ static std::vector<SourceRange> unsupported_currency_cores(const Utf8Document& d
             end = grouped_word ? grouped_word : grouped_symbol;
         }
         if (end != 0) {
-            if (complete)
-                begin = scan_currency_prefix_begin(document, begin, CurrencyPrefixSpace::Group);
+            if (complete) {
+                const auto prefix =
+                    scan_currency_prefix_begin(document, begin, CurrencyPrefixSpace::Group);
+                if (prefix < begin) {
+                    const auto core_byte = document.points[begin].offset;
+                    const auto prefix_byte = document.points[prefix].offset;
+                    auto possible_head = prefix_byte;
+                    // This symbol can already end a preceding currency core. Joining
+                    // it must not make an independent refusal part of an earlier owner.
+                    if (!ranges.empty()) {
+                        const auto& left = ranges.back();
+                        const auto left_end = left.offset + left.length;
+                        if (left.offset < prefix_byte && prefix_byte < left_end &&
+                            left_end <= core_byte)
+                            possible_head = left.offset;
+                    }
+                    if (!owners.overlaps({possible_head, core_byte - possible_head}))
+                        begin = prefix;
+                }
+            }
             const auto span = document.span_from_codepoints(begin, end);
             ranges.push_back({span.byte_begin, span.byte_end - span.byte_begin});
             if (complete && complete_refusals)
@@ -591,13 +610,14 @@ static std::vector<SourceRange> unsupported_currency_cores(const Utf8Document& d
 }
 
 std::vector<SourceRange> scan_unsupported_currency_cores(const Utf8Document& document) {
-    return unsupported_currency_cores(document, nullptr);
+    return unsupported_currency_cores(document, {}, nullptr);
 }
 
 std::vector<SourceRange> scan_unsupported_currency(const Utf8Document& document,
+                                                   const SourceRangeIndex& owners,
                                                    SourceRangeIndex* complete_refusals) {
     std::vector<SourceRange> ranges;
-    const auto cores = unsupported_currency_cores(document, complete_refusals);
+    const auto cores = unsupported_currency_cores(document, owners, complete_refusals);
     if (cores.empty())
         return ranges;
     AdmissionCursor cursor(document);

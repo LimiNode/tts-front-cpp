@@ -22,8 +22,13 @@ auto first_edit(const std::vector<SourceEdit>& edits, std::size_t begin) {
 }
 } // namespace
 
-TypedCandidates::TypedCandidates(Utf8Document input, SourceRangeIndex prior)
-    : document(std::move(input)), signed_colon_ranges(std::move(prior)) {}
+TypedCandidates::TypedCandidates(Utf8Document input,
+                                 SourceRangeIndex prior,
+                                 const std::vector<SourceRange>& technical)
+    : document(std::move(input)), prior_owners(prior), signed_colon_ranges(std::move(prior)) {
+    for (const auto& range : technical)
+        prior_owners.insert(range);
+}
 
 void TypedCandidates::build_groups(const std::vector<SourceRange>& technical_barriers,
                                    SurfaceClassifier classify) {

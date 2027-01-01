@@ -404,7 +404,7 @@ collect_typed_continuations(const MappedText& text,
                      year.attached || year.form == YearForm::Range);
 
     auto technical = technical_ranges.begin();
-    for (const auto& range : scan_unsupported_currency(document)) {
+    for (const auto& range : scan_unsupported_currency(document, candidates.prior_owners)) {
         const auto end = range.offset + range.length;
         while (technical != technical_ranges.end() &&
                technical->offset + technical->length <= range.offset)

@@ -87,7 +87,8 @@ std::vector<MixedCandidateMatch> scan_candidate_matches(std::string_view text) {
     return scan_mixed_quantities(text, candidate_pattern(), MixedSearch::Candidate);
 }
 
-std::vector<MixedCandidateMatch> scan_malformed_matches(const Utf8Document& document) {
+std::vector<MixedCandidateMatch> scan_malformed_matches(const Utf8Document& document,
+                                                        const SourceRangeIndex& owners) {
     const auto text = document.bytes;
     auto matches = scan_mixed_quantities(text, malformed_pattern(), MixedSearch::Malformed);
     AdmissionCursor cursor(document);
@@ -113,7 +114,7 @@ std::vector<MixedCandidateMatch> scan_malformed_matches(const Utf8Document& docu
         match.value = text.substr(begin, match_end - begin);
     }
     SourceRangeIndex complete_refusals;
-    for (const auto& range : scan_unsupported_currency(document, &complete_refusals)) {
+    for (const auto& range : scan_unsupported_currency(document, owners, &complete_refusals)) {
         matches.push_back({range.offset,
                            range.offset + range.length,
                            text.substr(range.offset, range.length),

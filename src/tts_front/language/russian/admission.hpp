@@ -44,7 +44,9 @@ std::optional<SourceRange> scan_combining_suffix(const Utf8Document& document,
 // Scan unsupported Russian currency surfaces once for all language paths.
 // The returned spans include typed continuations, but stop before an
 // independent following number (for example, `+2,50 руб. 3`).
+// Optional currency prefixes cannot bridge a prior technical or numeric owner.
 std::vector<SourceRange> scan_unsupported_currency(const Utf8Document& document,
+                                                   const SourceRangeIndex& owners = {},
                                                    SourceRangeIndex* complete_refusals = nullptr);
 
 // Raw grammar matches in source order, before shared admission or merging.

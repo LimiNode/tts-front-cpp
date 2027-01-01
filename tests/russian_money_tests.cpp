@@ -10,6 +10,7 @@ using namespace tts_front;
 struct Reading {
     std::string_view input;
     std::string_view expected;
+    std::string_view pronunciation = {};
 };
 
 bool check(const TextFrontendOptions& options,
@@ -32,8 +33,9 @@ bool check(const TextFrontendOptions& options,
                          warning.offset == test.input.find(part) && warning.length == part.size();
         }
     }
+    const auto spoken = test.pronunciation.empty() ? test.expected : test.pronunciation;
     if (result.original_text == test.input && result.normalized_text == test.expected &&
-        result.pronunciation_text == test.expected && diagnostic)
+        result.pronunciation_text == spoken && diagnostic)
         return true;
     std::cerr << test.input << " => " << result.normalized_text << " / "
               << result.pronunciation_text << " warnings=" << result.warnings.size() << '\n';
@@ -177,6 +179,38 @@ int main() {
                 const auto input = "1 " + amount + "; 3";
                 const auto expected = "один −$" + (cleanup ? std::string(" ") : gap) + "2рубx; три";
                 passed = check(options, {input, expected}, mode != 0, {amount}) && passed;
+            }
+            for (const std::string gap : {"\u00a0", "\u202f"}) {
+                constexpr std::string_view malformed = "2рубx";
+                const auto display_gap = cleanup ? std::string(" ") : gap;
+                const Reading owners[] = {
+                    {"1e+2 ₽", "1e+2 ₽"},
+                    {"RTX 4090 ₽",
+                     mode == 0   ? "эр ти икс сорок девяносто ₽"
+                     : mode == 2 ? "R-T-X forty ninety ₽"
+                                 : "RTX 4090 ₽"},
+                    {"C++ $",
+                     mode == 0   ? "си плюс плюс $"
+                     : mode == 2 ? "C plus plus $"
+                                 : "C++ $"},
+                };
+                const auto tail = std::string(malformed) + "; три";
+                for (const auto& owner : owners) {
+                    const auto input =
+                        std::string(owner.input) + gap + std::string(malformed) + "; 3";
+                    const auto expected = std::string(owner.input) + display_gap + tail;
+                    const auto spoken = std::string(owner.expected) + display_gap + tail;
+                    passed =
+                        check(options, {input, expected, spoken}, mode != 0, {malformed}) && passed;
+                }
+                const auto input = "OpenAI:+2 ₽" + gap + "2руб.7кг; 3";
+                const auto expected =
+                    "OpenAI:+2 ₽" + display_gap + "2руб.7кг; " + (mode == 2 ? "three" : "три");
+                passed = check(options, {input, expected}, mode != 0, {"+2", "2руб.7кг"}) && passed;
+
+                const auto amount = "1 ₽" + gap + std::string(malformed);
+                const auto control = "1 ₽" + display_gap + std::string(malformed) + "; три";
+                passed = check(options, {amount + "; 3", control}, mode != 0, {amount}) && passed;
             }
             if (mode == 2) {
                 passed =

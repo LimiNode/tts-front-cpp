@@ -34,6 +34,11 @@ already does. This leaves an adjacent malformed percentage visible in its
 own right instead of treating it as part of an overlapping proposal.
 Legacy sign/precision/₽ refusal anchors are not this signal: their ranges
 can identify only an interior run, so existing ownership is retained.
+Optional left expansion over a currency prefix respects the existing
+technical and signed-colon owners. A symbol already ending a left proposal
+must not drag the independently rejected right field into that earlier
+owner. For example, `1e+2 ₽ 2рубx; 3` diagnoses `2рубx` at `11:8`;
+an ordinary `1 ₽ 2рубx; 3` can still be rejected as one compound.
 An attached `×` or `÷` takes the entire following numeric operand
 without extending over an independent clause. Operator signs in unrelated
 arithmetic do not change under this currency policy.
