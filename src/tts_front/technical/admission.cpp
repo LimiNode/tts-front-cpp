@@ -208,11 +208,7 @@ MappedText protect_numeric_candidates(MappedText text,
     if (!percentages.empty()) {
         std::vector<SourceEdit> edits;
         std::size_t cursor = 0;
-        auto fields =
-            source_fields ? text.project_visible_ranges(*source_fields) : SourceRangeIndex{};
-        if (source_fields && text.preserved_ranges)
-            for (const auto& range : text.project_visible_ranges(*text.preserved_ranges))
-                fields.insert(range);
+        const auto fields = text.visible_fields(source_fields);
         const auto scientific_index = build_numeric_surface_index(document);
         const auto starts_separate_owner = [&](const std::size_t offset) {
             const auto boundary = codepoint_index_at_or_after(document, offset);

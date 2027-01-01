@@ -79,6 +79,16 @@ SourceRangeIndex MappedText::project_visible_ranges(const SourceRangeIndex& sour
     return projected;
 }
 
+SourceRangeIndex MappedText::visible_fields(const SourceRangeIndex* fields) const {
+    if (!fields)
+        return {};
+    auto visible = project_visible_ranges(*fields);
+    if (preserved_ranges)
+        for (const auto& range : project_visible_ranges(*preserved_ranges))
+            visible.insert(range);
+    return visible;
+}
+
 void MappedText::append_copy(const MappedText& source, std::size_t begin, std::size_t end) {
     auto run = source.run_at(begin);
     for (; run != source.runs.end() && run->output_begin < end; ++run) {

@@ -179,10 +179,12 @@ void reconcile_mixed_groups(TypedCandidates& candidates,
     const auto& document = candidates.document;
     NumericScanCursor numeric(document);
     AdmissionCursor contextual(document);
-    auto fields = candidates.rejected;
-    if (use_typed_boundaries)
+    SourceRangeIndex fields;
+    if (use_typed_boundaries) {
+        fields = candidates.rejected;
         for (const auto& range : candidates.typed_cores)
             fields.insert(range);
+    }
     std::vector<SourceRange> groups;
     std::size_t technical_cursor = 0;
     for (std::size_t start = 0; start < document.points.size();) {

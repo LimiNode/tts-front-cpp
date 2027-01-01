@@ -87,10 +87,7 @@ std::vector<SourceEdit> numeric_candidate_edits(const MappedText& text,
     }
     const auto& document = masked ? *masked : source_document;
     const auto& points = document.points;
-    auto fields = ownership ? text.project_visible_ranges(ownership->fields) : SourceRangeIndex{};
-    if (ownership && text.preserved_ranges)
-        for (const auto& range : text.project_visible_ranges(*text.preserved_ranges))
-            fields.insert(range);
+    const auto fields = text.visible_fields(ownership ? &ownership->fields : nullptr);
     const auto measurements = ownership
                                   ? text.project_visible_ranges(ownership->pending_measurements)
                                   : SourceRangeIndex{};
