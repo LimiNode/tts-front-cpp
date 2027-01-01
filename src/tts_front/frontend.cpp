@@ -6,9 +6,11 @@
 #include "tts_front/core/tokenization.hpp"
 #include "tts_front/core/utf8.hpp"
 #include "tts_front/core/utf8_document.hpp"
+#include "tts_front/language/english/admission.hpp"
 #include "tts_front/language/english/mixed_candidates.hpp"
 #include "tts_front/language/english/normalizer.hpp"
 #include "tts_front/language/english/technical_pronunciation.hpp"
+#include "tts_front/language/russian/admission.hpp"
 #include "tts_front/language/russian/initialisms.hpp"
 #include "tts_front/language/russian/mixed_candidates.hpp"
 #include "tts_front/language/russian/normalizer.hpp"
@@ -215,7 +217,9 @@ TextFrontendResult TextFrontend::process(std::string_view input,
             } else {
                 detail::english::collect_typed_rejections(text, candidates);
             }
-            candidates.build_groups(technical_index->admission_barriers);
+            const auto& rules =
+                russian ? detail::russian::admission_rules() : detail::english::admission_rules();
+            candidates.build_groups(technical_index->admission_barriers, rules.classify_surface);
             if (segmented)
                 detail::collect_mixed_replacements(
                     text, candidates, dominant, foreign, language, has_latin, *technical_index);

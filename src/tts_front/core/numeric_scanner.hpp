@@ -174,6 +174,12 @@ std::size_t numeric_sign_begin(const Utf8Document& document, std::size_t digits_
 // Continue a grouping head across horizontal whitespace and exact triples.
 std::size_t scan_grouped_digits_end(const Utf8Document& document, const NumericSurface& numeric);
 
+// A connector can introduce an entire magnitude, not merely its first digit
+// run. These are neutral bounds in codepoints, never permission to read it.
+// The structural scanner only needs directly attached grouped operands.
+std::size_t attached_group_end(const Utf8Document& document, std::size_t boundary);
+NumericSurfaceRange scan_operand_suffix(const Utf8Document& document, std::size_t end);
+
 // Ordered, disjoint grouping extents. A recognized owner ends one scan and
 // starts another. An overwide head still belongs to the rejection extent;
 // recording that extent does not make it valid for formatting.
@@ -246,6 +252,7 @@ struct NumericStructure {
     bool nonbreaking_grouped = false;
     bool malformed_compound = false;
     bool grouped_seen = false;
+    bool grouped_operand = false;
 };
 
 std::optional<NumericStructure> scan_numeric_structure(const Utf8Document& document,
@@ -269,16 +276,24 @@ void finish_numeric_structure(const Utf8Document& document,
 // instead of reimplementing digit/sign boundary checks.
 bool is_numeric_surface_start(const Utf8Document& document, std::size_t begin);
 bool has_context_boundary(std::string_view input, std::size_t byte_begin);
+// Language code owns suffix vocabulary, never the operand's numeric bounds.
+using SurfaceClassifier =
+    void (*)(std::string_view, const Utf8Document&, std::size_t, bool&, bool&);
+
 // Both mixed recognition and decimal formatting query the same local byte interval.
 class DecimalGroupIndex {
   public:
     DecimalGroupIndex() = default;
     explicit DecimalGroupIndex(const Utf8Document& input,
                                const SourceRangeIndex& fields = {},
-                               const SourceRangeIndex& grouping_barriers = {});
+                               const SourceRangeIndex& grouping_barriers = {},
+                               SurfaceClassifier classify = nullptr);
     bool contains(std::size_t byte_offset) const;
     std::size_t continuation_end(std::size_t byte_end) const;
     std::optional<SourceRange> compound(const NumericLiteral& decimal) const;
+    const std::vector<SourceRange>& connected_groups() const {
+        return connected;
+    }
 
   private:
     struct Field {
@@ -288,6 +303,7 @@ class DecimalGroupIndex {
     };
     const Field* find(std::size_t byte_offset) const;
     std::vector<Field> fields;
+    std::vector<SourceRange> connected;
 };
 
 // Embedded starts belong to a word or a numeric separator. Connected

@@ -207,9 +207,11 @@ void reconcile_mixed_groups(TypedCandidates& candidates,
         const SourceRange range{span.byte_begin, span.byte_end - span.byte_begin};
         if (candidates.grouping_barriers.overlaps(range))
             continue;
-        // Recover an exposed head only. An already claimed head cannot
-        // bridge two independent typed owners via a structural lookahead.
-        if (surface->grouped_seen && !candidates.rejected.overlaps({begin, 1}) &&
+        // A connected operand is indivisible even if a typed pass already
+        // claimed its head. For a plain group only recover an exposed head:
+        // structural lookahead must not bridge two independent owners.
+        if (surface->grouped_seen &&
+            (surface->grouped_operand || !candidates.rejected.overlaps({begin, 1})) &&
             candidates.rejected.overlaps(range))
             candidates.rejected.insert(range);
         // A lexical identifier (e.g. #12) may be a reachable continuation,

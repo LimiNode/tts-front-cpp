@@ -12,9 +12,6 @@
 
 namespace tts_front::detail {
 
-using SurfaceClassifier =
-    void (*)(std::string_view, const Utf8Document&, std::size_t, bool&, bool&);
-
 enum class CandidateValidityState { NotApplicable, Supported, Malformed };
 enum class CandidateSurfaceClass { Unknown, CommaGrouped, DottedDate, DottedPercentage };
 
@@ -75,7 +72,8 @@ struct TypedCandidates {
     void reject_marked(SourceRange range);
     bool has_proposed_edit(SourceRange range) const;
     void reject_local(SourceRange range, const char* message);
-    void build_groups(const std::vector<SourceRange>& technical_barriers);
+    void build_groups(const std::vector<SourceRange>& technical_barriers,
+                      SurfaceClassifier classify);
     void apply(MappedText& text, WarningSink& warnings, ProtectedSpans& protected_spans);
 
   private:

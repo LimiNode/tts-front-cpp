@@ -117,6 +117,14 @@ bool is_positive_quantity(const Utf8Document& document, const NumericSurface& su
         return true;
     if (!text::is_group_space(next))
         return false;
+    // A sign on the left of a connected range belongs to its first
+    // operand. An isolated group can still be a phone number.
+    const auto integer_end = scan_grouped_digits_end(document, surface);
+    if (integer_end > probe && has_left_numeric_field(document, integer_end + 1)) {
+        const auto fraction = scan_numeric_prefix(document, integer_end + 1);
+        if (attached_group_end(document, fraction.digits_end) > fraction.digits_end)
+            return true;
+    }
     while (probe < points.size() && text::is_group_space(points[probe].value))
         ++probe;
     return probe < points.size() && text::is_letter(points[probe].value);
@@ -172,6 +180,20 @@ bool scan_structural_surface(const Utf8Document& document,
 
     while (analysis.end_index < points.size()) {
         const auto value = points[analysis.end_index].value;
+        // The delimiter and the entire operand form one structural step.
+        // Do not feed a final triple back into a language recognizer, even
+        // when an earlier decimal already incremented the separator count.
+        const auto operand_end = attached_group_end(document, analysis.end_index);
+        if (operand_end > analysis.end_index) {
+            ++analysis.separators;
+            analysis.grouped_seen = true;
+            analysis.grouped_operand = true;
+            analysis.malformed_compound = true;
+            analysis.end_index = operand_end;
+            continue;
+        }
+        if (value == ';' && analysis.grouped_operand)
+            break;
         if (text::is_group_space(value) || value == '\n' || value == '\r') {
             bool nonbreaking = text::is_nonbreaking_space(value);
             auto probe = analysis.end_index + 1;
@@ -186,8 +208,8 @@ bool scan_structural_surface(const Utf8Document& document,
                 analysis.end_index = probe;
                 continue;
             }
-            if (analysis.has_range_connector && probe < points.size() &&
-                text::is_digit(points[probe].value)) {
+            if (analysis.has_range_connector && !analysis.grouped_operand &&
+                probe < points.size() && text::is_digit(points[probe].value)) {
                 analysis.end_index = probe;
                 continue;
             }
@@ -600,7 +622,9 @@ SourceSpan scan_numeric_postfix(const Utf8Document& document,
                     points.begin() + static_cast<std::ptrdiff_t>(analysis.end_index),
                     [](const Utf8CodePoint& point) { return point.value == ':'; }))
         analysis.malformed_compound = true;
-    const auto lexical_suffix = scan_lexical_suffix(document, analysis.end_index);
+    const auto lexical_suffix = analysis.grouped_operand
+                                    ? scan_operand_suffix(document, analysis.end_index)
+                                    : scan_lexical_suffix(document, analysis.end_index);
     if (lexical_suffix.end > lexical_suffix.continuation_begin) {
         const auto suffix_begin = lexical_suffix.continuation_begin;
         const auto word_end = lexical_suffix.end;
@@ -629,7 +653,7 @@ void finish_numeric_structure(const Utf8Document& document,
     const auto index = analysis.begin;
     if (known_stem) {
         const auto suffix_end = suffix.codepoint_end;
-        if (!valid_surface || analysis.dotted_suffix) {
+        if (!valid_surface || analysis.dotted_suffix || analysis.grouped_operand) {
             analysis.malformed_compound = true;
             analysis.end_index = suffix_end;
             // Once a language-owned suffix is rejected, consume any
