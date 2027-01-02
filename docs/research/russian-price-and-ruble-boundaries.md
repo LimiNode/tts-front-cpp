@@ -1,6 +1,6 @@
 # Russian price agreement and ruble boundaries (TF-R1-01/02)
 
-Branch base: `434fec440fcfefd9eee33e8328d1d8d6ee600bb7` (Draft #115).
+Branch base: `3253eadf701d2400c9a0a267ff417c6937152f33` (Draft #115).
 The two workstreams are separate. This patch does not change the public
 API, published archives, quality oracle, TTS runtime, voices, or Qwen pin.
 
@@ -45,7 +45,28 @@ An attached `×` or `÷` takes the entire following numeric operand
 without extending over an independent clause. Operator signs in unrelated
 arithmetic do not change under this currency policy.
 
-### Ownership of adjacent fields (R117-02/03/05)
+## Extent before formatting (R117-01/04)
+
+The structural and refusal paths enter the same iterative operand walk.
+Only a structural entry must establish grouping on the first operand.
+After a rejection, each operand contributes its sign, triples and
+fraction, whether or not a formatter could read that number. The same
+endpoint applies after the optional abbreviation dot. For example:
+
+| Input | Rejected bytes (offset:length); following field |
+| --- | --- |
+| `Тариф 2 руб.×1 250+2 500 рублей за месяц.` | `11:22`; no edit inside either amount |
+| `Цена 2 руб×2+3+100 000; 4` | `9:21`; four is read |
+| `Цена 2 руб1,2-2 500,50 кг; 4` | `9:20`; the external unit is not a second amount |
+| `1e+2рубx; 3 руб.` | `0:11`; the last amount is read in Russian |
+
+When the indexed numeric core includes an exponent, a malformed suffix
+belongs to the mantissa as well. The longer technical lookahead is not a
+license to extend a refusal beyond a clause separator. The currency-depth
+benchmark checks both texts and one exact interval, through 8,192 operands
+in RU and SegmentCandidates, with the existing 3.25x limit.
+
+## Ownership of adjacent fields (R117-02/03/05)
 
 A technical identifier is a single field, including during pronunciation.
 The former tests for `v1.2 ₽2руб.́` and `192.168.1.1 ₽2руб.7кг` expected
@@ -64,6 +85,27 @@ the rejected amount starts at the first digit (`8:20`). In `v1.2$2руб.7кг`
 the dollar is a prefix of the adjacent amount (`4:14`), not part of the
 version. Likewise `Итого:−2 $2 500 руб.7кг` has two independent refusals
 (`11:4`, `16:19`), not a colon refusal ending within the second amount.
+An attached `−2$2 500 руб.7кг` remains one rejection. In `1e+ $2руб.7кг`
+the plus still belongs to the exponent (`0:3`); in `1e + $2руб.7кг` the
+separate unary sign belongs to the amount. An identifier ending partway
+through a prefixed amount is not proof of ownership of the entire sum.
+
+The suffix scanner reports raw anchors separately from confirmed refusals.
+The same currency owner check is used in RU and mixed admission. A technical
+anchor can shield a token without issuing another numeric warning. A
+confirmed refusal survives removal of speculative overlaps with signed
+colon fields. Intersecting connected fields are reconciled before edits;
+touching spans keep their separate owners. Mixed formatters cannot accept
+the first or last group alone. Grouping returns the admitted start, including
+a connecting prefix when it established the boundary; it never consults a
+second prefix policy to reclaim a postfix belonging to the previous field.
+
+These are source-extent rules, not a new spelling or reading policy for
+arbitrary technical identifiers, mixed currencies or English units.
+In particular, the English formatter can leave a Russian abbreviation
+dot or percent outside its warning, just as on the isolated field.
+
+## Punctuation and supported readings
 
 A single abbreviation dot before ordinary following text keeps the old
 reading (`1 руб. сегодня` → `один рубль сегодня`). A dot after a full
