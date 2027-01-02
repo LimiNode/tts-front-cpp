@@ -91,6 +91,19 @@ bool technical_neighbors(const TextFrontendOptions& options, int mode) {
         {"RTX 4090", "эр ти икс сорок девяносто", "R-T-X forty ninety"},
     };
     bool ok = check(options, {"1e+2", "1e+2"}, false, {"1e+2"});
+    for (const std::string exponent : {"1e+", "1E-", "1e−"}) {
+        ok = check(options, {exponent, exponent}, false, {exponent}) && ok;
+        const auto fields = exponent + " $2руб.7кг; ";
+        ok = check(options, {fields + "3", fields + "три"}, mode != 0, {"$2руб.7кг", exponent}) &&
+             ok;
+    }
+    ok = check(options,
+               {"1e + $2руб.7кг; 3", "1e + $2руб.7кг; три"},
+               mode != 0,
+               {"+ $2руб.7кг", "1e"}) &&
+         ok;
+    ok =
+        check(options, {"1e+$2руб.7кг; 3", "1e+$2руб.7кг; три"}, mode == 1, {"1e+$2руб.7кг"}) && ok;
     // A generic identifier may straddle the symbol and first digit.
     // Only the confirmed right field extends beyond its end.
     ok = check(options, {"CUDA12", "CUDA12"}, false, {"12"}) && ok;
