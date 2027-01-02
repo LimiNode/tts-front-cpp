@@ -125,6 +125,14 @@ bool adjacent_refusals(const TextFrontendOptions& options, int mode) {
             }
         }
         const auto attached = lhs + "$2 500 000 руб.7кг";
+        const auto postfix = "Итого:" + lhs + "% $2 500 руб.7кг; ";
+        ok = check(options, {postfix + "3", postfix + "три"}, false, {lhs, "$2 500 руб.7кг"}) && ok;
+        const auto compound = lhs + "% $/4";
+        ok = check(options,
+                   {"Итого:" + compound + "; 3", "Итого:" + compound + "; три"},
+                   false,
+                   {compound}) &&
+             ok;
         const auto input = "Итого:" + attached + "; 3";
         const auto expected = "Итого:" + attached + "; три";
         ok = check(options, {input, expected}, false, {attached}) && ok;

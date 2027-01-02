@@ -60,6 +60,22 @@ bool is_spaced_connector(const std::uint32_t value, const CandidateSurfaceKind k
            is_continuation_connector(value, kind);
 }
 
+// Re-entry from a previous connector cannot turn a separate currency
+// prefix into an attached infix. A postfix such as " $/4" has no amount.
+bool separate_currency_field(const Utf8Document& document,
+                             std::size_t connector,
+                             CandidateSurfaceKind kind) {
+    const auto& points = document.points;
+    if (kind != CandidateSurfaceKind::SignedColon || !connector ||
+        !text::is_currency_symbol(points[connector].value) ||
+        !text::is_group_space(points[connector - 1].value))
+        return false;
+    auto amount = connector + 1;
+    while (amount < points.size() && text::is_group_space(points[amount].value))
+        ++amount;
+    return is_numeric_surface_start(document, amount);
+}
+
 bool has_dollar_prefix(const Utf8Document& document, std::size_t begin) {
     const auto& points = document.points;
     while (begin > 0 && text::is_horizontal_space(points[begin - 1].value))
@@ -1142,7 +1158,8 @@ std::size_t scan_candidate_continuation_impl(const Utf8Document& document,
         }
         if (end == continuation_begin) {
             if (kind != CandidateSurfaceKind::Numeric && end < points.size() &&
-                is_continuation_connector(points[end].value, kind))
+                is_continuation_connector(points[end].value, kind) &&
+                !separate_currency_field(document, end, kind))
                 continue;
             end = connector_point;
             break;
@@ -1511,23 +1528,15 @@ std::size_t scan_spaced_numeric_continuation_impl(const Utf8Document& document,
 
     auto numeric_begin = connector + 1;
     const auto numeric_start = numeric_begin;
-    const bool currency_prefix = kind == CandidateSurfaceKind::SignedColon && connector != begin &&
-                                 text::is_currency_symbol(value);
-    // Match the currency operand walker's whitespace grammar before
-    // falling back to an attached connector at the same symbol.
-    const auto space = currency_prefix ? text::is_group_space : text::is_horizontal_space;
-    while (numeric_begin < points.size() && space(points[numeric_begin].value))
+    if (separate_currency_field(document, connector, kind))
+        return begin;
+    while (numeric_begin < points.size() && text::is_horizontal_space(points[numeric_begin].value))
         ++numeric_begin;
     if (kind == CandidateSurfaceKind::Date && numeric_begin != numeric_start && value != '%')
         return begin;
     if (connector == connector_start && numeric_begin == numeric_start)
         return begin;
     if (numeric_begin >= points.size())
-        return begin;
-    // A symbol introducing a separate amount belongs to that field.
-    // An attached connector or a postfix such as " $/4" stays with
-    // the left expression. Decide before publishing the colon owner.
-    if (currency_prefix && is_numeric_surface_start(document, numeric_begin))
         return begin;
     // A combining mark immediately after a connector is part of the same
     // unsupported compound. If a numeric token follows it, consume that token
