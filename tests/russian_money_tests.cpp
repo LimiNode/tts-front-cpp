@@ -393,6 +393,21 @@ int main() {
                     check(options, {"Цена $2 500; 3", "Цена $две тысячи пятьсот; три"}) && passed;
                 passed = check(options, {"Цена $2; 3", "Цена two dollars; три"}) && passed;
                 passed =
+                    check(options,
+                          {"Цена $12 000 мин; 3 kg", "Цена $двенадцать тысяч мин; three kilograms"},
+                          true) &&
+                    passed;
+                passed = check(options,
+                               {"Цена $12 мин; 3 kg", "Цена twelve dollars мин; three kilograms"},
+                               true) &&
+                         passed;
+                passed = check(options,
+                               {"Итого:−2 $2 500 мин; 3 kg",
+                                "Итого:−2 $две тысячи пятьсот мин; three kilograms"},
+                               true,
+                               {"−2"}) &&
+                         passed;
+                passed =
                     check(options, {"В 1,000.00₽", "В 1,000.00₽"}, false, {"000.00₽"}) && passed;
                 passed = check(options, {"В 10:00₽.", "В 10:00₽."}, false, {"00₽"}) && passed;
                 passed = check(options,

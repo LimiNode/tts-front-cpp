@@ -93,6 +93,7 @@ void collect_local_number_candidates(const MappedText& input,
     };
     std::size_t technical_cursor = 0;
     std::size_t typed_cursor = 0;
+    std::size_t group_cursor = 0;
     AdmissionCursor cursor(document);
     for (std::size_t point = 0; point < document.points.size(); ++point) {
         if (!is_numeric_surface_start(document, point))
@@ -109,8 +110,13 @@ void collect_local_number_candidates(const MappedText& input,
         const auto core_end = document.span_from_codepoints(0, candidate.numeric.end).byte_end;
         // The signed core is one source edit; its first digit is not a second candidate.
         point = candidate.numeric.end - 1;
+        // A typed match at either edge owns the whole magnitude. Check
+        // that field before proposing local agreement for the last triple.
+        const auto field = overlaps(candidates.groups, begin, core_end, group_cursor)
+                               ? candidates.groups[group_cursor]
+                               : SourceRange{begin, core_end - begin};
         if (overlaps(technical_index.ranges, begin, core_end, technical_cursor) ||
-            typed_ranges.overlaps(begin, core_end, typed_cursor) ||
+            typed_ranges.overlaps(field.offset, field.offset + field.length, typed_cursor) ||
             overlaps_preserved_range(input, begin, core_end) ||
             candidates.rejected.overlaps({begin, core_end - begin}))
             continue;
