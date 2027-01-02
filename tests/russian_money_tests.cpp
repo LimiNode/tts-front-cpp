@@ -157,14 +157,26 @@ bool adjacent_refusals(const TextFrontendOptions& options, int mode) {
             ok = check(options, {fields + "; 3", fields + "; три"}, false, {"−2", right}) && ok;
         }
     }
-    ok =
-        check(options, {"1e+2рубx; 3 руб.", "1e+2рубx; три рубля."}, mode != 0, {"1e+2рубx"}) && ok;
-    ok = check(options,
-               {"1e+2рублейка; 3; 4; 5", "1e+2рублейка; три; четыре; пять"},
-               mode == 1,
-               {"1e+2рублейка"}) &&
-         ok;
     return ok;
+}
+
+bool exponent_fields(const TextFrontendOptions& options, int mode) {
+    bool ok = check(options,
+                    {"1e+2рублейка; 3; 4; 5", "1e+2рублейка; три; четыре; пять"},
+                    mode == 1,
+                    {"1e+2рублейка"});
+    for (const std::string number : {"1e+2", "1,5e+2", "2.5e-2"}) {
+        for (const std::string suffix : {"рубx", " рубx", "рублейка", "руб.7кг"}) {
+            const auto field = number + suffix;
+            const bool mixed = mode == 1 || (mode == 2 && suffix.back() == 'x');
+            for (const std::string separator : {"; ", "! ", "? "}) {
+                const auto prefix = field + separator;
+                ok = check(options, {prefix + "3 руб.", prefix + "три рубля."}, mixed, {field}) &&
+                     ok;
+            }
+        }
+    }
+    return check(options, {"1e 1рубx; 3", "1e 1рубx; три"}, mode != 0, {"1рубx", "1e"}) && ok;
 }
 
 constexpr Reading amounts[] = {
@@ -213,6 +225,7 @@ int main() {
                 options.mixed_language_policy = MixedLanguagePolicy::SegmentCandidates;
             passed = connected_amounts(options, mode != 0) && passed;
             passed = adjacent_refusals(options, mode) && passed;
+            passed = exponent_fields(options, mode) && passed;
             passed = technical_neighbors(options, mode) && passed;
             for (const auto& test : amounts)
                 passed = check(options, test) && passed;
