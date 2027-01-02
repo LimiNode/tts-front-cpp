@@ -54,8 +54,10 @@ identifier and contradict its isolated reading. The rejected right amount
 alone is numeric here, as it is after `HTTP/2` and `RTX 4090`. The latter
 two keep their normal whole-token pronunciation in the selected language.
 An exponent such as `1e+2` is different: its own unsupported-number
-diagnostic remains valid. As in isolation, no technical substring of it
-needs a second warning.
+diagnostic remains valid. The former `1e+2 ₽ 2рубx` test suppressed it
+when a space followed the symbol. A change of spacing between fields
+cannot turn the exponent into a technical token. Report the typed right
+refusal first and the same `0:4` exponent refusal as in isolation.
 
 In `v1.2 ₽2 500,45руб.7кг` the legacy ruble symbol ends the left proposal;
 the rejected amount starts at the first digit (`8:20`). In `v1.2$2руб.7кг`

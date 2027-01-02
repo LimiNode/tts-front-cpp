@@ -312,7 +312,6 @@ int main() {
                 constexpr std::string_view malformed = "2рубx";
                 const auto display_gap = cleanup ? std::string(" ") : gap;
                 const Reading owners[] = {
-                    {"1e+2 ₽", "1e+2 ₽"},
                     {"RTX 4090 ₽",
                      mode == 0   ? "эр ти икс сорок девяносто ₽"
                      : mode == 2 ? "R-T-X forty ninety ₽"
@@ -323,6 +322,12 @@ int main() {
                                  : "C++ $"},
                 };
                 const auto tail = std::string(malformed) + "; три";
+                const auto exponent = "1e+2 ₽" + gap + std::string(malformed) + "; 3";
+                passed = check(options,
+                               {exponent, "1e+2 ₽" + display_gap + tail},
+                               mode != 0,
+                               {malformed, "1e+2"}) &&
+                         passed;
                 for (const auto& owner : owners) {
                     const auto input =
                         std::string(owner.input) + gap + std::string(malformed) + "; 3";
@@ -342,6 +347,11 @@ int main() {
             }
             passed = check(options,
                            {"1e+2 ₽2руб.7кг; 3", "1e+2 ₽2руб.7кг; три"},
+                           mode == 1,
+                           {"2руб.7кг", "1e+2"}) &&
+                     passed;
+            passed = check(options,
+                           {"1e+2 ₽ 2руб.7кг; 3", "1e+2 ₽ 2руб.7кг; три"},
                            mode == 1,
                            {"2руб.7кг", "1e+2"}) &&
                      passed;
