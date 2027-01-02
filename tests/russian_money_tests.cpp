@@ -102,12 +102,23 @@ bool adjacent_refusals(const TextFrontendOptions& options, int mode) {
     for (const std::string sign : {"+", "-", "−"}) {
         const auto lhs = sign + "2";
         for (const std::string symbol : {"$", "€"}) {
-            const auto rhs = symbol + "2 500 руб.7кг";
-            const auto fields = "Итого:" + lhs + " " + rhs;
-            const auto input = fields + "; 3";
-            const auto expected = fields + "; три";
-            ok = check(options, {input, expected}, false, {lhs, rhs}) && ok;
+            for (const std::string gap : {"", " "}) {
+                const auto rhs = symbol + gap + "2 500 руб.7кг";
+                const auto fields = "Итого:" + lhs + " " + rhs;
+                const auto input = fields + "; 3";
+                const auto expected = fields + "; три";
+                ok = check(options, {input, expected}, false, {lhs, rhs}) && ok;
+            }
         }
+        const auto attached = lhs + "$2 500 000 руб.7кг";
+        const auto input = "Итого:" + attached + "; 3";
+        const auto expected = "Итого:" + attached + "; три";
+        ok = check(options, {input, expected}, false, {attached}) && ok;
+        ok = check(options,
+                   {"Итого:" + lhs + " $/4; 3", "Итого:" + lhs + " $/4; три"},
+                   false,
+                   {lhs + " $/4"}) &&
+             ok;
     }
     ok = check(options,
                {"v1.2 ₽2 500,45руб.7кг; 3", "v1.2 ₽2 500,45руб.7кг; три"},
