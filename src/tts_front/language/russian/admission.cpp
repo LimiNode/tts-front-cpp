@@ -564,6 +564,17 @@ static std::vector<SourceRange> unsupported_currency_cores(const Utf8Document& d
             if (end == word_finish && text::is_digit(document.points[end - 1].value))
                 end = scan_rejected_group_tail(document, end);
         }
+        if (complete && word && malformed) {
+            // The lexical run cannot own punctuation in a nested quantity
+            // (e.g. the percent or abbreviation dot after a number).
+            // Ask the existing typed recognizers for its actual endpoint.
+            const auto inner = codepoint_index_at_or_after(document, word->raw_end);
+            if (is_numeric_surface_start(document, inner)) {
+                const auto nested = classify_genitive_surface(document, inner, false);
+                if (nested.end)
+                    end = std::max(end, codepoint_index_at_or_after(document, nested.end));
+            }
+        }
         if (grouped_word && !first_group_fits && !complete)
             begin = numeric.digits_end - 3;
         if (!end)
