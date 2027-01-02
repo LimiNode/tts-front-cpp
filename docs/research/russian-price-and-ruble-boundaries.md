@@ -45,6 +45,24 @@ An attached `×` or `÷` takes the entire following numeric operand
 without extending over an independent clause. Operator signs in unrelated
 arithmetic do not change under this currency policy.
 
+### Ownership of adjacent fields (R117-02/03/05)
+
+A technical identifier is a single field, including during pronunciation.
+The former tests for `v1.2 ₽2руб.́` and `192.168.1.1 ₽2руб.7кг` expected
+additional warnings on `2 ₽`, `1` or `1.1 ₽`. These spans split a known
+identifier and contradict its isolated reading. The rejected right amount
+alone is numeric here, as it is after `HTTP/2` and `RTX 4090`. The latter
+two keep their normal whole-token pronunciation in the selected language.
+An exponent such as `1e+2` is different: its own unsupported-number
+diagnostic remains valid. As in isolation, no technical substring of it
+needs a second warning.
+
+In `v1.2 ₽2 500,45руб.7кг` the legacy ruble symbol ends the left proposal;
+the rejected amount starts at the first digit (`8:20`). In `v1.2$2руб.7кг`
+the dollar is a prefix of the adjacent amount (`4:14`), not part of the
+version. Likewise `Итого:−2 $2 500 руб.7кг` has two independent refusals
+(`11:4`, `16:19`), not a colon refusal ending within the second amount.
+
 A single abbreviation dot before ordinary following text keeps the old
 reading (`1 руб. сегодня` → `один рубль сегодня`). A dot after a full
 currency word belongs to the sentence, and an ellipsis is not an

@@ -71,6 +71,32 @@ bool connected_amounts(const TextFrontendOptions& options, bool automatic) {
            ok;
 }
 
+bool technical_neighbors(const TextFrontendOptions& options, int mode) {
+    struct Token {
+        std::string_view input;
+        std::string_view russian;
+        std::string_view english;
+        bool latin = true;
+    };
+    const Token tokens[] = {
+        {"v1.2", "v1.2", "v1.2"},
+        {"192.168.1.1", "192.168.1.1", "192.168.1.1", false},
+        {"HTTP/2", "аш ти ти пи два", "H-T-T-P two"},
+        {"RTX 4090", "эр ти икс сорок девяносто", "R-T-X forty ninety"},
+    };
+    bool ok = check(options, {"1e+2", "1e+2"}, false, {"1e+2"});
+    for (const auto& token : tokens) {
+        const auto isolated = mode == 0 ? token.russian : token.english;
+        ok = check(options, {token.input, token.input, isolated}) && ok;
+        const auto input = std::string(token.input) + " ₽2руб.7кг; 3";
+        const auto expected = std::string(token.input) + " ₽2руб.7кг; три";
+        const auto spoken = std::string(token.russian) + " ₽2руб.7кг; три";
+        ok =
+            check(options, {input, expected, spoken}, mode == 1 && token.latin, {"2руб.7кг"}) && ok;
+    }
+    return ok;
+}
+
 bool adjacent_refusals(const TextFrontendOptions& options, int mode) {
     bool ok = true;
     for (const std::string sign : {"+", "-", "−"}) {
@@ -150,6 +176,7 @@ int main() {
                 options.mixed_language_policy = MixedLanguagePolicy::SegmentCandidates;
             passed = connected_amounts(options, mode != 0) && passed;
             passed = adjacent_refusals(options, mode) && passed;
+            passed = technical_neighbors(options, mode) && passed;
             for (const auto& test : amounts)
                 passed = check(options, test) && passed;
             for (const std::string_view amount : {"1250 рублейка",
@@ -281,15 +308,7 @@ int main() {
                            mode == 1,
                            {"2руб.7кг", "1e+2"}) &&
                      passed;
-            passed = check(options,
-                           {"v1.2 ₽2руб.́; 3", "v1.2 ₽2руб.́; три"},
-                           mode == 1,
-                           {"2руб.́", "2 ₽", "1"}) &&
-                     passed;
-            passed = check(options,
-                           {"192.168.1.1 ₽2руб.7кг; 3", "192.168.1.1 ₽2руб.7кг; три"},
-                           false,
-                           {"2руб.7кг", "1.1 ₽"}) &&
+            passed = check(options, {"v1.2 ₽2руб.́; 3", "v1.2 ₽2руб.́; три"}, mode == 1, {"2руб.́"}) &&
                      passed;
             passed =
                 check(options, {"1 ₽2руб.7кг; 3", "1 ₽2руб.7кг; три"}, false, {"1 ₽2руб.7кг"}) &&
