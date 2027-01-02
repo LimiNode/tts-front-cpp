@@ -248,7 +248,8 @@ void collect_candidates(const MappedText& input,
         // just its final triple. Otherwise leave it to the rejection path.
         auto begin = match.begin;
         const auto finish = match.end;
-        if (overlaps(groups, begin, finish, group_cursor))
+        const bool grouped = overlaps(groups, begin, finish, group_cursor);
+        if (grouped)
             begin = std::min(begin, groups[group_cursor].offset);
         const bool technical_overlap =
             overlaps(technical_index.ranges, begin, finish, technical_cursor);
@@ -256,6 +257,10 @@ void collect_candidates(const MappedText& input,
             technical_overlap && technical_index.ranges[technical_cursor].offset <= begin;
         if (candidate_inside_technical || overlaps_preserved_range(input, begin, finish) ||
             candidates.rejected.overlaps({begin, finish - begin}))
+            continue;
+        // A prefix-only match cannot speak the head of a magnitude.
+        // Leave the entire field to the structural and decimal owners.
+        if (grouped && finish < groups[group_cursor].offset + groups[group_cursor].length)
             continue;
         // A recognized mixed-language core is not independently formatable
         // when the shared admission scanner sees an attached/spaced tail.

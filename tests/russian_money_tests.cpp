@@ -331,6 +331,16 @@ int main() {
                 check(options, {"1 ₽2руб.7кг; 3", "1 ₽2руб.7кг; три"}, false, {"1 ₽2руб.7кг"}) &&
                 passed;
             if (mode == 2) {
+                // A foreign formatter cannot read just "$2". The complete
+                // integer stays with the same Russian owner as in RU mode.
+                passed = check(options,
+                               {"Итого:−2 $2 500; 3", "Итого:−2 $две тысячи пятьсот; три"},
+                               false,
+                               {"−2"}) &&
+                         passed;
+                passed =
+                    check(options, {"Цена $2 500; 3", "Цена $две тысячи пятьсот; три"}) && passed;
+                passed = check(options, {"Цена $2; 3", "Цена two dollars; три"}) && passed;
                 passed =
                     check(options, {"В 1,000.00₽", "В 1,000.00₽"}, false, {"000.00₽"}) && passed;
                 passed = check(options, {"В 10:00₽.", "В 10:00₽."}, false, {"00₽"}) && passed;

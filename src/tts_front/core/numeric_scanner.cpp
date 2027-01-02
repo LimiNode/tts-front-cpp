@@ -1265,6 +1265,9 @@ bool grouped_number_start(const Utf8Document& document,
         return true;
     const auto& points = document.points;
     const auto previous = points[begin - 1].value;
+    if (text::is_currency_symbol(previous))
+        return begin == segment_begin + 1 ||
+               numeric_left_boundary(document, begin - 1) == NumericLeftBoundary::Independent;
     // A signed grouped operand immediately after a numeric slash belongs to
     // the same unsupported surface (`2 000/−4 001 руб.`). Admit its full
     // extent before mixed-language formatting can see only the final group.
