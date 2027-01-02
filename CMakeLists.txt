@@ -240,6 +240,10 @@ if(TTS_FRONT_BUILD_TESTS)
   target_link_libraries(tts_front_typed_candidate_ownership_tests PRIVATE TtsFront::tts_front)
   add_test(NAME tts_front_typed_candidate_ownership_tests
            COMMAND tts_front_typed_candidate_ownership_tests)
+  add_executable(tts_front_russian_money_tests tests/russian_money_tests.cpp)
+  tts_front_configure_target(tts_front_russian_money_tests)
+  target_link_libraries(tts_front_russian_money_tests PRIVATE TtsFront::tts_front)
+  add_test(NAME tts_front_russian_money_tests COMMAND tts_front_russian_money_tests)
   add_executable(tts_front_russian_admission_parity_tests
                  tests/russian_admission_parity_tests.cpp)
   tts_front_configure_target(tts_front_russian_admission_parity_tests)

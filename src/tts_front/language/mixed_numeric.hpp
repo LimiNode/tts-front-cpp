@@ -14,6 +14,10 @@ struct MixedQuantityPattern {
     std::string_view separators;
     std::string_view prefixes;
     const std::regex& units;
+    // Language-owned suffixes may require codepoint boundaries rather
+    // than byte regex delimiters. A result of zero means a recognized but
+    // inadmissible suffix; nullopt leaves the existing unit grammar in charge.
+    std::optional<std::size_t> (*unit_end)(std::string_view, std::size_t, MixedSearch) = nullptr;
 };
 
 std::vector<MixedCandidateMatch>

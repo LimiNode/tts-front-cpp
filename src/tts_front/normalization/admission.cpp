@@ -22,8 +22,13 @@ auto first_edit(const std::vector<SourceEdit>& edits, std::size_t begin) {
 }
 } // namespace
 
-TypedCandidates::TypedCandidates(Utf8Document input, SourceRangeIndex prior)
-    : document(std::move(input)), signed_colon_ranges(std::move(prior)) {}
+TypedCandidates::TypedCandidates(Utf8Document input,
+                                 SourceRangeIndex prior,
+                                 const std::vector<SourceRange>& technical)
+    : document(std::move(input)), prior_owners(prior), signed_colon_ranges(std::move(prior)) {
+    for (const auto& range : technical)
+        prior_owners.insert(range);
+}
 
 void TypedCandidates::build_groups(const std::vector<SourceRange>& technical_barriers,
                                    SurfaceClassifier classify) {
@@ -46,19 +51,41 @@ void TypedCandidates::build_groups(const std::vector<SourceRange>& technical_bar
         if (malformed_groups.overlaps(core))
             rejected.insert(core);
     typed_cores.extend_overlaps(groups);
-    // An objection already displaced by an earlier owner cannot absorb
-    // a separate rejection through a newly discovered grouping extent.
+    // Drop speculative lookahead into an earlier field, but never let it
+    // erase a confirmed refusal to its right. These retain their original
+    // bounds independently of any merged proposals in rejected.
     rejected.discard_overlaps(signed_colon_ranges);
+    for (const auto& range : complete_refusals)
+        rejected.insert(range);
 }
 
-void TypedCandidates::reject_mixed(SourceRange range, MixedRejection reason) {
-    mixed_reasons.emplace(range.offset, reason);
+void TypedCandidates::reject_complete(SourceRange range) {
     rejected.insert(range);
+    complete_refusals.insert(range);
+}
+
+void TypedCandidates::reject_mixed(SourceRange range,
+                                   MixedRejection reason,
+                                   bool complete_refusal) {
+    mixed_reasons.emplace(range.offset, reason);
+    if (complete_refusal)
+        reject_complete(range);
+    else
+        rejected.insert(range);
 }
 
 void TypedCandidates::reject_marked(SourceRange range) {
-    if (rejected.overlaps(range) || signed_colon_ranges.overlaps(range))
+    if (signed_colon_ranges.overlaps(range))
         return;
+    if (rejected.overlaps(range)) {
+        // A complete typed refusal can be the suffix of a single marked
+        // compound. Preserve the earlier anchor without extending the
+        // confirmed endpoint or absorbing a second, independent field.
+        const auto suffix = complete_refusals.first_overlap(range);
+        if (!suffix || suffix->offset <= range.offset ||
+            suffix->offset + suffix->length != range.offset + range.length)
+            return;
+    }
     marked.insert(range);
     rejected.insert(range);
 }
@@ -89,13 +116,34 @@ void TypedCandidates::apply(MappedText& text,
     for (const auto& range : decimals.connected_groups())
         rejected.insert(range);
     rejected.extend_overlaps(groups);
+    // Partial overlaps join whole fields, never subtract a byte prefix
+    // from a magnitude. The separated-field decision has already been
+    // made by the scanner. Reconcile before accepting even one edit.
+    for (const auto& owner : signed_colon_ranges)
+        if (complete_refusals.overlaps(owner))
+            rejected.insert(owner);
+    auto colon = signed_colon_ranges.begin();
     std::vector<SourceEdit> edits;
     std::vector<SourceRange> marked_sources;
     std::vector<std::pair<SourceRange, const char*>> local;
     for (const auto& range : rejected) {
         const auto end = range.offset + range.length;
-        if (overlaps_preserved_range(text, range.offset, end))
+        if (overlaps_preserved_range(text, range.offset, end)) {
+            if (!complete_refusals.overlaps(range))
+                continue;
+            while (colon != signed_colon_ranges.end() && colon->offset < range.offset)
+                ++colon;
+            while (colon != signed_colon_ranges.end() && colon->offset < end) {
+                if (colon->offset != range.offset || colon->length != range.length)
+                    warnings.replace_warning(
+                        WarningCode::UnresolvedNumber,
+                        text.source_range(colon->offset, colon->offset + colon->length),
+                        unsupported_numeric_message,
+                        text.source_range(range.offset, end));
+                ++colon;
+            }
             continue;
+        }
         const auto mixed = mixed_reasons.lower_bound(range.offset);
         if (mixed != mixed_reasons.end() && mixed->first < end) {
             // A boundary or parse failure only describes the original
@@ -109,6 +157,11 @@ void TypedCandidates::apply(MappedText& text,
                                      : "Unsupported mixed-language numeric candidate";
             warnings.add(
                 WarningCode::UnresolvedNumber, message, text.source_range(range.offset, end));
+            if (complete_refusals.overlaps(range))
+                edits.push_back(
+                    {range.offset,
+                     end,
+                     protected_spans.add(text.text, text.text.substr(range.offset, range.length))});
             continue;
         }
         const auto reason = local_reasons.find(range.offset);

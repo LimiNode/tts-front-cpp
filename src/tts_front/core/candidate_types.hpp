@@ -94,8 +94,16 @@ struct NumericSurfaceRange {
 };
 
 struct NumericSurfaceIndex {
-    std::vector<NumericSurfaceRange> ranges;
+    // The exponent's own digits end at core_end. A technical lookahead
+    // ending at end is not evidence that a later amount is part of it.
+    struct Entry {
+        std::size_t surface_begin;
+        std::size_t core_end;
+        std::size_t end;
+    };
+    std::vector<Entry> ranges;
 
+    const Entry* containing(std::size_t point) const;
     bool contains(std::size_t point) const;
     bool overlaps(std::size_t begin, std::size_t end) const;
 };

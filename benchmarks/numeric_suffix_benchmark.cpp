@@ -48,7 +48,8 @@ sample(std::size_t count, std::string_view kind, std::string_view mode, bool pro
     const bool calendar = kind == "calendar";
     const bool field_workload = is_field_workload(kind);
     const bool triples = kind == "untyped-triples";
-    const bool chain = triples || kind == "operand-depth" || kind == "shared-tails";
+    const bool currency = kind == "currency-depth";
+    const bool chain = triples || currency || kind == "operand-depth" || kind == "shared-tails";
     const bool adjacent_fields = kind == "adjacent-fields";
     const bool replacement = kind == "replacement";
     const bool version = kind == "version";
@@ -107,9 +108,12 @@ sample(std::size_t count, std::string_view kind, std::string_view mode, bool pro
     if (chain) {
         // One growing expression, not a row of fixed-size sentences. In
         // shared-tails every wide decimal can reach the same last group.
-        input += triples ? "-7,1 1" : "1234,56+2";
+        input += triples ? "-7,1 1" : currency ? "2 руб.×1 250" : "1234,56+2";
         for (std::size_t i = 0; i != count; ++i)
-            input += triples ? " 200" : kind == "shared-tails" ? "+1234,56+100 000" : "+100 000";
+            input += triples                  ? " 200"
+                     : currency               ? "+2*-3+100 000"
+                     : kind == "shared-tails" ? "+1234,56+100 000"
+                                              : "+100 000";
         expected = input + (mode == "en" ? "; four" : "; четыре");
         input += "; 4";
     } else if (version || governed || kind == "magnitude") {
@@ -178,14 +182,22 @@ sample(std::size_t count, std::string_view kind, std::string_view mode, bool pro
         }
         const auto result = frontend.process(input, options);
         if (chain) {
+            const bool mixed = currency && mode == "segment";
             if (result.original_text != input || result.normalized_text != expected ||
-                result.pronunciation_text != expected || result.warnings.size() != 1)
+                result.pronunciation_text != expected ||
+                result.warnings.size() != (mixed ? 2u : 1u))
                 return false;
-            const auto& warning = result.warnings.front();
+            if (mixed &&
+                (result.warnings.front().code != tts_front::WarningCode::AmbiguousNormalization ||
+                 result.warnings.front().offset != 0 ||
+                 result.warnings.front().length != input.size()))
+                return false;
+            const auto& warning = result.warnings.back();
             return warning.code == tts_front::WarningCode::UnresolvedNumber &&
                    warning.offset == prefix.size() &&
                    warning.length == input.find(';') - prefix.size() &&
-                   warning.message == (mode == "en" || triples
+                   warning.message == (mixed ? "Unsupported mixed-language numeric candidate"
+                                       : mode == "en" || triples || currency
                                            ? "Unsupported numeric-like candidate preserved verbatim"
                                            : "Unable to parse Russian decimal");
         }
@@ -308,6 +320,7 @@ int main(int argc, char** argv) {
         {"chain-group", decimals, {"ru"}},
         {"terminal-group", decimals, {"ru"}},
         {"operand-depth", depths, pipeline},
+        {"currency-depth", depths, {"ru", "segment"}},
         {"shared-tails", depths, {"ru"}},
         {"untyped-triples", depths, {"ru"}},
         {"lexical-pair", decimals, {"ru"}},

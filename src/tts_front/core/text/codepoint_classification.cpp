@@ -60,6 +60,10 @@ bool is_numeric_connector(std::uint32_t cp) {
            (cp < 0x80 && std::ispunct(static_cast<unsigned char>(cp)) != 0);
 }
 
+bool is_multiplicative_operator(std::uint32_t cp) {
+    return cp == 0x00d7 || cp == 0x00f7;
+}
+
 bool is_supported_numeric_separator(std::uint32_t cp) {
     return is_field_separator(cp) || cp == '%';
 }

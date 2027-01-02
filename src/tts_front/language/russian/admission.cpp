@@ -1,5 +1,6 @@
 #include "tts_front/core/numeric_scanner.hpp"
 #include "tts_front/core/text/codepoint_classification.hpp"
+#include "tts_front/core/utf8.hpp"
 #include "tts_front/core/utf8_document.hpp"
 #include "tts_front/language/russian.hpp"
 
@@ -32,15 +33,20 @@ void classify_surface(std::string_view unit,
                       const std::size_t unit_begin,
                       bool& known_stem,
                       bool& valid_surface) {
+    if (const auto ruble = scan_ruble_suffix(unit, 0)) {
+        known_stem = ruble->core_end != 0 || ruble->malformed_end != 0;
+        valid_surface = ruble->core_end == unit.size();
+        return;
+    }
     const auto starts_with = [unit](std::string_view prefix) {
         return unit.size() >= prefix.size() && unit.compare(0, prefix.size(), prefix) == 0;
     };
-    static constexpr std::array<std::string_view, 30> surfaces = {
-        "руб",       "руб.",       "рубль",      "рубля",       "рублей",     "кг",
-        "kg",        "килограмм",  "килограмма", "килограммов", "км",         "километр",
-        "километра", "километров", "см",         "сантиметр",   "сантиметра", "сантиметров",
-        "мм",        "миллиметр",  "миллиметра", "миллиметров", "ГБ",         "МБ",
-        "м",         "метр",       "метра",      "метров",      "GB",         "MB"};
+    static constexpr std::array<std::string_view, 25> surfaces = {
+        "кг",         "kg",          "килограмм",   "килограмма", "килограммов",
+        "км",         "километр",    "километра",   "километров", "см",
+        "сантиметр",  "сантиметра",  "сантиметров", "мм",         "миллиметр",
+        "миллиметра", "миллиметров", "ГБ",          "МБ",         "м",
+        "метр",       "метра",       "метров",      "GB",         "MB"};
     const auto has_combining_suffix = [unit, &document, unit_begin](const std::size_t byte_offset) {
         if (unit_begin >= document.points.size())
             return false;
@@ -269,6 +275,61 @@ const AdmissionRules& admission_rules() {
     return rules;
 }
 
+std::optional<RubleSuffix> scan_ruble_suffix(std::string_view input, std::size_t begin) {
+    std::string_view word;
+    for (const std::string_view form : {"рублей", "рубля", "рубль", "руб"}) {
+        if (input.compare(begin, form.size(), form) == 0) {
+            word = form;
+            break;
+        }
+    }
+    if (word.empty())
+        return std::nullopt;
+    const auto word_end = begin + word.size();
+    const auto next = codepoint_at(input, word_end);
+    auto raw_end = word_end;
+    while (raw_end < input.size() && raw_end - word_end < 3 && input[raw_end] == '.')
+        ++raw_end;
+
+    RubleSuffix result{raw_end, raw_end, word_end, 0};
+    auto tail = word_end;
+    // These are numeric operators even though the historical script
+    // classifier includes them in its Latin block. The numeric scanner
+    // owns their operands, not the lexical suffix's refusal extent.
+    if (text::is_multiplicative_operator(next.value))
+        return RubleSuffix{raw_end, 0, 0, 0};
+    if (text::is_lexical_numeric_boundary(next.value)) {
+        auto base = next;
+        while (text::is_combining_mark(base.value))
+            base = codepoint_at(input, base.offset + base.length);
+        // The short spelling is also an ordinary stem: рубеж, рубка.
+        if (word == "руб" && text::is_cyrillic(base.value))
+            return RubleSuffix{raw_end, 0, 0, 0};
+        result.core_end = 0;
+        // The existing marked-suffix pass owns a mark attached directly
+        // to the unit, but not a mark after a dot or within a longer token.
+        result.combining_suffix =
+            text::is_combining_mark(next.value) && !text::is_lexical_numeric_boundary(base.value);
+    } else if (raw_end > word_end) {
+        tail = raw_end;
+        while (tail < input.size() && input[tail] == '.')
+            ++tail;
+        const auto after = codepoint_at(input, tail);
+        if (text::is_lexical_numeric_boundary(after.value))
+            result.core_end = 0;
+        else if (word == "руб" && tail == word_end + 1 &&
+                 (text::is_context_space(after.value) || text::is_ascii_punctuation(after.value)))
+            result.edit_end = tail;
+    }
+    if (!result.core_end) {
+        for (auto point = codepoint_at(input, tail); text::is_lexical_numeric_boundary(point.value);
+             point = codepoint_at(input, tail))
+            tail += point.length;
+        result.malformed_end = tail;
+    }
+    return result;
+}
+
 namespace {
 
 std::size_t skip_admission_space(const Utf8Document& document, std::size_t point) {
@@ -318,29 +379,10 @@ std::size_t measurement_end(const Utf8Document& document, const std::size_t suff
     return 0;
 }
 
-std::size_t ruble_word_end(const Utf8Document& document,
-                           const std::size_t suffix,
-                           const bool require_boundary) {
-    for (const std::string_view word : {"рублей", "рубля", "рубль", "руб"}) {
-        const auto end = literal_end(document, suffix, word);
-        if (end == 0)
-            continue;
-        auto dotted_end = end;
-        while (dotted_end < document.points.size() && dotted_end - end < 3 &&
-               document.points[dotted_end].value == '.')
-            ++dotted_end;
-        if (!require_boundary || legacy_word_boundary(document, dotted_end))
-            return dotted_end;
-        // If the longest dot suffix failed the lookahead, the last dot
-        // itself satisfies it when left outside the match.
-        if (dotted_end > end)
-            return dotted_end - 1;
-    }
-    return 0;
-}
-
-std::size_t currency_end(const Utf8Document& document, const std::size_t suffix) {
-    return ruble_word_end(document, suffix, true);
+std::optional<RubleSuffix> ruble_at(const Utf8Document& document, const std::size_t start) {
+    if (start >= document.points.size())
+        return std::nullopt;
+    return scan_ruble_suffix(document.bytes, document.points[start].offset);
 }
 
 enum class TypedSuffix { Measurement, MeasurementWithDottedContextSpace, Currency };
@@ -364,8 +406,10 @@ typed_end(const Utf8Document& document, const NumericSurface& numeric, const Typ
     } else {
         suffix = skip_admission_space(document, suffix);
     }
-    return kind == TypedSuffix::Currency ? currency_end(document, suffix)
-                                         : measurement_end(document, suffix);
+    if (kind != TypedSuffix::Currency)
+        return measurement_end(document, suffix);
+    const auto word = ruble_at(document, suffix);
+    return word && word->core_end ? codepoint_index_at_or_after(document, word->core_end) : 0;
 }
 
 std::vector<SourceRange> scan_typed_matches(const Utf8Document& document, const TypedSuffix kind) {
@@ -392,14 +436,15 @@ std::vector<SourceRange> scan_typed_matches(const Utf8Document& document, const 
 
 struct GroupedCurrencyTail {
     std::size_t group_end = 0;
-    std::size_t word_end = 0;
+    std::optional<RubleSuffix> word;
     std::size_t symbol_end = 0;
 
     void advance(const Utf8Document& document, const std::size_t digits_end) {
         if (digits_end < group_end)
             return;
         group_end = digits_end;
-        word_end = symbol_end = 0;
+        word.reset();
+        symbol_end = 0;
         const auto& points = document.points;
         while (group_end + 3 < points.size() &&
                (points[group_end].value == ' ' || points[group_end].value == '\t') &&
@@ -413,10 +458,45 @@ struct GroupedCurrencyTail {
             return;
         const auto fraction = scan_numeric_prefix(document, group_end + 1);
         const auto suffix = skip_admission_space(document, fraction.digits_end);
-        word_end = ruble_word_end(document, suffix, false);
+        word = ruble_at(document, suffix);
         symbol_end = literal_end(document, suffix, "₽");
     }
 };
+
+// Return a byte start only for an independent refusal. A raw suffix on
+// digits already inside an identifier is still a grammar match, not its
+// own field. An explicit prefix can introduce a distinct right amount.
+std::optional<std::size_t> currency_refusal_start(const Utf8Document& document,
+                                                  SourceSpan core,
+                                                  const SourceRangeIndex& owners,
+                                                  const std::vector<SourceRange>& previous) {
+    const auto prefix =
+        scan_currency_prefix_begin(document, core.codepoint_begin, CurrencyPrefixSpace::Group);
+    if (prefix < core.codepoint_begin) {
+        const auto symbol = document.points[prefix].offset;
+        auto head = symbol;
+        // A symbol can also be the postfix of the previous field. Check
+        // that owner before attaching it to a new amount.
+        if (!previous.empty()) {
+            const auto& left = previous.back();
+            const auto end = left.offset + left.length;
+            if (left.offset < symbol && symbol < end && end <= core.byte_begin)
+                head = left.offset;
+        }
+        const auto owner = owners.first_overlap({head, core.byte_begin - head});
+        if (!owner)
+            return symbol;
+        // A tentative identifier ending inside the amount cannot keep
+        // just its prefix and the first digits.
+        const auto end = owner->offset + owner->length;
+        if (core.byte_begin < end && end < core.byte_end)
+            return symbol;
+    }
+    const auto prior = owners.first_overlap({core.byte_begin, 1});
+    if (prior && prior->offset < core.byte_begin)
+        return std::nullopt;
+    return core.byte_begin;
+}
 
 } // namespace
 
@@ -440,7 +520,11 @@ std::vector<SourceRange> scan_admission_currencies(const Utf8Document& document)
     return scan_typed_matches(document, TypedSuffix::Currency);
 }
 
-std::vector<SourceRange> scan_unsupported_currency_cores(const Utf8Document& document) {
+static std::vector<SourceRange>
+unsupported_currency_cores(const Utf8Document& document,
+                           const SourceRangeIndex& owners,
+                           SourceRangeIndex* complete_refusals,
+                           std::optional<NumericSurfaceIndex>& scientific) {
     std::vector<SourceRange> ranges;
     if (!document.valid)
         return ranges;
@@ -455,47 +539,124 @@ std::vector<SourceRange> scan_unsupported_currency_cores(const Utf8Document& doc
         const auto suffix = skip_admission_space(document, simple_end);
         const bool extra_precision = simple_end - numeric.digits_end >= 4 &&
                                      document.points[numeric.digits_end].value == ',';
-        const auto simple_word = !supported_typed_sign(numeric) || extra_precision
-                                     ? ruble_word_end(document, suffix, false)
-                                     : 0;
-        const auto simple_symbol = literal_end(document, suffix, "₽");
-        // All interior groups share the next separator and suffix, but the
-        // final group can still match on its own. Never skip past it on a miss.
+        // All heads in a group share one suffix. Retain the same lexical
+        // outcome (not just the last byte) for grouped and plain amounts.
         const bool grouping_head = !has_left_numeric_field(document, point);
         if (grouping_head)
             grouped.advance(document, numeric.digits_end);
-        const auto grouped_word = grouping_head ? grouped.word_end : 0;
+        const bool grouped_word = grouping_head && grouped.word.has_value();
+        const auto word = grouped_word ? grouped.word : ruble_at(document, suffix);
+        const auto malformed = word && !word->combining_suffix ? word->malformed_end : 0;
+        const auto word_end = !word ? 0
+                              : (grouped_word || !supported_typed_sign(numeric) || extra_precision)
+                                  ? std::max(word->raw_end, word->malformed_end)
+                                  : malformed;
+        const auto word_finish = word_end ? codepoint_index_at_or_after(document, word_end) : 0;
+        const auto simple_symbol = literal_end(document, suffix, "₽");
         const auto grouped_symbol = grouping_head ? grouped.symbol_end : 0;
         auto begin = point;
         const bool first_group_fits = numeric.digits_end - numeric.digits_begin <= 3;
-        auto end = simple_word;
-        if (!end && first_group_fits)
-            end = grouped_word;
+        auto end = word_finish;
+        bool complete = end != 0 && malformed != 0;
+        if (word && !word->core_end) {
+            const auto boundary = codepoint_index_at_or_after(document, word->raw_end);
+            const auto operand = attached_multiplicative_end(document, boundary);
+            if (operand > boundary) {
+                end = operand;
+                complete = true;
+            }
+        }
+        auto digits = numeric.digits_begin;
+        if (complete || (word && word->combining_suffix)) {
+            if (!scientific)
+                scientific = build_numeric_surface_index(document);
+            // A numeric exponent cannot be a standalone amount. Use its
+            // indexed core, never a speculative technical continuation.
+            if (const auto* owner = scientific->containing(point);
+                owner && point < owner->core_end) {
+                digits = owner->surface_begin;
+                complete = true;
+                if (!end)
+                    end = codepoint_index_at_or_after(document, word->malformed_end);
+            }
+        }
+        if (complete) {
+            begin = attached_field_begin(document, digits, &owners);
+            if (end == word_finish && text::is_digit(document.points[end - 1].value))
+                end = scan_rejected_group_tail(document, end);
+        }
+        if (complete && word && malformed) {
+            // The lexical run cannot own punctuation in a nested quantity
+            // (e.g. the percent or abbreviation dot after a number).
+            // Ask the existing typed recognizers for its actual endpoint.
+            const auto inner = codepoint_index_at_or_after(document, word->raw_end);
+            if (is_numeric_surface_start(document, inner)) {
+                const auto nested = classify_genitive_surface(document, inner, false);
+                if (nested.end)
+                    end = std::max(end, codepoint_index_at_or_after(document, nested.end));
+            }
+        }
+        if (grouped_word && !first_group_fits && !complete)
+            begin = numeric.digits_end - 3;
         if (!end)
             end = first_group_fits && grouped_symbol ? grouped_symbol : simple_symbol;
         if (!end && !first_group_fits) {
             // The old unanchored grammar may start at the last three digits.
             begin = numeric.digits_end - 3;
-            end = grouped_word ? grouped_word : grouped_symbol;
+            end = grouped_symbol;
         }
         if (end != 0) {
-            const auto span = document.span_from_codepoints(begin, end);
-            ranges.push_back({span.byte_begin, span.byte_end - span.byte_begin});
+            const auto core = document.span_from_codepoints(begin, end);
+            const auto refusal =
+                complete ? currency_refusal_start(document, core, owners, ranges) : std::nullopt;
+            const auto start = refusal.value_or(core.byte_begin);
+            ranges.push_back({start, core.byte_end - start});
+            if (refusal && complete_refusals)
+                complete_refusals->insert(ranges.back());
         }
         point = end != 0 ? end : numeric.digits_end;
     }
     return ranges;
 }
 
-std::vector<SourceRange> scan_unsupported_currency(const Utf8Document& document) {
+std::vector<SourceRange> scan_unsupported_currency_cores(const Utf8Document& document) {
+    std::optional<NumericSurfaceIndex> scientific;
+    return unsupported_currency_cores(document, {}, nullptr, scientific);
+}
+
+std::vector<SourceRange> scan_unsupported_currency(const Utf8Document& document,
+                                                   const SourceRangeIndex& owners,
+                                                   SourceRangeIndex* complete_refusals,
+                                                   SourceRangeIndex* shields) {
     std::vector<SourceRange> ranges;
-    const auto cores = scan_unsupported_currency_cores(document);
+    SourceRangeIndex local_refusals;
+    auto& complete = complete_refusals ? *complete_refusals : local_refusals;
+    std::optional<NumericSurfaceIndex> scientific;
+    const auto cores = unsupported_currency_cores(document, owners, &complete, scientific);
     if (cores.empty())
         return ranges;
     AdmissionCursor cursor(document);
-    for (const auto& core : cores) {
+    for (auto it = cores.begin(); it != cores.end(); ++it) {
+        const auto& core = *it;
+        const auto next = it + 1;
         const auto continuation_begin =
             codepoint_index_at_or_after(document, core.offset + core.length);
+        // Keep the left anchor opaque when shielding a distinct field on
+        // its right. Dropping it would expose part of an identifier to the
+        // technical pass once an edit hides the first digit of the amount.
+        if (next != cores.end() && owners.overlaps({core.offset, 1}) &&
+            !complete.overlaps({core.offset, 1}) && complete.overlaps({next->offset, 1})) {
+            auto right = continuation_begin;
+            while (right < document.points.size() &&
+                   text::is_group_space(document.points[right].value))
+                ++right;
+            if (right < document.points.size() && document.points[right].offset == next->offset) {
+                if (shields && (!scientific || !scientific->contains(codepoint_index_at_or_after(
+                                                   document, core.offset))))
+                    shields->insert(core);
+                continue;
+            }
+        }
         const auto end =
             scan_admission(document, continuation_begin, CandidateSurfaceKind::Currency, &cursor)
                 .end;

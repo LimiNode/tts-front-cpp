@@ -10,6 +10,11 @@ namespace tts_front::detail {
 
 namespace {
 
+bool mixed_quantity_left_boundary(const std::uint32_t value) {
+    return text::is_horizontal_space(value) || value == '\n' || value == '\r' ||
+           text::is_opening_delimiter(value);
+}
+
 bool has_left_numeric_field(std::string_view input, std::size_t begin) {
     // Both the digits and field separators are ASCII, also in a UTF-8 input.
     return begin > 1 && begin < input.size() && text::is_digit(input[begin - 2]) &&
@@ -20,6 +25,13 @@ std::size_t scan_candidate_continuation_impl(const Utf8Document& document,
                                              std::size_t begin,
                                              CandidateSurfaceKind kind,
                                              NumericScanCursor* memo);
+
+bool exponent_marker_at(const Utf8Document& document, std::size_t point) {
+    const auto& points = document.points;
+    return point && point < points.size() &&
+           (points[point].value == 'e' || points[point].value == 'E') &&
+           text::is_digit(points[point - 1].value);
+}
 
 NumericSurface scan_numeric_surface_impl(const Utf8Document& document,
                                          std::size_t begin,
@@ -53,6 +65,22 @@ bool is_continuation_connector(const std::uint32_t value, const CandidateSurface
 bool is_spaced_connector(const std::uint32_t value, const CandidateSurfaceKind kind) {
     return kind != CandidateSurfaceKind::Numeric && !text::is_field_separator(value) &&
            is_continuation_connector(value, kind);
+}
+
+// Re-entry from a previous connector cannot turn a separate currency
+// prefix into an attached infix. A postfix such as " $/4" has no amount.
+bool separate_currency_field(const Utf8Document& document,
+                             std::size_t connector,
+                             CandidateSurfaceKind kind) {
+    const auto& points = document.points;
+    if (kind != CandidateSurfaceKind::SignedColon || !connector ||
+        !text::is_currency_symbol(points[connector].value) ||
+        !text::is_group_space(points[connector - 1].value))
+        return false;
+    auto amount = connector + 1;
+    while (amount < points.size() && text::is_group_space(points[amount].value))
+        ++amount;
+    return is_numeric_surface_start(document, amount);
 }
 
 bool has_dollar_prefix(const Utf8Document& document, std::size_t begin) {
@@ -320,7 +348,7 @@ std::optional<NumericLiteral> next_mixed_literal(std::string_view input,
         const auto before = input[begin - 1];
         if (search == MixedSearch::Malformed)
             return !text::is_digit(before) && before != '.' && before != ',';
-        return before == ' ' || before == '\t' || before == '\r' || before == '\n' || before == '(';
+        return mixed_quantity_left_boundary(previous_codepoint(input, begin).value);
     };
     auto cursor = from;
     while (auto token = next_numeric_literal(input, cursor, separators)) {
@@ -415,8 +443,7 @@ NumericSurface scan_numeric_surface_impl(const Utf8Document& document,
     auto surface = scan_numeric_prefix(document, begin);
     if (!surface.valid())
         return surface;
-    if (surface.end < document.points.size() &&
-        (document.points[surface.end].value == 'e' || document.points[surface.end].value == 'E')) {
+    if (exponent_marker_at(document, surface.end)) {
         surface.exponent = ExponentState::Incomplete;
         ++surface.end;
         if (surface.end < document.points.size() && (document.points[surface.end].value == '+' ||
@@ -541,7 +568,7 @@ bool operand_connector(const std::uint32_t value) {
     // Multiplication/division are numeric infixes here, not a change to
     // the language detector's classification of the surrounding text.
     return (is_spaced_connector(value, CandidateSurfaceKind::Contextual) && value != '%') ||
-           value == 0x00d7 || value == 0x00f7;
+           text::is_multiplicative_operator(value);
 }
 
 std::size_t scan_grouped_digits_end(const Utf8Document& document,
@@ -565,30 +592,40 @@ struct Operand {
     bool fractional = false;
 };
 
+enum class OperandEntry {
+    AttachedGroup, // The first operand must establish a structural group.
+    Continuation,
+    Rejected, // The expression is already opaque, including any operand sign.
+};
+
 std::optional<Operand> next_operand(const Utf8Document& document,
                                     const std::size_t boundary,
                                     const SourceRangeIndex* barriers,
-                                    const bool attached_only) {
+                                    const OperandEntry entry) {
     const auto& points = document.points;
-    if (!boundary || boundary >= points.size() || !text::is_digit(points[boundary - 1].value))
+    if (boundary >= points.size())
         return std::nullopt;
     auto connector = boundary;
-    if (!attached_only)
+    if (entry != OperandEntry::AttachedGroup)
         while (connector < points.size() && text::is_group_space(points[connector].value))
             ++connector;
     if (connector >= points.size() || !operand_connector(points[connector].value))
         return std::nullopt;
     const auto link = points[connector].value;
     auto next = connector + 1;
-    if (!attached_only)
+    if (entry != OperandEntry::AttachedGroup)
         while (next < points.size() && text::is_group_space(points[next].value))
             ++next;
     // A separated operator introduces a new field even when its magnitude
     // starts with a sign. Do not retry that boundary as an untyped tail.
-    if (connector != boundary && (text::is_numeric_sign(link) || link == '=' || link == '*') &&
+    if (connector != boundary &&
+        (text::is_numeric_sign(link) || link == '=' || link == '*' ||
+         (entry == OperandEntry::Rejected && text::is_range_connector(link))) &&
         is_numeric_surface_start(document, next))
         return Operand{boundary};
-    if (next == points.size() || !text::is_digit(points[next].value))
+    if (next == points.size() ||
+        (!text::is_digit(points[next].value) &&
+         !(entry == OperandEntry::Rejected && is_numeric_surface_start(document, next))))
         return std::nullopt;
 
     const auto prefix = scan_numeric_prefix(document, next);
@@ -656,9 +693,13 @@ struct DecimalChains {
 
 ChainExtent scan_operand_chain(const Utf8Document& document,
                                const std::size_t start,
+                               OperandEntry entry,
                                DecimalChains* decimals = nullptr) {
     const auto* barriers = decimals ? &decimals->barriers : nullptr;
     ChainExtent chain{start};
+    if (start == 0 ||
+        (entry != OperandEntry::Rejected && !text::is_digit(document.points[start - 1].value)))
+        return chain;
     auto& end = chain.end;
     const auto blocked = [&](std::size_t next) {
         if (!barriers)
@@ -678,10 +719,17 @@ ChainExtent scan_operand_chain(const Utf8Document& document,
             }
             decimals->path.push_back(end);
         }
-        const bool first_group = !decimals && end == start;
-        if (const auto operand = next_operand(document, end, barriers, first_group)) {
-            if (operand->end <= end || (first_group && !operand->grouped) || blocked(operand->end))
+        const auto operand =
+            entry == OperandEntry::Rejected || text::is_digit(document.points[end - 1].value)
+                ? next_operand(document, end, barriers, entry)
+                : std::nullopt;
+        if (operand) {
+            if (operand->end <= end ||
+                (entry == OperandEntry::AttachedGroup && !operand->grouped) ||
+                blocked(operand->end))
                 break;
+            if (entry == OperandEntry::AttachedGroup)
+                entry = OperandEntry::Continuation;
             if (operand->grouped)
                 chain.last_group = operand->end;
             const auto finish =
@@ -738,7 +786,18 @@ std::size_t decimal_continuation(const Utf8Document& document,
 } // namespace
 
 std::size_t attached_group_end(const Utf8Document& document, const std::size_t boundary) {
-    return scan_operand_chain(document, boundary).end;
+    return scan_operand_chain(document, boundary, OperandEntry::AttachedGroup).end;
+}
+
+std::size_t rejected_operand_end(const Utf8Document& document, const std::size_t boundary) {
+    return scan_operand_chain(document, boundary, OperandEntry::Rejected).end;
+}
+
+std::size_t attached_multiplicative_end(const Utf8Document& document, const std::size_t boundary) {
+    if (boundary >= document.points.size() ||
+        !text::is_multiplicative_operator(document.points[boundary].value))
+        return boundary;
+    return rejected_operand_end(document, boundary);
 }
 
 DecimalGroupIndex::DecimalGroupIndex(const Utf8Document& input,
@@ -765,7 +824,7 @@ DecimalGroupIndex::DecimalGroupIndex(const Utf8Document& input,
                 const bool attached =
                     numeric_field_follows(input, end) && text::is_numeric_sign(points[end].value);
                 const auto chain =
-                    attached ? scan_operand_chain(input, end, &chains)
+                    attached ? scan_operand_chain(input, end, OperandEntry::Continuation, &chains)
                              : ChainExtent{decimal_continuation(
                                    input, end, width <= 3 ? &admitted : nullptr, barriers)};
                 const auto tail = chain.end;
@@ -840,6 +899,51 @@ bool has_opaque_left_numeric_connector(const Utf8Document& document, const std::
 bool has_left_numeric_field(const Utf8Document& document, const std::size_t begin) {
     return begin < document.points.size() &&
            has_left_numeric_field(document.bytes, document.points[begin].offset);
+}
+
+std::size_t attached_field_begin(const Utf8Document& document,
+                                 std::size_t begin,
+                                 const SourceRangeIndex* owners) {
+    const auto& points = document.points;
+    const auto start_of_digits = [&](std::size_t end) {
+        while (end && text::is_digit(points[end - 1].value))
+            --end;
+        return end;
+    };
+    while (begin) {
+        if (has_left_numeric_field(document, begin)) {
+            begin = start_of_digits(begin - 1);
+            continue;
+        }
+        if (operand_connector(points[begin - 1].value)) {
+            auto left = begin - 1;
+            if (owners && left && text::is_currency_symbol(points[left].value) &&
+                owners->overlaps({points[left - 1].offset, 1}))
+                break;
+            // A percent belongs to the left operand, not to the start
+            // of a new field after the immediately attached infix.
+            if (left && points[left - 1].value == '%')
+                --left;
+            if (left && text::is_digit(points[left - 1].value)) {
+                begin = start_of_digits(left);
+                continue;
+            }
+        }
+        // Inverse of the forward exact-triple step. A preceding
+        // fractional or clock field cannot head the group.
+        if (!text::is_group_space(points[begin - 1].value))
+            break;
+        auto left = begin;
+        while (left && text::is_group_space(points[left - 1].value))
+            --left;
+        if (next_grouped_triple(document, left, points.size()) != begin)
+            break;
+        const auto first = start_of_digits(left);
+        if (first == left || left - first > 3 || has_left_numeric_field(document, first))
+            break;
+        begin = first;
+    }
+    return numeric_sign_begin(document, begin);
 }
 
 std::size_t numeric_sign_begin(const Utf8Document& document, const std::size_t digits_begin) {
@@ -994,6 +1098,15 @@ std::size_t scan_candidate_continuation_impl(const Utf8Document& document,
             break;
         }
         const auto connector_point = end;
+        if (kind == CandidateSurfaceKind::SignedColon && text::is_currency_symbol(value)) {
+            // A joined currency infix owns a whole operand. The generic
+            // connector fallback below only knows about one more run.
+            const auto amount_end = rejected_operand_end(document, connector_point);
+            if (amount_end > connector_point) {
+                end = amount_end;
+                continue;
+            }
+        }
         ++end;
         // A typed candidate may continue through a connector followed by
         // horizontal space (for example `2024% 4` or `kg# foo`).  Keep the
@@ -1051,7 +1164,8 @@ std::size_t scan_candidate_continuation_impl(const Utf8Document& document,
         }
         if (end == continuation_begin) {
             if (kind != CandidateSurfaceKind::Numeric && end < points.size() &&
-                is_continuation_connector(points[end].value, kind))
+                is_continuation_connector(points[end].value, kind) &&
+                !separate_currency_field(document, end, kind))
                 continue;
             end = connector_point;
             break;
@@ -1082,17 +1196,20 @@ NumericSurfaceRange scan_lexical_suffix(const Utf8Document& document,
 }
 
 std::size_t scan_currency_prefix_begin(const Utf8Document& document,
-                                       const std::size_t numeric_begin) {
+                                       const std::size_t numeric_begin,
+                                       const CurrencyPrefixSpace spacing) {
     const auto& points = document.points;
     if (numeric_begin > points.size())
         return numeric_begin;
 
+    const auto space =
+        spacing == CurrencyPrefixSpace::Group ? text::is_group_space : text::is_horizontal_space;
     auto probe = numeric_begin;
-    while (probe > 0 && text::is_horizontal_space(points[probe - 1].value))
+    while (probe > 0 && space(points[probe - 1].value))
         --probe;
     if (probe > 0 && text::is_numeric_sign(points[probe - 1].value)) {
         --probe;
-        while (probe > 0 && text::is_horizontal_space(points[probe - 1].value))
+        while (probe > 0 && space(points[probe - 1].value))
             --probe;
     }
     if (probe == 0 || !text::is_currency_symbol(points[probe - 1].value))
@@ -1100,9 +1217,12 @@ std::size_t scan_currency_prefix_begin(const Utf8Document& document,
 
     auto prefix = probe - 1;
     auto sign = prefix;
-    while (sign > 0 && text::is_horizontal_space(points[sign - 1].value))
+    while (sign > 0 && space(points[sign - 1].value))
         --sign;
-    if (sign > 0 && text::is_numeric_sign(points[sign - 1].value))
+    // Across a field gap a sign attached to an exponent is not a
+    // unary sign of the currency. A joined compound stays indivisible.
+    if (sign > 0 && text::is_numeric_sign(points[sign - 1].value) &&
+        !(sign < prefix && sign >= 2 && exponent_marker_at(document, sign - 2)))
         prefix = sign - 1;
     return prefix;
 }
@@ -1169,15 +1289,24 @@ std::size_t scan_currency_numeric_end(const Utf8Document& document,
     return numeric_begin;
 }
 
-bool grouped_number_start(const Utf8Document& document,
-                          const std::size_t begin,
-                          const std::size_t segment_begin,
-                          const NumericSign sign) {
+std::optional<std::size_t> grouped_number_start(const Utf8Document& document,
+                                                const std::size_t begin,
+                                                const std::size_t segment_begin,
+                                                const NumericSign sign) {
     if (begin == segment_begin ||
         numeric_left_boundary(document, begin) == NumericLeftBoundary::Independent)
-        return true;
+        return begin;
     const auto& points = document.points;
     const auto previous = points[begin - 1].value;
+    // Only a connecting prefix that establishes this group's own left
+    // boundary belongs to its extent. Never reclaim a neighbouring
+    // field's postfix when the digits already start independently.
+    if (text::is_currency_symbol(previous)) {
+        if (begin == segment_begin + 1 ||
+            numeric_left_boundary(document, begin - 1) == NumericLeftBoundary::Independent)
+            return begin - 1;
+        return std::nullopt;
+    }
     // A signed grouped operand immediately after a numeric slash belongs to
     // the same unsupported surface (`2 000/−4 001 руб.`). Admit its full
     // extent before mixed-language formatting can see only the final group.
@@ -1185,17 +1314,19 @@ bool grouped_number_start(const Utf8Document& document,
         auto left = begin - 1;
         while (left > segment_begin && text::is_horizontal_space(points[left - 1].value))
             --left;
-        return left == segment_begin || text::is_digit(points[left - 1].value);
+        if (left == segment_begin || text::is_digit(points[left - 1].value))
+            return begin;
+        return std::nullopt;
     }
     // At a lexical separator a sign belongs to the group. After a digit
     // the same punctuation can belong to a decimal, version or clock.
     if (!text::is_field_separator(previous))
-        return false;
+        return std::nullopt;
     if (begin - segment_begin == 1)
-        return true;
+        return begin;
     const auto left = points[begin - 2].value;
     if (text::is_numeric_separator(left))
-        return false;
+        return std::nullopt;
     // A second sign after comma or colon is not part of an unsigned
     // fractional or clock field. Retain the signed group as an extent
     // even when a number or a currency symbol precedes the separator.
@@ -1209,10 +1340,12 @@ bool grouped_number_start(const Utf8Document& document,
         if (left_begin > segment_begin + 1 &&
             text::is_supported_numeric_separator(points[left_begin - 1].value) &&
             text::is_digit(points[left_begin - 2].value))
-            return false;
-        return true;
+            return std::nullopt;
+        return begin;
     }
-    return !text::is_digit(left) && !text::is_currency_symbol(left);
+    if (text::is_digit(left) || text::is_currency_symbol(left))
+        return std::nullopt;
+    return begin;
 }
 
 std::size_t scan_grouped_component(const Utf8Document& document,
@@ -1271,7 +1404,8 @@ void append_grouped_ranges(const Utf8Document& document,
         const auto start = point;
         const auto numeric = scan_numeric_prefix(document, point);
         point = numeric.digits_end;
-        if (!grouped_number_start(document, start, begin, numeric.sign))
+        const auto group_begin = grouped_number_start(document, start, begin, numeric.sign);
+        if (!group_begin)
             continue;
         // A barrier ending at the integer of a decimal makes its comma
         // look like a segment prefix. Do not group its fraction with a
@@ -1290,7 +1424,7 @@ void append_grouped_ranges(const Utf8Document& document,
                  end = scan_grouped_range_tail(document, point, limit))
                 point = end;
         }
-        const auto span = document.span_from_codepoints(start, point);
+        const auto span = document.span_from_codepoints(*group_begin, point);
         groups.push_back({span.byte_begin, span.byte_end - span.byte_begin});
         if (overwide && malformed)
             malformed->insert(groups.back());
@@ -1414,6 +1548,8 @@ std::size_t scan_spaced_numeric_continuation_impl(const Utf8Document& document,
 
     auto numeric_begin = connector + 1;
     const auto numeric_start = numeric_begin;
+    if (separate_currency_field(document, connector, kind))
+        return begin;
     while (numeric_begin < points.size() && text::is_horizontal_space(points[numeric_begin].value))
         ++numeric_begin;
     if (kind == CandidateSurfaceKind::Date && numeric_begin != numeric_start && value != '%')
@@ -1677,8 +1813,7 @@ AdmissionResult scan_admission(const Utf8Document& document,
     // Its leading operator belongs to the same diagnostic as its tail.
     if (begin > 0 && kind == CandidateSurfaceKind::Contextual) {
         const auto previous = points[begin - 1].value;
-        result.fragment = !text::is_horizontal_space(previous) && previous != '\n' &&
-                          previous != '\r' && previous != '(';
+        result.fragment = !mixed_quantity_left_boundary(previous);
         if (previous == '/' || previous == '+' || previous == '-' ||
             text::is_range_connector(previous))
             --begin;
@@ -1687,21 +1822,23 @@ AdmissionResult scan_admission(const Utf8Document& document,
     return result;
 }
 
-bool NumericSurfaceIndex::contains(std::size_t point) const {
+const NumericSurfaceIndex::Entry* NumericSurfaceIndex::containing(std::size_t point) const {
     const auto found = std::lower_bound(
-        ranges.begin(),
-        ranges.end(),
-        point,
-        [](const NumericSurfaceRange& range, std::size_t value) { return range.end <= value; });
-    return found != ranges.end() && found->continuation_begin <= point && point < found->end;
+        ranges.begin(), ranges.end(), point, [](const Entry& range, std::size_t value) {
+            return range.end <= value;
+        });
+    return found != ranges.end() && found->surface_begin < point ? &*found : nullptr;
+}
+
+bool NumericSurfaceIndex::contains(std::size_t point) const {
+    return containing(point) != nullptr;
 }
 
 bool NumericSurfaceIndex::overlaps(std::size_t begin, std::size_t end) const {
     const auto found = std::lower_bound(
-        ranges.begin(),
-        ranges.end(),
-        begin,
-        [](const NumericSurfaceRange& range, std::size_t value) { return range.end <= value; });
+        ranges.begin(), ranges.end(), begin, [](const Entry& range, std::size_t value) {
+            return range.end <= value;
+        });
     return found != ranges.end() && found->surface_begin < end && begin < found->end;
 }
 
@@ -1841,7 +1978,7 @@ NumericSurfaceIndex build_numeric_surface_index(const Utf8Document& document) {
             cursor.emplace(document);
         const auto candidate =
             scan_candidate_surface(document, point, CandidateSurfaceKind::Technical, &*cursor);
-        index.ranges.push_back({point, point + 1, candidate.end});
+        index.ranges.push_back({point, numeric.end, candidate.end});
         point = std::max(point, candidate.end - 1);
     }
     return index;

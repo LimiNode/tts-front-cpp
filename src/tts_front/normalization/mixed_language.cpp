@@ -93,6 +93,7 @@ void collect_local_number_candidates(const MappedText& input,
     };
     std::size_t technical_cursor = 0;
     std::size_t typed_cursor = 0;
+    std::size_t group_cursor = 0;
     AdmissionCursor cursor(document);
     for (std::size_t point = 0; point < document.points.size(); ++point) {
         if (!is_numeric_surface_start(document, point))
@@ -109,8 +110,13 @@ void collect_local_number_candidates(const MappedText& input,
         const auto core_end = document.span_from_codepoints(0, candidate.numeric.end).byte_end;
         // The signed core is one source edit; its first digit is not a second candidate.
         point = candidate.numeric.end - 1;
+        // A typed match at either edge owns the whole magnitude. Check
+        // that field before proposing local agreement for the last triple.
+        const auto field = overlaps(candidates.groups, begin, core_end, group_cursor)
+                               ? candidates.groups[group_cursor]
+                               : SourceRange{begin, core_end - begin};
         if (overlaps(technical_index.ranges, begin, core_end, technical_cursor) ||
-            typed_ranges.overlaps(begin, core_end, typed_cursor) ||
+            typed_ranges.overlaps(field.offset, field.offset + field.length, typed_cursor) ||
             overlaps_preserved_range(input, begin, core_end) ||
             candidates.rejected.overlaps({begin, core_end - begin}))
             continue;
@@ -248,7 +254,8 @@ void collect_candidates(const MappedText& input,
         // just its final triple. Otherwise leave it to the rejection path.
         auto begin = match.begin;
         const auto finish = match.end;
-        if (overlaps(groups, begin, finish, group_cursor))
+        const bool grouped = overlaps(groups, begin, finish, group_cursor);
+        if (grouped)
             begin = std::min(begin, groups[group_cursor].offset);
         const bool technical_overlap =
             overlaps(technical_index.ranges, begin, finish, technical_cursor);
@@ -256,6 +263,10 @@ void collect_candidates(const MappedText& input,
             technical_overlap && technical_index.ranges[technical_cursor].offset <= begin;
         if (candidate_inside_technical || overlaps_preserved_range(input, begin, finish) ||
             candidates.rejected.overlaps({begin, finish - begin}))
+            continue;
+        // A prefix-only match cannot speak the head of a magnitude.
+        // Leave the entire field to the structural and decimal owners.
+        if (grouped && finish < groups[group_cursor].offset + groups[group_cursor].length)
             continue;
         // A recognized mixed-language core is not independently formatable
         // when the shared admission scanner sees an attached/spaced tail.
@@ -269,7 +280,8 @@ void collect_candidates(const MappedText& input,
             candidates.reject_mixed({begin, finish - begin}, MixedRejection::Unparsed);
             continue;
         }
-        const auto replacement = rules.formatter(document.bytes.substr(begin, finish - begin));
+        const auto replacement =
+            rules.formatter(document.bytes.substr(begin, finish - begin), input, begin);
         if (!replacement) {
             candidates.reject_mixed({begin, finish - begin}, MixedRejection::Unparsed);
             continue;
@@ -287,7 +299,7 @@ void collect_malformed_candidates(const MappedText& input,
     const auto& document = candidates.document;
     std::size_t technical_cursor = 0;
     AdmissionCursor cursor(document);
-    for (const auto& match : rules.scan_malformed(document)) {
+    for (const auto& match : rules.scan_malformed(document, candidates.prior_owners)) {
         auto begin = match.begin;
         const auto finish = match.end;
         const bool technical_overlap =
@@ -302,15 +314,17 @@ void collect_malformed_candidates(const MappedText& input,
         const auto span = document.span_from_codepoints(admission.begin, admission.end);
         if (admission.complete() && span.byte_end == finish &&
             !cursor.has_combining(core.codepoint_begin, admission.end) &&
-            rules.formatter(match.value))
+            rules.formatter(match.value, input, begin))
             continue;
         const SourceRange range{span.byte_begin, span.byte_end - span.byte_begin};
         if (candidate_inside_technical)
             technical_tails.push_back(range);
         else {
             // Retain the first language's reason for identical anchors.
-            candidates.reject_mixed(
-                range, admission.fragment ? MixedRejection::Boundary : MixedRejection::Candidate);
+            candidates.reject_mixed(range,
+                                    admission.fragment ? MixedRejection::Boundary
+                                                       : MixedRejection::Candidate,
+                                    match.complete_refusal);
         }
     }
 }

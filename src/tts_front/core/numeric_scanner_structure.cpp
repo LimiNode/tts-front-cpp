@@ -130,6 +130,18 @@ bool is_positive_quantity(const Utf8Document& document, const NumericSurface& su
     return probe < points.size() && text::is_letter(points[probe].value);
 }
 
+std::size_t next_structural_group(const Utf8Document& document, std::size_t start, bool grouped) {
+    const auto& points = document.points;
+    auto end = start;
+    while (end < points.size() && text::is_digit(points[end].value))
+        ++end;
+    const auto width = end - start;
+    const bool short_terminal =
+        grouped && width && width < 3 &&
+        (end == points.size() || text::is_lexical_numeric_boundary(points[end].value));
+    return width >= 3 || short_terminal ? end : start;
+}
+
 bool scan_structural_surface(const Utf8Document& document,
                              bool parenthesized_prefix,
                              std::size_t initial_digit_count,
@@ -213,19 +225,13 @@ bool scan_structural_surface(const Utf8Document& document,
                 analysis.end_index = probe;
                 continue;
             }
-            if (probe < points.size() && text::is_digit(points[probe].value)) {
-                auto group_end = probe;
-                while (group_end < points.size() && text::is_digit(points[group_end].value))
-                    ++group_end;
-                const auto group_size = group_end - probe;
-                const bool short_following_group =
-                    analysis.grouped_seen && group_size < 3 &&
-                    (group_end == points.size() ||
-                     text::is_lexical_numeric_boundary(points[group_end].value));
-                if (analysis.separators == 0 && initial_digit_count <= 3 &&
-                    (group_size >= 3 || short_following_group)) {
+            if (analysis.separators == 0 && initial_digit_count <= 3) {
+                const auto group_end =
+                    next_structural_group(document, probe, analysis.grouped_seen);
+                if (group_end > probe) {
                     analysis.grouped_seen = true;
-                    analysis.malformed_grouped = analysis.malformed_grouped || group_size != 3;
+                    analysis.malformed_grouped =
+                        analysis.malformed_grouped || group_end - probe != 3;
                     analysis.nonbreaking_grouped = analysis.nonbreaking_grouped || nonbreaking;
                     if (group_end < points.size() &&
                         text::is_lexical_numeric_boundary(points[group_end].value))
@@ -334,6 +340,35 @@ std::size_t scan_nonterminal_ellipsis(const std::vector<Utf8CodePoint>& points, 
 }
 
 } // namespace
+
+std::size_t scan_rejected_group_tail(const Utf8Document& document, const std::size_t digits_end) {
+    const auto& points = document.points;
+    auto digits = digits_end;
+    while (digits && text::is_digit(points[digits - 1].value))
+        --digits;
+    if (digits == digits_end)
+        return digits_end;
+    auto end = digits_end;
+    while (end < points.size() && digits_end - digits <= 3) {
+        auto next = end;
+        while (next < points.size() && text::is_group_space(points[next].value))
+            ++next;
+        if (next == end)
+            break;
+        const auto group = next_structural_group(document, next, end != digits_end);
+        if (group == next)
+            break;
+        end = group;
+    }
+    const bool grouped = end != digits_end;
+    while (has_left_numeric_field(document, end + 1))
+        end = scan_numeric_prefix(document, end + 1).digits_end;
+    end = rejected_operand_end(document, end);
+    if (grouped)
+        while (end < points.size() && text::is_lexical_numeric_boundary(points[end].value))
+            ++end;
+    return end;
+}
 
 std::optional<NumericStructure> scan_numeric_structure(const Utf8Document& document,
                                                        std::size_t index,

@@ -20,10 +20,12 @@
 namespace tts_front::detail::russian {
 namespace {
 
+enum class PrefixMatch { Literal, Folded, StandaloneFolded };
+
 bool has_contextual_prefix(const MappedText& source,
                            const std::size_t position,
                            const std::initializer_list<std::string_view> suffixes,
-                           const bool ignore_case_and_stress = false) {
+                           const PrefixMatch mode = PrefixMatch::Literal) {
     const auto& text = source.text;
     auto end = position;
     while (end > 0) {
@@ -34,7 +36,7 @@ bool has_contextual_prefix(const MappedText& source,
     }
     const auto has_suffix = [&](const std::string_view suffix) {
         auto boundary = end;
-        if (ignore_case_and_stress) {
+        if (mode != PrefixMatch::Literal) {
             // Match only the governor, not a whole prefix; stress stays in the source.
             const auto lower = [](const std::uint32_t value) {
                 return value >= 0x0410 && value <= 0x042f ? value + 0x20 : value;
@@ -66,6 +68,9 @@ bool has_contextual_prefix(const MappedText& source,
         auto previous = previous_codepoint(text, boundary);
         while (text::is_combining_mark(previous.value))
             previous = previous_codepoint(text, previous.offset);
+        if (mode == PrefixMatch::StandaloneFolded &&
+            (end == position || previous.value == '-' || text::is_range_connector(previous.value)))
+            return false;
         return !text::is_lexical_numeric_boundary(previous.value);
     };
     return std::any_of(suffixes.begin(), suffixes.end(), has_suffix);
@@ -119,13 +124,44 @@ std::size_t unsupported_genitive_end(const Utf8Document& document, const std::si
     return full_end > point ? document.span_from_codepoints(point, full_end).byte_end : 0;
 }
 
-std::string currency_punctuation(const std::string& input, const Quantity& match) {
-    const auto suffix = match.delimiter(input);
-    if (suffix == "." && match.end < input.size() &&
-        (input[match.end] == ' ' || input[match.end] == '\t' ||
-         std::ispunct(static_cast<unsigned char>(input[match.end]))))
-        return {};
-    return suffix;
+MappedText replace_ruble_amounts(const MappedText& input, bool fractional, WarningSink& warnings) {
+    std::vector<SourceEdit> edits;
+    MatchDocument pass(input);
+    std::size_t cursor = 0;
+    while (const auto token = next_numeric_literal(input.text, cursor, fractional ? "," : "")) {
+        cursor = token->integer_end;
+        if (fractional && !token->decimal())
+            continue;
+        const auto suffix =
+            scan_ruble_suffix(input.text, skip_numeric_space(input.text, token->end));
+        if (!suffix || !suffix->core_end)
+            continue;
+        cursor = suffix->edit_end;
+        if (overlaps_preserved_range(input, token->begin, suffix->edit_end) ||
+            has_genitive_prefix(input, token->begin))
+            continue;
+
+        const auto& document = pass.get();
+        if (!document.valid ||
+            !scan_admission(document, document.span_from_bytes(token->begin, suffix->core_end))
+                 .complete())
+            continue;
+        const auto integer_token = token->integer(input.text);
+        const auto fraction = token->fraction(input.text);
+        long long value = 0;
+        if (!try_parse_long(integer_token, value) || fraction.size() > 2) {
+            warnings.add(WarningCode::UnresolvedNumber,
+                         fractional ? "Unable to parse Russian decimal currency"
+                                    : "Unable to parse Russian currency",
+                         input.source_range(token->begin, suffix->edit_end));
+            continue;
+        }
+        edits.push_back(
+            {token->begin,
+             suffix->edit_end,
+             ruble_amount(integer_token, value, fraction, price_case(input, token->begin))});
+    }
+    return apply_source_edits(input, std::move(edits));
 }
 
 struct GovernedNumber {
@@ -368,7 +404,13 @@ collect_typed_continuations(const MappedText& text,
                      year.attached || year.form == YearForm::Range);
 
     auto technical = technical_ranges.begin();
-    for (const auto& range : scan_unsupported_currency(document)) {
+    SourceRangeIndex complete;
+    SourceRangeIndex shields;
+    const auto currency =
+        scan_unsupported_currency(document, candidates.prior_owners, &complete, &shields);
+    for (const auto& shield : shields)
+        warnings.preserve(text.source_range(shield.offset, shield.offset + shield.length));
+    for (const auto& range : currency) {
         const auto end = range.offset + range.length;
         while (technical != technical_ranges.end() &&
                technical->offset + technical->length <= range.offset)
@@ -376,9 +418,15 @@ collect_typed_continuations(const MappedText& text,
         // A technical token alone must not produce a currency warning. If a
         // rejected typed surface already owns the same continuation, preserve
         // the complete compound instead of shielding part of it from admission.
-        if (technical != technical_ranges.end() && technical->offset <= range.offset &&
-            !rejected.overlaps(range))
+        const auto refusal = complete.first_overlap(range);
+        const bool covered = technical != technical_ranges.end() &&
+                             technical->offset <= range.offset &&
+                             (!refusal || refusal->offset + refusal->length <=
+                                              technical->offset + technical->length);
+        if (covered && !rejected.overlaps(range))
             warnings.preserve(text.source_range(range.offset, end));
+        else if (refusal)
+            candidates.reject_complete(range);
         else
             rejected.insert(range);
     }
@@ -434,7 +482,7 @@ bool has_legacy_noun_prefix(const std::string_view noun) {
 }
 
 bool has_noun_case_governor(const MappedText& text, const std::size_t begin) {
-    return has_contextual_prefix(text, begin, {"до", "из", "после", "за"}, true);
+    return has_contextual_prefix(text, begin, {"до", "из", "после", "за"}, PrefixMatch::Folded);
 }
 
 std::string noun_number(const long long value, const NounGender gender) {
@@ -604,6 +652,12 @@ void normalize_bounded_nouns(MappedText& text,
 }
 
 } // namespace
+
+CardinalCase price_case(const MappedText& context, const std::size_t begin) {
+    return has_contextual_prefix(context, begin, {"за"}, PrefixMatch::StandaloneFolded)
+               ? CardinalCase::Accusative
+               : CardinalCase::Nominative;
+}
 
 std::optional<std::string> bounded_noun_number(const std::string_view token,
                                                const std::string_view noun,
@@ -980,30 +1034,7 @@ MappedText normalize(MappedText text,
             return std::string(prefix) + decimal(integer, digits) + " процента" +
                    match.delimiter(text.text);
         });
-    text = replace_quantities(
-        text, {",", patterns().currency_decimal_suffix, true}, [&](const Quantity& match) {
-            const auto& token = match.number;
-            if (has_genitive_prefix(text, token.begin))
-                return match.original(text.text);
-            const auto value = token.integer(text.text);
-            const auto digits = token.fraction(text.text);
-            long long integer = 0, fraction = 0;
-            if (!try_parse_long(value, integer) || !try_parse_long(digits, fraction) ||
-                digits.size() > 2) {
-                warnings.add(WarningCode::UnresolvedNumber,
-                             "Unable to parse Russian decimal currency",
-                             text.source_range(token.begin, match.end));
-                return match.original(text.text);
-            }
-            const auto formatted = monetary_decimal(value, integer, digits);
-            if (!formatted) {
-                warnings.add(WarningCode::UnresolvedNumber,
-                             "Unable to format Russian decimal currency",
-                             text.source_range(token.begin, match.end));
-                return match.original(text.text);
-            }
-            return *formatted + currency_punctuation(text.text, match);
-        });
+    text = replace_ruble_amounts(text, true, warnings);
     text = replace_percentages(text, {}, [&](NumericLiteral token, std::size_t end) {
         const auto value = text.text.substr(token.begin, token.end - token.begin);
         if (has_genitive_prefix(text, token.begin))
@@ -1018,30 +1049,7 @@ MappedText normalize(MappedText text,
         return number_for_token(value, n) + " " +
                plural_form(n, "процент", "процента", "процентов");
     });
-    {
-        MatchDocument pass(text);
-        text =
-            replace_quantities(text, {{}, patterns().currency_suffix}, [&](const Quantity& match) {
-                const auto& token = match.number;
-                const auto& document = pass.get();
-                if (!document.valid ||
-                    !scan_admission(document, document.span_from_bytes(token.begin, match.end))
-                         .complete() ||
-                    has_genitive_prefix(text, token.begin))
-                    return match.original(text.text);
-                const auto value = token.integer(text.text);
-                long long n = 0;
-                if (!try_parse_long(value, n)) {
-                    warnings.add(WarningCode::UnresolvedNumber,
-                                 "Unable to parse Russian currency",
-                                 text.source_range(token.begin, match.unit_end));
-                    return match.original(text.text);
-                }
-                return number_for_token(value, n) + " " +
-                       plural_form(n, "рубль", "рубля", "рублей") +
-                       currency_punctuation(text.text, match);
-            });
-    }
+    text = replace_ruble_amounts(text, false, warnings);
     text = replace_numeric_matches(
         text, russian::patterns().time, [&](const std::smatch& match, const MappedText& source) {
             if (has_genitive_prefix(source, static_cast<std::size_t>(match.position()))) {

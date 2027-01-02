@@ -33,10 +33,13 @@ struct MixedCandidateMatch {
     std::size_t begin = 0;
     std::size_t end = 0;
     std::string_view value;
+    bool complete_refusal = false;
 };
 
 using MixedCandidateScanner = std::vector<MixedCandidateMatch> (*)(std::string_view);
-using MixedCandidateFormatter = std::optional<std::string> (*)(std::string_view);
+using MixedCandidateFormatter = std::optional<std::string> (*)(std::string_view candidate,
+                                                               const MappedText& context,
+                                                               std::size_t begin);
 using MixedNumberFormatter = std::optional<std::string> (*)(std::string_view token,
                                                             std::string_view noun,
                                                             const MappedText& context,
@@ -44,7 +47,8 @@ using MixedNumberFormatter = std::optional<std::string> (*)(std::string_view tok
 
 struct MixedLanguageRules {
     MixedCandidateScanner scan_candidates;
-    std::vector<MixedCandidateMatch> (*scan_malformed)(const Utf8Document&);
+    std::vector<MixedCandidateMatch> (*scan_malformed)(const Utf8Document&,
+                                                       const SourceRangeIndex&);
     MixedCandidateFormatter formatter;
     MixedNumberFormatter number_formatter;
 };

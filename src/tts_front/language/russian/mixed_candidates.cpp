@@ -19,15 +19,42 @@
 namespace tts_front::detail::russian {
 namespace {
 
+std::optional<std::size_t>
+currency_suffix_end(std::string_view input, std::size_t start, MixedSearch) {
+    const auto suffix = scan_ruble_suffix(input, start);
+    if (!suffix)
+        return std::nullopt;
+    // New malformed ruble tails come from the same complete owner used
+    // by the Russian prepass; do not emit a second range from a raw run.
+    return suffix->core_end;
+}
+
 MixedQuantityPattern candidate_pattern() {
-    return {",", {}, patterns().mixed_suffix};
+    return {",", {}, patterns().mixed_suffix, &currency_suffix_end};
 }
 
 MixedQuantityPattern malformed_pattern() {
-    return {",", {}, patterns().malformed_suffix};
+    return {",", {}, patterns().malformed_suffix, &currency_suffix_end};
 }
 
-std::optional<std::string> format(std::string_view candidate) {
+std::optional<std::string>
+format(std::string_view candidate, const MappedText& context, std::size_t begin) {
+    const auto amount = next_numeric_literal(candidate, 0, ",");
+    if (amount && amount->begin == 0) {
+        const auto suffix =
+            scan_ruble_suffix(context.text, begin + skip_numeric_space(candidate, amount->end));
+        if (suffix) {
+            if (suffix->core_end != begin + candidate.size())
+                return std::nullopt;
+            long long integer = 0;
+            const auto digits = amount->integer(candidate);
+            const auto fraction = amount->fraction(candidate);
+            if (!try_parse_long(digits, integer) || fraction.size() > 2)
+                return std::nullopt;
+            return ruble_amount(digits, integer, fraction, price_case(context, begin)) +
+                   std::string(candidate.substr(suffix->edit_end - begin));
+        }
+    }
     const auto match = parse_mixed_quantity(candidate, candidate_pattern());
     if (!match)
         return std::nullopt;
@@ -37,12 +64,6 @@ std::optional<std::string> format(std::string_view candidate) {
     long long integer = 0;
     if (!try_parse_long(number_text, integer) || fraction.size() > 2)
         return std::nullopt;
-    if (match->unit.find("руб") == 0) {
-        if (token.decimal())
-            return monetary_decimal(number_text, integer, fraction);
-        return number_for_token(number_text, integer) + " " +
-               plural_form(integer, "рубль", "рубля", "рублей");
-    }
     const auto unit = measurement_unit(match->unit, integer, token.decimal());
     if (!token.decimal())
         return number_for_token(number_text, integer) + " " + unit;
@@ -66,7 +87,8 @@ std::vector<MixedCandidateMatch> scan_candidate_matches(std::string_view text) {
     return scan_mixed_quantities(text, candidate_pattern(), MixedSearch::Candidate);
 }
 
-std::vector<MixedCandidateMatch> scan_malformed_matches(const Utf8Document& document) {
+std::vector<MixedCandidateMatch> scan_malformed_matches(const Utf8Document& document,
+                                                        const SourceRangeIndex& owners) {
     const auto text = document.bytes;
     auto matches = scan_mixed_quantities(text, malformed_pattern(), MixedSearch::Malformed);
     AdmissionCursor cursor(document);
@@ -91,9 +113,24 @@ std::vector<MixedCandidateMatch> scan_malformed_matches(const Utf8Document& docu
         }
         match.value = text.substr(begin, match_end - begin);
     }
-    for (const auto& range : scan_unsupported_currency(document)) {
-        matches.push_back(
-            {range.offset, range.offset + range.length, text.substr(range.offset, range.length)});
+    SourceRangeIndex complete_refusals;
+    const auto currency = scan_unsupported_currency(document, owners, &complete_refusals);
+    // A lexical proposal starting inside an opaque operand (for example
+    // the final triple followed by a unit) is not another anchor. Merging
+    // it first would expand a complete rejection before format validation.
+    matches.erase(std::remove_if(matches.begin(),
+                                 matches.end(),
+                                 [&](const auto& match) {
+                                     const auto owner =
+                                         complete_refusals.first_overlap({match.begin, 1});
+                                     return owner && owner->offset < match.begin;
+                                 }),
+                  matches.end());
+    for (const auto& range : currency) {
+        matches.push_back({range.offset,
+                           range.offset + range.length,
+                           text.substr(range.offset, range.length),
+                           complete_refusals.overlaps(range)});
     }
     // The lexical matcher above cannot see combining marks. Scan every full
     // numeric start once so signs and dot/comma decimals receive the same
@@ -145,6 +182,8 @@ std::vector<MixedCandidateMatch> scan_malformed_matches(const Utf8Document& docu
     std::vector<MixedCandidateMatch> merged;
     for (const auto& match : matches) {
         if (!merged.empty() && match.begin < merged.back().end) {
+            merged.back().complete_refusal =
+                merged.back().complete_refusal || match.complete_refusal;
             merged.back().end = std::max(merged.back().end, match.end);
             merged.back().value =
                 text.substr(merged.back().begin, merged.back().end - merged.back().begin);

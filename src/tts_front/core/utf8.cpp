@@ -42,6 +42,13 @@ bool decode_point(std::string_view text, std::size_t i, Utf8CodePoint& point) {
 
 } // namespace
 
+Utf8CodePoint codepoint_at(std::string_view text, std::size_t offset) {
+    Utf8CodePoint point;
+    if (offset < text.size())
+        decode_point(text, offset, point);
+    return point;
+}
+
 Utf8CodePoint previous_codepoint(std::string_view text, std::size_t boundary) {
     if (boundary == 0 || boundary > text.size())
         return {};

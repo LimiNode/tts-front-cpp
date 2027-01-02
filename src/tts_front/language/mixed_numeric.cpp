@@ -39,19 +39,30 @@ scan_mixed_quantities(std::string_view input, MixedQuantityPattern pattern, Mixe
     while (const auto token =
                next_mixed_literal(input, cursor, pattern.separators, pattern.prefixes, search)) {
         auto end = token->end;
+        bool typed_suffix = false;
         if (input[token->begin] != '$') {
             const auto unit = unit_start(input, end);
-            if (!std::regex_search(input.begin() + unit,
-                                   input.end(),
-                                   suffix,
-                                   pattern.units,
-                                   std::regex_constants::match_continuous)) {
+            const auto typed =
+                pattern.unit_end ? pattern.unit_end(input, unit, search) : std::nullopt;
+            if (typed) {
+                if (*typed == 0) {
+                    cursor = token->integer_end;
+                    continue;
+                }
+                end = *typed;
+                typed_suffix = true;
+            } else if (std::regex_search(input.begin() + unit,
+                                         input.end(),
+                                         suffix,
+                                         pattern.units,
+                                         std::regex_constants::match_continuous)) {
+                end = unit + suffix.length();
+            } else {
                 cursor = token->integer_end;
                 continue;
             }
-            end = unit + suffix.length();
         }
-        if (search == MixedSearch::Malformed) {
+        if (search == MixedSearch::Malformed && !typed_suffix) {
             while (end < input.size() && malformed_letter(static_cast<unsigned char>(input[end])))
                 ++end;
         }

@@ -20,7 +20,7 @@ MixedQuantityPattern malformed_pattern() {
     return {".", "$+", patterns().malformed_suffix};
 }
 
-std::optional<std::string> format(std::string_view candidate) {
+std::optional<std::string> format(std::string_view candidate, const MappedText&, std::size_t) {
     const auto match = parse_mixed_quantity(candidate, candidate_pattern());
     if (!match)
         return std::nullopt;
@@ -47,7 +47,8 @@ std::vector<MixedCandidateMatch> scan_candidate_matches(std::string_view text) {
     return scan_mixed_quantities(text, candidate_pattern(), MixedSearch::Candidate);
 }
 
-std::vector<MixedCandidateMatch> scan_malformed_matches(const Utf8Document& document) {
+std::vector<MixedCandidateMatch> scan_malformed_matches(const Utf8Document& document,
+                                                        const SourceRangeIndex&) {
     return scan_mixed_quantities(document.bytes, malformed_pattern(), MixedSearch::Malformed);
 }
 

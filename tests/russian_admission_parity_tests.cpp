@@ -67,6 +67,12 @@ std::vector<SourceRange> expand_reference_currency(const Utf8Document& document,
 }
 
 struct Checks {
+    struct RubleExpectation {
+        std::size_t start;
+        std::size_t window;
+        std::size_t refusal;
+    };
+
     std::size_t cases = 0;
     std::size_t failures = 0;
 
@@ -99,18 +105,47 @@ struct Checks {
                       << expected << " actual " << actual << '\n';
     }
 
-    void check(const std::string& input, const std::size_t begin = 0) {
+    void check(const std::string& input,
+               const std::size_t begin = 0,
+               const std::vector<RubleExpectation>& new_currency_contract = {}) {
         ++cases;
         const Utf8Document document(input);
-        const auto expected_unsupported = reference_ranges(input, unsupported_currency);
+        auto expected_unsupported = reference_ranges(input, unsupported_currency);
+        auto expected_cores = reference_ranges(input, currency);
+        auto expected_currency = reference_end(input, begin, currency);
+        for (const auto& test : new_currency_contract) {
+            // These rows explicitly prescribe no accepted core and either
+            // a complete refusal or no currency candidate. All other
+            // amounts in the input still use the frozen regex oracle.
+            const auto replace = [&](std::vector<SourceRange>& ranges, std::size_t length) {
+                const auto first =
+                    std::lower_bound(ranges.begin(),
+                                     ranges.end(),
+                                     test.start,
+                                     [](const SourceRange& range, std::size_t offset) {
+                                         return range.offset < offset;
+                                     });
+                const auto last =
+                    std::lower_bound(first,
+                                     ranges.end(),
+                                     test.start + test.window,
+                                     [](const SourceRange& range, std::size_t offset) {
+                                         return range.offset < offset;
+                                     });
+                const auto at = ranges.erase(first, last);
+                if (length)
+                    ranges.insert(at, {test.start, length});
+            };
+            replace(expected_cores, 0);
+            replace(expected_unsupported, test.refusal);
+            if (test.start == begin)
+                expected_currency = 0;
+        }
         ranges("measurement",
                input,
                reference_ranges(input, measurement),
                scan_admission_measurements(document));
-        ranges("currency",
-               input,
-               reference_ranges(input, currency),
-               scan_admission_currencies(document));
+        ranges("currency", input, expected_cores, scan_admission_currencies(document));
         ranges("unsupported core",
                input,
                expected_unsupported,
@@ -125,7 +160,6 @@ struct Checks {
             return end == 0 ? 0 : document.span_from_codepoints(point, end).byte_end;
         };
         const auto expected_measurement = reference_end(input, begin, measurement);
-        const auto expected_currency = reference_end(input, begin, currency);
         const auto expected_percent = reference_end(input, begin, percent);
         endpoint("anchored measurement",
                  input,
@@ -210,8 +244,37 @@ int main() {
                                      "...x",
                                      "; 4"}) {
                 const auto input = std::string(sign) + "2 " + unit + tail;
-                checks.check(input);
-                checks.check(std::string(prefix) + input + "; из 5 кг и 8 ₽", prefix.size());
+                const std::string_view word = unit;
+                const std::string_view ending = tail;
+                const bool short_form = word == "руб";
+                const bool full_form = word == "рублей" || word == "рубля" || word == "рубль";
+                const bool ordinary =
+                    word == "рубежей" ||
+                    (short_form && (ending == "а" || ending == "ё" || ending == "́а"));
+                const bool attached = ending == "_" || ending == "2" || ending == "xyz" ||
+                                      ending == "а" || ending == "ё" || ending == "é" ||
+                                      ending == "...x";
+                const bool marked = ending == "́" || ending == "́а" || ending == "́ слово";
+                const bool unsupported_sign =
+                    std::string_view(sign) == "+" || std::string_view(sign) == "−";
+                if (!ordinary && (short_form || full_form) && (attached || marked)) {
+                    // The grapheme-bearing forms have a dedicated combining
+                    // protector; only an unsupported sign belongs in the raw
+                    // currency refusal index for those rows.
+                    const auto word_bytes =
+                        (marked && ending == "́ слово")
+                            ? std::string_view("́").size() + input.size() - ending.size()
+                            : input.size();
+                    const auto refusal =
+                        attached || unsupported_sign || ending == "́а" ? word_bytes : 0;
+                    checks.check(input, 0, {{0, input.size(), refusal}});
+                    checks.check(std::string(prefix) + input + "; из 5 кг и 8 ₽",
+                                 prefix.size(),
+                                 {{prefix.size(), input.size(), refusal}});
+                } else {
+                    checks.check(input);
+                    checks.check(std::string(prefix) + input + "; из 5 кг и 8 ₽", prefix.size());
+                }
             }
         }
     }
@@ -240,12 +303,19 @@ int main() {
             }
         }
     }
-    for (const auto* input : {"2 руб.x",
-                              "2 руб..x",
-                              "2 руб...x",
-                              "2 руб....x",
-                              "2 руб.́ /4",
-                              "1 001,5 ₽/4 ₽",
+    for (const std::string_view bad : {"2 руб.x", "2 руб..x", "2 руб...x", "2 руб....x"})
+        checks.check(std::string(bad), 0, {{0, bad.size(), bad.size()}});
+    checks.check("2 руб.́ /4",
+                 0,
+                 {{0, std::string_view("2 руб.́ /4").size(), std::string_view("2 руб.́").size()}});
+    constexpr std::string_view three = "2 кг; ";
+    constexpr std::string_view four = "2 кг; 3 рубӄ; ";
+    checks.check(
+        "2 кг; 3 рубӄ; 4 рубš",
+        0,
+        {{three.size(), std::string_view("3 рубӄ").size(), 0},
+         {four.size(), std::string_view("4 рубš").size(), std::string_view("4 рубš").size()}});
+    for (const auto* input : {"1 001,5 ₽/4 ₽",
                               "+3 руб... /4 ₽",
                               "1 001 ₽; 2 ₽",
                               "1 001,1,234 руб.; 8 ₽",
@@ -254,7 +324,6 @@ int main() {
                               "1234 001 001,5 ₽",
                               "12 кг34 руб.#56 ₽; 7",
                               "1 001 ₽ 4 ₽",
-                              "2 кг; 3 рубӄ; 4 рубš",
                               "2 ₽́ /4; 3 руб.. 5 ₽"}) {
         checks.check(input);
     }
@@ -267,7 +336,7 @@ int main() {
     };
     for (const auto& test : {ProjectionCase{"2́ кг", 19},
                              ProjectionCase{"2́ руб...", 24},
-                             ProjectionCase{"2 руб́...x", 24},
+                             ProjectionCase{"2 руб́...x", 0},
                              ProjectionCase{"2́%", 15, CandidateSurfaceKind::Percent},
                              ProjectionCase{"2 кѓа", 19},
                              ProjectionCase{"2 м́а", 0},

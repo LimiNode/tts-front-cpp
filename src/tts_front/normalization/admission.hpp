@@ -49,10 +49,14 @@ enum class MixedRejection { Candidate, Boundary, Unparsed };
 // All offsets refer to one unedited document. A rejection takes precedence
 // over any proposed rewrite intersecting the same numeric surface.
 struct TypedCandidates {
-    TypedCandidates(Utf8Document input, SourceRangeIndex signed_colon_ranges);
+    TypedCandidates(Utf8Document input,
+                    SourceRangeIndex signed_colon_ranges,
+                    const std::vector<SourceRange>& technical);
     TypedCandidates(const TypedCandidates&) = delete;
     TypedCandidates& operator=(const TypedCandidates&) = delete;
     const Utf8Document document;
+    // Earlier owners constrain optional prefix expansion, not grouping.
+    SourceRangeIndex prior_owners;
     DecimalGroupIndex decimals;
     std::vector<SourceRange> groups;
     SourceRangeIndex grouping_barriers;
@@ -68,7 +72,8 @@ struct TypedCandidates {
     };
     std::vector<ContextReading> contextual_readings;
 
-    void reject_mixed(SourceRange range, MixedRejection reason);
+    void reject_mixed(SourceRange range, MixedRejection reason, bool complete_refusal = false);
+    void reject_complete(SourceRange range);
     void reject_marked(SourceRange range);
     bool has_proposed_edit(SourceRange range) const;
     void reject_local(SourceRange range, const char* message);
@@ -79,6 +84,7 @@ struct TypedCandidates {
   private:
     SourceRangeIndex signed_colon_ranges;
     SourceRangeIndex marked;
+    SourceRangeIndex complete_refusals;
     std::map<std::size_t, MixedRejection> mixed_reasons;
     std::map<std::size_t, const char*> local_reasons;
 };

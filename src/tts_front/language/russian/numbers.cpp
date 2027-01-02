@@ -1,5 +1,7 @@
 #include "tts_front/language/russian.hpp"
 
+#include <cstdlib>
+
 namespace tts_front::detail::russian {
 
 const char* const ones[] = {"ноль",        "один",       "два",          "три",
@@ -27,7 +29,20 @@ const char* const hundreds[] = {"",
                                 "семьсот",
                                 "восемьсот",
                                 "девятьсот"};
-std::string under_1000(int n) {
+std::string plural_form(long long value, const char* one, const char* few, const char* many) {
+    const auto n = std::llabs(value) % 100;
+    const auto last = n % 10;
+    if (n >= 11 && n <= 19)
+        return many;
+    if (last == 1)
+        return one;
+    if (last >= 2 && last <= 4)
+        return few;
+    return many;
+}
+
+namespace {
+std::string under_1000(int n, bool feminine, CardinalCase form) {
     std::string result;
     if (n >= 100) {
         result += hundreds[n / 100];
@@ -35,71 +50,57 @@ std::string under_1000(int n) {
         if (n)
             result += " ";
     }
-    if (n < 20) {
-        if (n)
-            result += ones[n];
-    } else {
+    if (n >= 20) {
         result += tens[n / 10];
-        if (n % 10)
-            result += " " + std::string(ones[n % 10]);
+        n %= 10;
+        if (n)
+            result += ' ';
     }
+    // Select the unit while its value is still known. Teens are indivisible.
+    if (feminine && n == 1)
+        result += form == CardinalCase::Accusative ? "одну" : "одна";
+    else if (feminine && n == 2)
+        result += "две";
+    else if (n)
+        result += ones[n];
     return result.empty() ? "ноль" : result;
 }
-std::string number(long long n) {
+
+std::string cardinal(long long n, bool feminine, CardinalCase form) {
     if (n < 0)
-        return "минус " + number(-n);
+        return "минус " + cardinal(-n, feminine, form);
     if (n < 1000)
-        return under_1000(static_cast<int>(n));
-    if (n < 1000000) {
-        const int thousands = static_cast<int>(n / 1000);
-        const int rest = static_cast<int>(n % 1000);
-        std::string thousands_word = thousands == 1   ? "одна"
-                                     : thousands == 2 ? "две"
-                                                      : under_1000(thousands);
-        const int last_two = thousands % 100;
-        const int last_digit = thousands % 10;
-        if (!(last_two >= 11 && last_two <= 14)) {
-            if (last_digit == 1) {
-                const auto at = thousands_word.rfind("один");
-                if (at != std::string::npos)
-                    thousands_word.replace(at, std::string("один").size(), "одна");
-            } else if (last_digit == 2) {
-                const auto at = thousands_word.rfind("два");
-                if (at != std::string::npos)
-                    thousands_word.replace(at, std::string("два").size(), "две");
-            }
-        }
-        std::string result = thousands_word;
-        result += (thousands % 10 == 1 && thousands % 100 != 11) ? " тысяча"
-                  : (thousands % 10 >= 2 && thousands % 10 <= 4 &&
-                     (thousands % 100 < 10 || thousands % 100 >= 20))
-                      ? " тысячи"
-                      : " тысяч";
-        if (rest)
-            result += " " + under_1000(rest);
-        return result;
-    }
-    if (n < 1000000000) {
-        const int millions = static_cast<int>(n / 1000000);
-        const int rest = static_cast<int>(n % 1000000);
-        std::string result =
-            number(millions) +
-            ((millions % 100 >= 11 && millions % 100 <= 14)
-                 ? " миллионов"
-                 : (millions % 10 == 1
-                        ? " миллион"
-                        : (millions % 10 >= 2 && millions % 10 <= 4 ? " миллиона" : " миллионов")));
-        if (rest)
-            result += " " + number(rest);
-        return result;
-    }
-    return std::to_string(n);
+        return under_1000(static_cast<int>(n), feminine, form);
+    if (n >= 1000000000)
+        return std::to_string(n);
+
+    const bool thousands = n < 1000000;
+    const auto scale = thousands ? 1000 : 1000000;
+    const int count = static_cast<int>(n / scale);
+    const auto noun =
+        thousands
+            ? plural_form(
+                  count, form == CardinalCase::Accusative ? "тысячу" : "тысяча", "тысячи", "тысяч")
+            : plural_form(count, "миллион", "миллиона", "миллионов");
+    auto result = under_1000(count, thousands, form) + " " + noun;
+    if (n % scale)
+        result += " " + cardinal(n % scale, feminine, form);
+    return result;
+}
+} // namespace
+
+std::string number(long long value) {
+    return cardinal(value, false, CardinalCase::Nominative);
 }
 
-std::string number_for_token(std::string_view token, long long value) {
+std::string feminine_number(long long value, CardinalCase form) {
+    return cardinal(value, true, form);
+}
+
+std::string number_for_token(std::string_view token, long long value, CardinalCase form) {
     if (value == 0 && !token.empty() && token.front() == '-')
         return "минус ноль";
-    return number(value);
+    return cardinal(value, false, form);
 }
 
 } // namespace tts_front::detail::russian
