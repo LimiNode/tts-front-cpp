@@ -405,8 +405,12 @@ collect_typed_continuations(const MappedText& text,
 
     auto technical = technical_ranges.begin();
     SourceRangeIndex complete;
-    for (const auto& range :
-         scan_unsupported_currency(document, candidates.prior_owners, &complete)) {
+    SourceRangeIndex shields;
+    const auto currency =
+        scan_unsupported_currency(document, candidates.prior_owners, &complete, &shields);
+    for (const auto& shield : shields)
+        warnings.preserve(text.source_range(shield.offset, shield.offset + shield.length));
+    for (const auto& range : currency) {
         const auto end = range.offset + range.length;
         while (technical != technical_ranges.end() &&
                technical->offset + technical->length <= range.offset)

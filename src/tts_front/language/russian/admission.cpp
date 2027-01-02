@@ -485,14 +485,15 @@ std::vector<SourceRange> scan_admission_currencies(const Utf8Document& document)
     return scan_typed_matches(document, TypedSuffix::Currency);
 }
 
-static std::vector<SourceRange> unsupported_currency_cores(const Utf8Document& document,
-                                                           const SourceRangeIndex& owners,
-                                                           SourceRangeIndex* complete_refusals) {
+static std::vector<SourceRange>
+unsupported_currency_cores(const Utf8Document& document,
+                           const SourceRangeIndex& owners,
+                           SourceRangeIndex* complete_refusals,
+                           std::optional<NumericSurfaceIndex>& scientific) {
     std::vector<SourceRange> ranges;
     if (!document.valid)
         return ranges;
     GroupedCurrencyTail grouped;
-    std::optional<NumericSurfaceIndex> scientific;
     const NumericSurfaceRange* current_scientific = nullptr;
     std::size_t scientific_core_end = 0;
     for (std::size_t point = 0; point < document.points.size();) {
@@ -616,31 +617,43 @@ static std::vector<SourceRange> unsupported_currency_cores(const Utf8Document& d
 }
 
 std::vector<SourceRange> scan_unsupported_currency_cores(const Utf8Document& document) {
-    return unsupported_currency_cores(document, {}, nullptr);
+    std::optional<NumericSurfaceIndex> scientific;
+    return unsupported_currency_cores(document, {}, nullptr, scientific);
 }
 
 std::vector<SourceRange> scan_unsupported_currency(const Utf8Document& document,
                                                    const SourceRangeIndex& owners,
-                                                   SourceRangeIndex* complete_refusals) {
+                                                   SourceRangeIndex* complete_refusals,
+                                                   SourceRangeIndex* shields) {
     std::vector<SourceRange> ranges;
     SourceRangeIndex local_refusals;
     auto& complete = complete_refusals ? *complete_refusals : local_refusals;
-    const auto cores = unsupported_currency_cores(document, owners, &complete);
+    std::optional<NumericSurfaceIndex> scientific;
+    const auto cores = unsupported_currency_cores(document, owners, &complete, scientific);
     if (cores.empty())
         return ranges;
     AdmissionCursor cursor(document);
     for (auto it = cores.begin(); it != cores.end(); ++it) {
         const auto& core = *it;
         const auto next = it + 1;
-        // An older owner already protects this legacy anchor. Do not use
-        // that anchor's speculative continuation to absorb a complete right
-        // refusal just because it starts immediately after a currency symbol.
-        if (next != cores.end() && core.offset + core.length == next->offset &&
-            owners.overlaps({core.offset, 1}) && !owners.overlaps({next->offset, 1}) &&
-            !complete.overlaps({core.offset, 1}) && complete.overlaps({next->offset, 1}))
-            continue;
         const auto continuation_begin =
             codepoint_index_at_or_after(document, core.offset + core.length);
+        // Keep the left anchor opaque when shielding a distinct field on
+        // its right. Dropping it would expose part of an identifier to the
+        // technical pass once an edit hides the first digit of the amount.
+        if (next != cores.end() && owners.overlaps({core.offset, 1}) &&
+            !complete.overlaps({core.offset, 1}) && complete.overlaps({next->offset, 1})) {
+            auto right = continuation_begin;
+            while (right < document.points.size() &&
+                   text::is_group_space(document.points[right].value))
+                ++right;
+            if (right < document.points.size() && document.points[right].offset == next->offset) {
+                if (shields && (!scientific || !scientific->contains(codepoint_index_at_or_after(
+                                                   document, core.offset))))
+                    shields->insert(core);
+                continue;
+            }
+        }
         const auto end =
             scan_admission(document, continuation_begin, CandidateSurfaceKind::Currency, &cursor)
                 .end;

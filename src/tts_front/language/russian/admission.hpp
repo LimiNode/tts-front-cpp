@@ -45,9 +45,12 @@ std::optional<SourceRange> scan_combining_suffix(const Utf8Document& document,
 // The returned spans include typed continuations, but stop before an
 // independent following number (for example, `+2,50 руб. 3`).
 // Optional currency prefixes cannot bridge a prior technical or numeric owner.
+// An owned anchor shielding the left token is not another refusal; it
+// must never enter mixed admission or expand into its right neighbor.
 std::vector<SourceRange> scan_unsupported_currency(const Utf8Document& document,
                                                    const SourceRangeIndex& owners = {},
-                                                   SourceRangeIndex* complete_refusals = nullptr);
+                                                   SourceRangeIndex* complete_refusals = nullptr,
+                                                   SourceRangeIndex* shields = nullptr);
 
 // Raw grammar matches in source order, before shared admission or merging.
 std::vector<SourceRange> scan_unsupported_currency_cores(const Utf8Document& document);
