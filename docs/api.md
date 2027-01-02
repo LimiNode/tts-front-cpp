@@ -28,10 +28,16 @@ language, for example:
 | `RTX 4090` | `0:8`, including the space and digits | `эр ти икс сорок девяносто` |
 | `HTTP/2` | `0:6`, including the slash and digit | `аш ти ти пи два` |
 
-For custom rendering, merge the two lists by source offset. Walk the unchanged
-source once: copy the gap before each interval, emit its replacement once, and
-advance to its end. Neither emit words inside that interval separately nor copy
-separators or combining marks swallowed by it. Preserve bytes outside the
+Neither list is guaranteed to be sorted. For custom rendering, combine the two
+lists and sort the combined edits by increasing byte offset in `normalized_text`.
+For example, with Russian, initialism expansion and dictionary replacements for
+`HTTP/2` and `замок`, the input `HTTP/2 и замок, RTX 4090 и МГУ` can yield
+dictionary offsets `10, 0` and automatic offsets `34, 22`. Replay the edits at
+`0, 10, 22, 34` to obtain `протокол и крепость, эр ти икс сорок девяносто и эм гэ у`.
+
+Walk the unchanged source once: copy the gap before each interval, emit its
+replacement once, and advance to its end. Skip words, separators, and combining
+marks already covered by the interval. Preserve bytes outside the
 intervals, including explicit accents. Both technical defaults and optional
 initialism expansion can produce `automatic_rewrites`; technical reading does
 not require `expand_initialisms`.

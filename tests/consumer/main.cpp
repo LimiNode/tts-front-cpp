@@ -115,18 +115,38 @@ bool pronunciation_contract(const TextFrontend& frontend, bool diagnostics) {
     if (!matches(combined, "аш ти ти пи два: город, здание. Да́.") ||
         combined.dictionary_replacements.size() != 2 || combined.automatic_rewrites.size() != 1)
         return false;
-    const auto& token = combined.dictionary_replacements[0];
-    const auto& phrase = combined.dictionary_replacements[1];
-    return token.offset == 8 && token.input == "село́" && token.output == "город" &&
-           has_dictionary_stress(combined, "село́", 8, 0) &&
-           phrase.offset == std::string_view("HTTP/2: село́, ").size() &&
-           phrase.input == "этот дом" && phrase.output == "здание" &&
+    const auto has_edit = [&](std::size_t offset, std::string_view input, std::string_view output) {
+        return std::any_of(combined.dictionary_replacements.begin(),
+                           combined.dictionary_replacements.end(),
+                           [&](const auto& entry) {
+                               return entry.offset == offset && entry.input == input &&
+                                      entry.output == output;
+                           });
+    };
+    return has_edit(8, "село́", "город") && has_dictionary_stress(combined, "село́", 8, 0) &&
+           has_edit(std::string_view("HTTP/2: село́, ").size(), "этот дом", "здание") &&
            std::any_of(combined.stress_decisions.begin(),
                        combined.stress_decisions.end(),
                        [](const auto& d) {
                            return d.word == "этот дом" && d.from_dictionary &&
                                   d.stressed_vowel == 0;
                        });
+}
+
+bool mixed_rewrites(const TextFrontend& frontend) {
+    PronunciationDictionary dictionary;
+    if (!dictionary.add_token("HTTP/2", "протокол", 1) ||
+        !dictionary.add_token("замок", "крепость", 0))
+        return false;
+    TextFrontendOptions options;
+    options.language = Language::Russian;
+    options.stress_mode = StressMode::DictionaryOnly;
+    options.expand_initialisms = true;
+    options.dictionary = &dictionary;
+    const auto result = frontend.process("HTTP/2 и замок, RTX 4090 и МГУ", options);
+    // Either list can arrive out of order. Check the replay, not the storage order.
+    return result.dictionary_replacements.size() == 2 && result.automatic_rewrites.size() == 2 &&
+           matches(result, "протокол и крепость, эр ти икс сорок девяносто и эм гэ у");
 }
 
 } // namespace
@@ -136,7 +156,7 @@ int main() {
     TextFrontendOptions options;
     options.language = Language::English;
     const auto result = frontend.process("There are 2 voices.", options);
-    if (result.normalized_text != "There are two voices.")
+    if (result.normalized_text != "There are two voices." || !mixed_rewrites(frontend))
         return 1;
     for (bool diagnostics : {false, true}) {
         if (!pronunciation_contract(frontend, diagnostics)) {
