@@ -1511,7 +1511,12 @@ std::size_t scan_spaced_numeric_continuation_impl(const Utf8Document& document,
 
     auto numeric_begin = connector + 1;
     const auto numeric_start = numeric_begin;
-    while (numeric_begin < points.size() && text::is_horizontal_space(points[numeric_begin].value))
+    const bool currency_prefix = kind == CandidateSurfaceKind::SignedColon && connector != begin &&
+                                 text::is_currency_symbol(value);
+    // Match the currency operand walker's whitespace grammar before
+    // falling back to an attached connector at the same symbol.
+    const auto space = currency_prefix ? text::is_group_space : text::is_horizontal_space;
+    while (numeric_begin < points.size() && space(points[numeric_begin].value))
         ++numeric_begin;
     if (kind == CandidateSurfaceKind::Date && numeric_begin != numeric_start && value != '%')
         return begin;
@@ -1522,8 +1527,7 @@ std::size_t scan_spaced_numeric_continuation_impl(const Utf8Document& document,
     // A symbol introducing a separate amount belongs to that field.
     // An attached connector or a postfix such as " $/4" stays with
     // the left expression. Decide before publishing the colon owner.
-    if (kind == CandidateSurfaceKind::SignedColon && connector != begin &&
-        text::is_currency_symbol(value) && is_numeric_surface_start(document, numeric_begin))
+    if (currency_prefix && is_numeric_surface_start(document, numeric_begin))
         return begin;
     // A combining mark immediately after a connector is part of the same
     // unsupported compound. If a numeric token follows it, consume that token
