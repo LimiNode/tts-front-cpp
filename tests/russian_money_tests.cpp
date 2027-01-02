@@ -99,6 +99,13 @@ bool technical_neighbors(const TextFrontendOptions& options, int mode) {
         const auto spoken = std::string(token.russian) + " ₽2руб.7кг; три";
         ok =
             check(options, {input, expected, spoken}, mode == 1 && token.latin, {"2руб.7кг"}) && ok;
+        const auto joined = std::string(token.input) + "$2руб.7кг; 3";
+        const auto normalized = std::string(token.input) + "$2руб.7кг; три";
+        const auto reading =
+            std::string(mode == 2 ? token.english : token.russian) + "$2руб.7кг; три";
+        ok = check(
+                 options, {joined, normalized, reading}, mode == 1 && token.latin, {"$2руб.7кг"}) &&
+             ok;
     }
     return ok;
 }
@@ -142,7 +149,14 @@ bool adjacent_refusals(const TextFrontendOptions& options, int mode) {
                mode == 1,
                {"2 500,45руб.7кг"}) &&
          ok;
-    ok = check(options, {"v1.2$2руб.7кг; 3", "v1.2$2руб.7кг; три"}, mode == 1, {"$2руб.7кг"}) && ok;
+    for (const std::string tail : {"7%", "7руб.", "7кг"}) {
+        const auto amount = "2 500,45руб." + tail;
+        for (const std::string symbol : {"$", "€", "₽"}) {
+            const auto fields = "Итого:−2 " + symbol + amount;
+            const auto right = symbol == "₽" ? amount : symbol + amount;
+            ok = check(options, {fields + "; 3", fields + "; три"}, false, {"−2", right}) && ok;
+        }
+    }
     ok =
         check(options, {"1e+2рубx; 3 руб.", "1e+2рубx; три рубля."}, mode != 0, {"1e+2рубx"}) && ok;
     ok = check(options,

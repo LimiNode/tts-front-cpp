@@ -37,6 +37,23 @@ int main() {
             return 1;
     }
 
+    for (const std::string token : {"v1.2", "HTTP/2", "RTX 4090", "192.168.1.1"}) {
+        const auto input = token + "$2руб.7кг";
+        std::vector<SourceRange> barriers;
+        const auto ranges = technical::scan_protected_ranges(Utf8Document(input), &barriers);
+        for (const auto& owners : {ranges, barriers})
+            if (owners.size() != 1 || owners.front().offset != 0 ||
+                owners.front().length != token.size())
+                return 1;
+    }
+    for (const std::string token :
+         {"https://host.example/v1.2$2", "user2@example.org", "API-2$2"}) {
+        const auto ranges = technical::scan_protected_ranges(Utf8Document(token));
+        if (ranges.size() != 1 || ranges.front().offset != 0 ||
+            ranges.front().length != token.size())
+            return 1;
+    }
+
     const auto check_email_scanner = [](technical::Pattern pattern) {
         for (const auto* prefix : {"", " ", "_", "1", "x", ".", "+", "ж", "́"}) {
             for (const auto* local : {"a",
