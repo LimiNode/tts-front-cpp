@@ -26,6 +26,13 @@ std::size_t scan_candidate_continuation_impl(const Utf8Document& document,
                                              CandidateSurfaceKind kind,
                                              NumericScanCursor* memo);
 
+bool exponent_marker_at(const Utf8Document& document, std::size_t point) {
+    const auto& points = document.points;
+    return point && point < points.size() &&
+           (points[point].value == 'e' || points[point].value == 'E') &&
+           text::is_digit(points[point - 1].value);
+}
+
 NumericSurface scan_numeric_surface_impl(const Utf8Document& document,
                                          std::size_t begin,
                                          CandidateSurfaceKind kind,
@@ -436,8 +443,7 @@ NumericSurface scan_numeric_surface_impl(const Utf8Document& document,
     auto surface = scan_numeric_prefix(document, begin);
     if (!surface.valid())
         return surface;
-    if (surface.end < document.points.size() &&
-        (document.points[surface.end].value == 'e' || document.points[surface.end].value == 'E')) {
+    if (exponent_marker_at(document, surface.end)) {
         surface.exponent = ExponentState::Incomplete;
         ++surface.end;
         if (surface.end < document.points.size() && (document.points[surface.end].value == '+' ||
@@ -1213,7 +1219,10 @@ std::size_t scan_currency_prefix_begin(const Utf8Document& document,
     auto sign = prefix;
     while (sign > 0 && space(points[sign - 1].value))
         --sign;
-    if (sign > 0 && text::is_numeric_sign(points[sign - 1].value))
+    // Across a field gap a sign attached to an exponent is not a
+    // unary sign of the currency. A joined compound stays indivisible.
+    if (sign > 0 && text::is_numeric_sign(points[sign - 1].value) &&
+        !(sign < prefix && sign >= 2 && exponent_marker_at(document, sign - 2)))
         prefix = sign - 1;
     return prefix;
 }
