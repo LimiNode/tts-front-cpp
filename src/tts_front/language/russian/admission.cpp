@@ -463,6 +463,41 @@ struct GroupedCurrencyTail {
     }
 };
 
+// Return a byte start only for an independent refusal. A raw suffix on
+// digits already inside an identifier is still a grammar match, not its
+// own field. An explicit prefix can introduce a distinct right amount.
+std::optional<std::size_t> currency_refusal_start(const Utf8Document& document,
+                                                  SourceSpan core,
+                                                  const SourceRangeIndex& owners,
+                                                  const std::vector<SourceRange>& previous) {
+    const auto prefix =
+        scan_currency_prefix_begin(document, core.codepoint_begin, CurrencyPrefixSpace::Group);
+    if (prefix < core.codepoint_begin) {
+        const auto symbol = document.points[prefix].offset;
+        auto head = symbol;
+        // A symbol can also be the postfix of the previous field. Check
+        // that owner before attaching it to a new amount.
+        if (!previous.empty()) {
+            const auto& left = previous.back();
+            const auto end = left.offset + left.length;
+            if (left.offset < symbol && symbol < end && end <= core.byte_begin)
+                head = left.offset;
+        }
+        const auto owner = owners.first_overlap({head, core.byte_begin - head});
+        if (!owner)
+            return symbol;
+        // A tentative identifier ending inside the amount cannot keep
+        // just its prefix and the first digits.
+        const auto end = owner->offset + owner->length;
+        if (core.byte_begin < end && end < core.byte_end)
+            return symbol;
+    }
+    const auto prior = owners.first_overlap({core.byte_begin, 1});
+    if (prior && prior->offset < core.byte_begin)
+        return std::nullopt;
+    return core.byte_begin;
+}
+
 } // namespace
 
 std::size_t scan_admission_measurement_at(const Utf8Document& document, const std::size_t point) {
@@ -571,43 +606,13 @@ unsupported_currency_cores(const Utf8Document& document,
             end = grouped_symbol;
         }
         if (end != 0) {
-            const auto amount = begin;
-            if (complete) {
-                const auto prefix =
-                    scan_currency_prefix_begin(document, begin, CurrencyPrefixSpace::Group);
-                if (prefix < begin) {
-                    const auto core_byte = document.points[begin].offset;
-                    const auto prefix_byte = document.points[prefix].offset;
-                    auto possible_head = prefix_byte;
-                    // This symbol can already end a preceding currency core. Joining
-                    // it must not make an independent refusal part of an earlier owner.
-                    if (!ranges.empty()) {
-                        const auto& left = ranges.back();
-                        const auto left_end = left.offset + left.length;
-                        if (left.offset < prefix_byte && prefix_byte < left_end &&
-                            left_end <= core_byte)
-                            possible_head = left.offset;
-                    }
-                    const auto owner =
-                        owners.first_overlap({possible_head, core_byte - possible_head});
-                    // A tentative identifier ending inside the amount cannot
-                    // take just its currency prefix and first group. A prior
-                    // *complete* token or a preceding postfix still owns it.
-                    const auto finish = document.span_from_codepoints(begin, end).byte_end;
-                    if (!owner || (owner->offset + owner->length > core_byte &&
-                                   owner->offset + owner->length < finish))
-                        begin = prefix;
-                }
-            }
-            const auto span = document.span_from_codepoints(begin, end);
-            ranges.push_back({span.byte_begin, span.byte_end - span.byte_begin});
-            if (complete && complete_refusals) {
-                // A suffix found on an identifier's own digits does not
-                // create an independent field. An explicit prefix can.
-                const auto prior = owners.first_overlap({span.byte_begin, 1});
-                if (begin < amount || !prior || prior->offset == span.byte_begin)
-                    complete_refusals->insert(ranges.back());
-            }
+            const auto core = document.span_from_codepoints(begin, end);
+            const auto refusal =
+                complete ? currency_refusal_start(document, core, owners, ranges) : std::nullopt;
+            const auto start = refusal.value_or(core.byte_begin);
+            ranges.push_back({start, core.byte_end - start});
+            if (refusal && complete_refusals)
+                complete_refusals->insert(ranges.back());
         }
         point = end != 0 ? end : numeric.digits_end;
     }
