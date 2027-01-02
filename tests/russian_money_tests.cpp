@@ -39,7 +39,69 @@ bool check(const TextFrontendOptions& options,
         return true;
     std::cerr << test.input << " => " << result.normalized_text << " / "
               << result.pronunciation_text << " warnings=" << result.warnings.size() << '\n';
+    for (const auto& warning : result.warnings)
+        std::cerr << warning.offset << ':' << warning.length << ' ' << warning.message << '\n';
     return false;
+}
+
+bool connected_amounts(const TextFrontendOptions& options, bool automatic) {
+    bool ok = check(
+        options,
+        {"Тариф 2 руб.×1 250+2 500 рублей за месяц.", "Тариф 2 руб.×1 250+2 500 рублей за месяц."},
+        automatic,
+        {"2 руб.×1 250+2 500"});
+    for (const std::string op : {"×", "÷"}) {
+        for (const std::string gap : {" ", "\u00a0", "\u202f"}) {
+            for (const auto& prefix : {"2 руб" + op + "2+",
+                                       "2 руб" + op + "2+3+",
+                                       "2 руб" + op + "2" + op + "-",
+                                       "2 руб." + op + "1 250+"}) {
+                const auto amount = prefix + "100" + gap + "000";
+                const auto display = options.cleanup_spacing ? prefix + "100 000" : amount;
+                const auto input = "Цена " + amount + "; 4";
+                const auto expected = "Цена " + display + "; четыре";
+                ok = check(options, {input, expected}, automatic, {amount}) && ok;
+            }
+        }
+    }
+    return check(options,
+                 {"Цена 2 руб1,2-2 500,50 кг; 4", "Цена 2 руб1,2-2 500,50 кг; четыре"},
+                 false,
+                 {"2 руб1,2-2 500,50"}) &&
+           ok;
+}
+
+bool adjacent_refusals(const TextFrontendOptions& options, int mode) {
+    bool ok = true;
+    for (const std::string sign : {"+", "-", "−"}) {
+        const auto lhs = sign + "2";
+        for (const std::string symbol : {"$", "€"}) {
+            const auto rhs = symbol + "2 500 руб.7кг";
+            const auto fields = "Итого:" + lhs + " " + rhs;
+            const auto input = fields + "; 3";
+            const auto expected = fields + "; три";
+            ok = check(options, {input, expected}, false, {lhs, rhs}) && ok;
+        }
+    }
+    ok = check(options,
+               {"v1.2 ₽2 500,45руб.7кг; 3", "v1.2 ₽2 500,45руб.7кг; три"},
+               mode == 1,
+               {"2 500,45руб.7кг"}) &&
+         ok;
+    ok = check(options,
+               {"v1.2 ₽ 2 500,45руб.7кг; 3", "v1.2 ₽ 2 500,45руб.7кг; три"},
+               mode == 1,
+               {"2 500,45руб.7кг"}) &&
+         ok;
+    ok = check(options, {"v1.2$2руб.7кг; 3", "v1.2$2руб.7кг; три"}, mode == 1, {"$2руб.7кг"}) && ok;
+    ok =
+        check(options, {"1e+2рубx; 3 руб.", "1e+2рубx; три рубля."}, mode != 0, {"1e+2рубx"}) && ok;
+    ok = check(options,
+               {"1e+2рублейка; 3; 4; 5", "1e+2рублейка; три; четыре; пять"},
+               mode == 1,
+               {"1e+2рублейка"}) &&
+         ok;
+    return ok;
 }
 
 constexpr Reading amounts[] = {
@@ -86,6 +148,8 @@ int main() {
                 options.language = Language::Russian;
             if (mode == 2)
                 options.mixed_language_policy = MixedLanguagePolicy::SegmentCandidates;
+            passed = connected_amounts(options, mode != 0) && passed;
+            passed = adjacent_refusals(options, mode) && passed;
             for (const auto& test : amounts)
                 passed = check(options, test) && passed;
             for (const std::string_view amount : {"1250 рублейка",
