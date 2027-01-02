@@ -404,7 +404,9 @@ collect_typed_continuations(const MappedText& text,
                      year.attached || year.form == YearForm::Range);
 
     auto technical = technical_ranges.begin();
-    for (const auto& range : scan_unsupported_currency(document, candidates.prior_owners)) {
+    SourceRangeIndex complete;
+    for (const auto& range :
+         scan_unsupported_currency(document, candidates.prior_owners, &complete)) {
         const auto end = range.offset + range.length;
         while (technical != technical_ranges.end() &&
                technical->offset + technical->length <= range.offset)
@@ -415,6 +417,8 @@ collect_typed_continuations(const MappedText& text,
         if (technical != technical_ranges.end() && technical->offset <= range.offset &&
             !rejected.overlaps(range))
             warnings.preserve(text.source_range(range.offset, end));
+        else if (complete.overlaps(range))
+            candidates.reject_complete(range);
         else
             rejected.insert(range);
     }

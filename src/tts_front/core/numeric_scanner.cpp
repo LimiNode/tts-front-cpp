@@ -1069,6 +1069,15 @@ std::size_t scan_candidate_continuation_impl(const Utf8Document& document,
             break;
         }
         const auto connector_point = end;
+        if (kind == CandidateSurfaceKind::SignedColon && text::is_currency_symbol(value)) {
+            // A joined currency infix owns a whole operand. The generic
+            // connector fallback below only knows about one more run.
+            const auto amount_end = rejected_operand_end(document, connector_point);
+            if (amount_end > connector_point) {
+                end = amount_end;
+                continue;
+            }
+        }
         ++end;
         // A typed candidate may continue through a connector followed by
         // horizontal space (for example `2024% 4` or `kg# foo`).  Keep the
@@ -1499,6 +1508,12 @@ std::size_t scan_spaced_numeric_continuation_impl(const Utf8Document& document,
     if (connector == connector_start && numeric_begin == numeric_start)
         return begin;
     if (numeric_begin >= points.size())
+        return begin;
+    // A symbol introducing a separate amount belongs to that field.
+    // An attached connector or a postfix such as " $/4" stays with
+    // the left expression. Decide before publishing the colon owner.
+    if (kind == CandidateSurfaceKind::SignedColon && connector != begin &&
+        text::is_currency_symbol(value) && is_numeric_surface_start(document, numeric_begin))
         return begin;
     // A combining mark immediately after a connector is part of the same
     // unsupported compound. If a numeric token follows it, consume that token

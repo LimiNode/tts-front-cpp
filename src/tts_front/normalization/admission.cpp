@@ -51,18 +51,27 @@ void TypedCandidates::build_groups(const std::vector<SourceRange>& technical_bar
         if (malformed_groups.overlaps(core))
             rejected.insert(core);
     typed_cores.extend_overlaps(groups);
-    // An objection already displaced by an earlier owner cannot absorb
-    // a separate rejection through a newly discovered grouping extent.
+    // Drop speculative lookahead into an earlier field, but never let it
+    // erase a confirmed refusal to its right. These retain their original
+    // bounds independently of any merged proposals in rejected.
     rejected.discard_overlaps(signed_colon_ranges);
+    for (const auto& range : complete_refusals)
+        rejected.insert(range);
+}
+
+void TypedCandidates::reject_complete(SourceRange range) {
+    rejected.insert(range);
+    complete_refusals.insert(range);
 }
 
 void TypedCandidates::reject_mixed(SourceRange range,
                                    MixedRejection reason,
                                    bool complete_refusal) {
     mixed_reasons.emplace(range.offset, reason);
-    rejected.insert(range);
     if (complete_refusal)
-        complete_refusals.insert(range);
+        reject_complete(range);
+    else
+        rejected.insert(range);
 }
 
 void TypedCandidates::reject_marked(SourceRange range) {
@@ -98,13 +107,34 @@ void TypedCandidates::apply(MappedText& text,
     for (const auto& range : decimals.connected_groups())
         rejected.insert(range);
     rejected.extend_overlaps(groups);
+    // Partial overlaps join whole fields, never subtract a byte prefix
+    // from a magnitude. The separated-field decision has already been
+    // made by the scanner. Reconcile before accepting even one edit.
+    for (const auto& owner : signed_colon_ranges)
+        if (complete_refusals.overlaps(owner))
+            rejected.insert(owner);
+    auto colon = signed_colon_ranges.begin();
     std::vector<SourceEdit> edits;
     std::vector<SourceRange> marked_sources;
     std::vector<std::pair<SourceRange, const char*>> local;
     for (const auto& range : rejected) {
         const auto end = range.offset + range.length;
-        if (overlaps_preserved_range(text, range.offset, end))
+        if (overlaps_preserved_range(text, range.offset, end)) {
+            if (!complete_refusals.overlaps(range))
+                continue;
+            while (colon != signed_colon_ranges.end() && colon->offset < range.offset)
+                ++colon;
+            while (colon != signed_colon_ranges.end() && colon->offset < end) {
+                if (colon->offset != range.offset || colon->length != range.length)
+                    warnings.replace_warning(
+                        WarningCode::UnresolvedNumber,
+                        text.source_range(colon->offset, colon->offset + colon->length),
+                        unsupported_numeric_message,
+                        text.source_range(range.offset, end));
+                ++colon;
+            }
             continue;
+        }
         const auto mixed = mixed_reasons.lower_bound(range.offset);
         if (mixed != mixed_reasons.end() && mixed->first < end) {
             // A boundary or parse failure only describes the original

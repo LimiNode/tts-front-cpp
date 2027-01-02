@@ -114,6 +114,12 @@ bool adjacent_refusals(const TextFrontendOptions& options, int mode) {
         const auto input = "Итого:" + attached + "; 3";
         const auto expected = "Итого:" + attached + "; три";
         ok = check(options, {input, expected}, false, {attached}) && ok;
+        const auto magnitude = lhs + "$2 500 000";
+        ok = check(options,
+                   {"Итого:" + magnitude + "; 3", "Итого:" + magnitude + "; три"},
+                   false,
+                   {magnitude}) &&
+             ok;
         ok = check(options,
                    {"Итого:" + lhs + " $/4; 3", "Итого:" + lhs + " $/4; три"},
                    false,

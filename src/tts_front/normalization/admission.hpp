@@ -73,6 +73,7 @@ struct TypedCandidates {
     std::vector<ContextReading> contextual_readings;
 
     void reject_mixed(SourceRange range, MixedRejection reason, bool complete_refusal = false);
+    void reject_complete(SourceRange range);
     void reject_marked(SourceRange range);
     bool has_proposed_edit(SourceRange range) const;
     void reject_local(SourceRange range, const char* message);
