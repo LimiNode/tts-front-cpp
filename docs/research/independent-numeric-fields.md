@@ -278,11 +278,21 @@ does not change script detection. Separated signs and the operators `=`
 and `*` introduce their own field. Postfix connectors can still bind across
 a gap. Unsupported chains are not arithmetic or phone-number readings.
 
+Decide that a separated operator starts a field before considering its
+operand as a continuation. A sign on that field does not change the split.
+The grouped operand and opaque numeric continuation scans both stop at
+clause separators (`;`, `!`, `?`), including after a connector and digits.
+Postfix validation may extend through numeric material, not across that
+boundary. Parenthesized digits inside an opaque token retain their prior
+grammar.
+
 | RU input, cleanup off | Original byte ranges and independent readings |
 | --- | --- |
 | `Вес АБ-7,1; 1 200,50 кг; 4` | `11:4` and `17:8`; the unit stays literal and four is read |
 | `Сумма 1234,56+2+100 000+100 000 руб.; 4` | `11:25` covers both groups; four is read |
 | `Сумма 1234,56+2 =100 000; 4` | `11:9`; both one hundred thousand and four are read |
+| `Сумма 1234,56+2 =-100 000 руб.; 4` | `11:9`; the signed sum and four are read separately |
+| `Сумма 1×2.5+1 200%; 4 руб.` | `11:13`; the amount after the semicolon is read |
 | `Вес 1 200,50-2 500.5 кг; 4` | `7:21` covers both amounts and the unit, not the next clause |
 
 The signed and whitespace matrix includes both cleanup modes and all four
