@@ -1289,18 +1289,24 @@ std::size_t scan_currency_numeric_end(const Utf8Document& document,
     return numeric_begin;
 }
 
-bool grouped_number_start(const Utf8Document& document,
-                          const std::size_t begin,
-                          const std::size_t segment_begin,
-                          const NumericSign sign) {
+std::optional<std::size_t> grouped_number_start(const Utf8Document& document,
+                                                const std::size_t begin,
+                                                const std::size_t segment_begin,
+                                                const NumericSign sign) {
     if (begin == segment_begin ||
         numeric_left_boundary(document, begin) == NumericLeftBoundary::Independent)
-        return true;
+        return begin;
     const auto& points = document.points;
     const auto previous = points[begin - 1].value;
-    if (text::is_currency_symbol(previous))
-        return begin == segment_begin + 1 ||
-               numeric_left_boundary(document, begin - 1) == NumericLeftBoundary::Independent;
+    // Only a connecting prefix that establishes this group's own left
+    // boundary belongs to its extent. Never reclaim a neighbouring
+    // field's postfix when the digits already start independently.
+    if (text::is_currency_symbol(previous)) {
+        if (begin == segment_begin + 1 ||
+            numeric_left_boundary(document, begin - 1) == NumericLeftBoundary::Independent)
+            return begin - 1;
+        return std::nullopt;
+    }
     // A signed grouped operand immediately after a numeric slash belongs to
     // the same unsupported surface (`2 000/−4 001 руб.`). Admit its full
     // extent before mixed-language formatting can see only the final group.
@@ -1308,17 +1314,19 @@ bool grouped_number_start(const Utf8Document& document,
         auto left = begin - 1;
         while (left > segment_begin && text::is_horizontal_space(points[left - 1].value))
             --left;
-        return left == segment_begin || text::is_digit(points[left - 1].value);
+        if (left == segment_begin || text::is_digit(points[left - 1].value))
+            return begin;
+        return std::nullopt;
     }
     // At a lexical separator a sign belongs to the group. After a digit
     // the same punctuation can belong to a decimal, version or clock.
     if (!text::is_field_separator(previous))
-        return false;
+        return std::nullopt;
     if (begin - segment_begin == 1)
-        return true;
+        return begin;
     const auto left = points[begin - 2].value;
     if (text::is_numeric_separator(left))
-        return false;
+        return std::nullopt;
     // A second sign after comma or colon is not part of an unsigned
     // fractional or clock field. Retain the signed group as an extent
     // even when a number or a currency symbol precedes the separator.
@@ -1332,10 +1340,12 @@ bool grouped_number_start(const Utf8Document& document,
         if (left_begin > segment_begin + 1 &&
             text::is_supported_numeric_separator(points[left_begin - 1].value) &&
             text::is_digit(points[left_begin - 2].value))
-            return false;
-        return true;
+            return std::nullopt;
+        return begin;
     }
-    return !text::is_digit(left) && !text::is_currency_symbol(left);
+    if (text::is_digit(left) || text::is_currency_symbol(left))
+        return std::nullopt;
+    return begin;
 }
 
 std::size_t scan_grouped_component(const Utf8Document& document,
@@ -1394,7 +1404,8 @@ void append_grouped_ranges(const Utf8Document& document,
         const auto start = point;
         const auto numeric = scan_numeric_prefix(document, point);
         point = numeric.digits_end;
-        if (!grouped_number_start(document, start, begin, numeric.sign))
+        const auto group_begin = grouped_number_start(document, start, begin, numeric.sign);
+        if (!group_begin)
             continue;
         // A barrier ending at the integer of a decimal makes its comma
         // look like a segment prefix. Do not group its fraction with a
@@ -1413,7 +1424,7 @@ void append_grouped_ranges(const Utf8Document& document,
                  end = scan_grouped_range_tail(document, point, limit))
                 point = end;
         }
-        const auto span = document.span_from_codepoints(start, point);
+        const auto span = document.span_from_codepoints(*group_begin, point);
         groups.push_back({span.byte_begin, span.byte_end - span.byte_begin});
         if (overwide && malformed)
             malformed->insert(groups.back());
