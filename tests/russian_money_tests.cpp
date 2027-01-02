@@ -142,6 +142,13 @@ bool technical_neighbors(const TextFrontendOptions& options, int mode) {
 
 bool adjacent_refusals(const TextFrontendOptions& options, int mode) {
     bool ok = true;
+    for (const std::string amount : {"$2 500 кѓ", "$+1 234.5 ₽", "$-11234 567 ₽"}) {
+        ok =
+            check(
+                options, {"Цена " + amount + "; 3", "Цена " + amount + "; три"}, false, {amount}) &&
+            ok;
+    }
+    ok = check(options, {"Цена $2 500; 3", "Цена $две тысячи пятьсот; три"}) && ok;
     for (const std::string sign : {"+", "-", "−"}) {
         const auto lhs = sign + "2";
         for (const std::string symbol : {"$", "€"}) {
