@@ -512,29 +512,6 @@ unsupported_currency_cores(const Utf8Document& document,
         const bool grouped_word = grouping_head && grouped.word.has_value();
         const auto word = grouped_word ? grouped.word : ruble_at(document, suffix);
         const auto malformed = word && !word->combining_suffix ? word->malformed_end : 0;
-        auto scientific_start = point;
-        auto scientific_tail = std::size_t{0};
-        if (malformed) {
-            if (!scientific)
-                scientific = build_numeric_surface_index(document);
-            if (const auto* owner = scientific->containing(point)) {
-                if (point < owner->core_end) {
-                    // This is a digit of the exponent, not a local amount.
-                    // A dotted numeral can continue beyond its scientific
-                    // owner into a separate typed edit. Hand the dot and
-                    // its numeric continuation to shared currency admission
-                    // from the original exponent's head. Otherwise leave
-                    // the attached lexical suffix to its existing owner.
-                    if (!text::is_digit(codepoint_at(document.bytes, word->raw_end).value)) {
-                        point = numeric.digits_end;
-                        continue;
-                    }
-                    scientific_start =
-                        attached_field_begin(document, owner->surface_begin, &owners);
-                    scientific_tail = codepoint_index_at_or_after(document, word->raw_end);
-                }
-            }
-        }
         const auto word_end = !word ? 0
                               : (grouped_word || !supported_typed_sign(numeric) || extra_precision)
                                   ? std::max(word->raw_end, word->malformed_end)
@@ -542,9 +519,9 @@ unsupported_currency_cores(const Utf8Document& document,
         const auto word_finish = word_end ? codepoint_index_at_or_after(document, word_end) : 0;
         const auto simple_symbol = literal_end(document, suffix, "₽");
         const auto grouped_symbol = grouping_head ? grouped.symbol_end : 0;
-        auto begin = scientific_start;
+        auto begin = point;
         const bool first_group_fits = numeric.digits_end - numeric.digits_begin <= 3;
-        auto end = scientific_tail != 0 ? scientific_tail : word_finish;
+        auto end = word_finish;
         bool complete = end != 0 && malformed != 0;
         if (word && !word->core_end) {
             const auto boundary = codepoint_index_at_or_after(document, word->raw_end);
@@ -554,8 +531,22 @@ unsupported_currency_cores(const Utf8Document& document,
                 complete = true;
             }
         }
-        if (complete && scientific_tail == 0) {
-            begin = attached_field_begin(document, numeric.digits_begin, &owners);
+        auto digits = numeric.digits_begin;
+        if (complete || (word && word->combining_suffix)) {
+            if (!scientific)
+                scientific = build_numeric_surface_index(document);
+            // A numeric exponent cannot be a standalone amount. Use its
+            // indexed core, never a speculative technical continuation.
+            if (const auto* owner = scientific->containing(point);
+                owner && point < owner->core_end) {
+                digits = owner->surface_begin;
+                complete = true;
+                if (!end)
+                    end = codepoint_index_at_or_after(document, word->malformed_end);
+            }
+        }
+        if (complete) {
+            begin = attached_field_begin(document, digits, &owners);
             if (end == word_finish && text::is_digit(document.points[end - 1].value))
                 end = scan_rejected_group_tail(document, end);
         }

@@ -75,8 +75,17 @@ void TypedCandidates::reject_mixed(SourceRange range,
 }
 
 void TypedCandidates::reject_marked(SourceRange range) {
-    if (rejected.overlaps(range) || signed_colon_ranges.overlaps(range))
+    if (signed_colon_ranges.overlaps(range))
         return;
+    if (rejected.overlaps(range)) {
+        // A complete typed refusal can be the suffix of a single marked
+        // compound. Preserve the earlier anchor without extending the
+        // confirmed endpoint or absorbing a second, independent field.
+        const auto suffix = complete_refusals.first_overlap(range);
+        if (!suffix || suffix->offset <= range.offset ||
+            suffix->offset + suffix->length != range.offset + range.length)
+            return;
+    }
     marked.insert(range);
     rejected.insert(range);
 }

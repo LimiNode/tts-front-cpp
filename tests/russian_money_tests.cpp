@@ -166,6 +166,14 @@ bool exponent_fields(const TextFrontendOptions& options, int mode) {
                     mode == 1,
                     {"1e+2рублейка"});
     for (const std::string number : {"1e+2", "1,5e+2", "2.5e-2"}) {
+        for (const std::string suffix : {"руб́", "руб.́", "руб×2 000"}) {
+            const auto field = number + suffix;
+            ok = check(options,
+                       {field + "; 3", field + "; три"},
+                       mode == 1 || (mode == 2 && suffix == "руб×2 000"),
+                       {field}) &&
+                 ok;
+        }
         for (const std::string suffix : {"рубx", " рубx", "рублейка", "руб.7кг"}) {
             const auto field = number + suffix;
             const bool mixed = mode == 1 || (mode == 2 && suffix.back() == 'x');
