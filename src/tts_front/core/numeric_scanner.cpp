@@ -583,10 +583,13 @@ std::optional<Operand> next_operand(const Utf8Document& document,
     if (!attached_only)
         while (next < points.size() && text::is_group_space(points[next].value))
             ++next;
+    // A separated operator introduces a new field even when its magnitude
+    // starts with a sign. Do not retry that boundary as an untyped tail.
+    if (connector != boundary && (text::is_numeric_sign(link) || link == '=' || link == '*') &&
+        is_numeric_surface_start(document, next))
+        return Operand{boundary};
     if (next == points.size() || !text::is_digit(points[next].value))
         return std::nullopt;
-    if (connector != boundary && (text::is_numeric_sign(link) || link == '=' || link == '*'))
-        return Operand{boundary};
 
     const auto prefix = scan_numeric_prefix(document, next);
     const auto integer_end =
