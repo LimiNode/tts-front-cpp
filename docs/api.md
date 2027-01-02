@@ -4,10 +4,58 @@
 threads. Configuration is passed through `TextFrontendOptions`; dictionaries are
 non-owning `const` pointers and must outlive the call.
 
-`TextFrontendResult` contains the original and normalized text, rendered
-pronunciation text, semantic `WordPronunciation` metadata, dictionary replacements,
-opt-in automatic rewrites, and warnings. `stressed_vowel` is a zero-based vowel
-ordinal, never a byte or Unicode code-point offset.
+`TextFrontendResult` contains the original, normalized and pronunciation texts,
+pronunciation metadata, and warnings.
+
+## Pronunciation text and rewrite intervals
+
+Use `pronunciation_text` as the ready-to-consume frontend output. It includes
+dictionary replacements, applied built-in rewrites, and any rendering produced by
+the requested stress backend. Don't reconstruct it by concatenating `words`.
+`WordPronunciation` describes individual tokens in `normalized_text`, not the
+sequence of edits. The first token in a replaced span can carry the output for the
+entire span; a later token can have empty `pronunciation` because the span already
+covers it.
+
+In `dictionary_replacements` and `automatic_rewrites`, each entry replaces the
+half-open interval `[offset, offset + input.size())` in `normalized_text` with
+`output`. These are UTF-8 byte coordinates in the same string, **not** in
+`original_text` or in the progressively rendered output. With explicit Russian
+language, for example:
+
+| `normalized_text` | One rewrite (offset:length) | `pronunciation_text` |
+|---|---|---|
+| `RTX 4090` | `0:8`, including the space and digits | `эр ти икс сорок девяносто` |
+| `HTTP/2` | `0:6`, including the slash and digit | `аш ти ти пи два` |
+
+Neither list is guaranteed to be sorted. For custom rendering, combine the two
+lists and sort the combined edits by increasing byte offset in `normalized_text`.
+For example, with Russian, initialism expansion and dictionary replacements for
+`HTTP/2` and `замок`, the input `HTTP/2 и замок, RTX 4090 и МГУ` can yield
+dictionary offsets `10, 0` and automatic offsets `34, 22`. Replay the edits at
+`0, 10, 22, 34` to obtain `протокол и крепость, эр ти икс сорок девяносто и эм гэ у`.
+
+Walk the unchanged source once: copy the gap before each interval, emit its
+replacement once, and advance to its end. Skip words, separators, and combining
+marks already covered by the interval. Preserve bytes outside the
+intervals, including explicit accents. Both technical defaults and optional
+initialism expansion can produce `automatic_rewrites`; technical reading does
+not require `expand_initialisms`.
+
+`stressed_vowel` is a zero-based vowel ordinal, never a byte or Unicode code-point
+offset. A dictionary entry that leaves a token's spelling unchanged can still
+provide an ordinal without a `dictionary_replacements` entry. For a changed token,
+its dictionary ordinal applies to the replacement, not the original spelling.
+A phrase's dictionary stress decision can carry the ordinal for the phrase
+replacement rather than a value on each covered word. An explicit U+0301 in
+the text is separate from semantic ordinals. With `diagnostics=true`, the result
+can include explanatory stress decisions without an ordinal; these aren't
+requests to insert an accent.
+
+The [installed-package consumer](../tests/consumer/main.cpp) replays the
+deterministic intervals and compares them with `pronunciation_text` in
+`DictionaryOnly` mode. The two rewrite lists do not describe all automatic
+stress backend output; for that output, use `pronunciation_text` directly.
 
 ## Warning source coordinates
 
@@ -49,9 +97,10 @@ rescan dictionary output.
 
 Processing runs once in a fixed order: UTF-8 validation, optional spacing cleanup,
 language detection, language normalization with protected technical spans, explicit
-dictionary replacement, optional conservative initialism rewrite, and semantic
-stress diagnostics. Explicit phrase and word entries always win over automatic
-rewrites. The core has no network, Python runtime, or TTS-engine dependency.
+dictionary replacement, built-in technical pronunciation and optional
+conservative initialism expansion, then stress resolution. Dictionary matches
+take precedence over overlapping built-in rewrites. The core has no network,
+Python runtime, or TTS-engine dependency.
 
 ## Automatic initialisms
 
