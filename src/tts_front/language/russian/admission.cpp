@@ -379,16 +379,10 @@ std::size_t measurement_end(const Utf8Document& document, const std::size_t suff
     return 0;
 }
 
-std::size_t
-ruble_word_end(const Utf8Document& document, const std::size_t start, const bool require_boundary) {
+std::optional<RubleSuffix> ruble_at(const Utf8Document& document, const std::size_t start) {
     if (start >= document.points.size())
-        return 0;
-    const auto suffix = scan_ruble_suffix(document.bytes, document.points[start].offset);
-    if (!suffix)
-        return 0;
-    const auto bytes =
-        require_boundary ? suffix->core_end : std::max(suffix->raw_end, suffix->malformed_end);
-    return bytes ? codepoint_index_at_or_after(document, bytes) : 0;
+        return std::nullopt;
+    return scan_ruble_suffix(document.bytes, document.points[start].offset);
 }
 
 enum class TypedSuffix { Measurement, MeasurementWithDottedContextSpace, Currency };
@@ -412,8 +406,10 @@ typed_end(const Utf8Document& document, const NumericSurface& numeric, const Typ
     } else {
         suffix = skip_admission_space(document, suffix);
     }
-    return kind == TypedSuffix::Currency ? ruble_word_end(document, suffix, true)
-                                         : measurement_end(document, suffix);
+    if (kind != TypedSuffix::Currency)
+        return measurement_end(document, suffix);
+    const auto word = ruble_at(document, suffix);
+    return word && word->core_end ? codepoint_index_at_or_after(document, word->core_end) : 0;
 }
 
 std::vector<SourceRange> scan_typed_matches(const Utf8Document& document, const TypedSuffix kind) {
@@ -440,14 +436,15 @@ std::vector<SourceRange> scan_typed_matches(const Utf8Document& document, const 
 
 struct GroupedCurrencyTail {
     std::size_t group_end = 0;
-    std::size_t word_end = 0;
+    std::optional<RubleSuffix> word;
     std::size_t symbol_end = 0;
 
     void advance(const Utf8Document& document, const std::size_t digits_end) {
         if (digits_end < group_end)
             return;
         group_end = digits_end;
-        word_end = symbol_end = 0;
+        word.reset();
+        symbol_end = 0;
         const auto& points = document.points;
         while (group_end + 3 < points.size() &&
                (points[group_end].value == ' ' || points[group_end].value == '\t') &&
@@ -461,7 +458,7 @@ struct GroupedCurrencyTail {
             return;
         const auto fraction = scan_numeric_prefix(document, group_end + 1);
         const auto suffix = skip_admission_space(document, fraction.digits_end);
-        word_end = ruble_word_end(document, suffix, false);
+        word = ruble_at(document, suffix);
         symbol_end = literal_end(document, suffix, "₽");
     }
 };
@@ -508,9 +505,13 @@ static std::vector<SourceRange> unsupported_currency_cores(const Utf8Document& d
         const auto suffix = skip_admission_space(document, simple_end);
         const bool extra_precision = simple_end - numeric.digits_end >= 4 &&
                                      document.points[numeric.digits_end].value == ',';
-        const auto word = suffix < document.points.size()
-                              ? scan_ruble_suffix(document.bytes, document.points[suffix].offset)
-                              : std::nullopt;
+        // All heads in a group share one suffix. Retain the same lexical
+        // outcome (not just the last byte) for grouped and plain amounts.
+        const bool grouping_head = !has_left_numeric_field(document, point);
+        if (grouping_head)
+            grouped.advance(document, numeric.digits_end);
+        const bool grouped_word = grouping_head && grouped.word.has_value();
+        const auto word = grouped_word ? grouped.word : ruble_at(document, suffix);
         const auto malformed = word && !word->combining_suffix ? word->malformed_end : 0;
         auto scientific_start = point;
         auto scientific_tail = std::size_t{0};
@@ -533,50 +534,44 @@ static std::vector<SourceRange> unsupported_currency_cores(const Utf8Document& d
                         point = numeric.digits_end;
                         continue;
                     }
-                    scientific_start = attached_field_begin(document, owner->surface_begin);
+                    scientific_start =
+                        attached_field_begin(document, owner->surface_begin, &owners);
                     scientific_tail = codepoint_index_at_or_after(document, word->raw_end);
                 }
             }
         }
         const auto word_end = !word ? 0
-                              : (!supported_typed_sign(numeric) || extra_precision)
+                              : (grouped_word || !supported_typed_sign(numeric) || extra_precision)
                                   ? std::max(word->raw_end, word->malformed_end)
                                   : malformed;
-        const auto simple_word = word_end ? codepoint_index_at_or_after(document, word_end) : 0;
+        const auto word_finish = word_end ? codepoint_index_at_or_after(document, word_end) : 0;
         const auto simple_symbol = literal_end(document, suffix, "₽");
-        // All interior groups share the next separator and suffix, but the
-        // final group can still match on its own. Never skip past it on a miss.
-        const bool grouping_head = !has_left_numeric_field(document, point);
-        if (grouping_head)
-            grouped.advance(document, numeric.digits_end);
-        const auto grouped_word = grouping_head ? grouped.word_end : 0;
         const auto grouped_symbol = grouping_head ? grouped.symbol_end : 0;
         auto begin = scientific_start;
         const bool first_group_fits = numeric.digits_end - numeric.digits_begin <= 3;
-        auto end = scientific_tail != 0 ? scientific_tail : simple_word;
+        auto end = scientific_tail != 0 ? scientific_tail : word_finish;
         bool complete = end != 0 && malformed != 0;
         if (word && !word->core_end) {
             const auto boundary = codepoint_index_at_or_after(document, word->raw_end);
             const auto operand = attached_multiplicative_end(document, boundary);
             if (operand > boundary) {
-                begin = attached_field_begin(document, numeric.digits_begin);
                 end = operand;
                 complete = true;
             }
         }
-        if (end && malformed && scientific_tail == 0) {
-            begin = attached_field_begin(document, numeric.digits_begin);
-            if (text::is_digit(document.points[end - 1].value))
+        if (complete && scientific_tail == 0) {
+            begin = attached_field_begin(document, numeric.digits_begin, &owners);
+            if (end == word_finish && text::is_digit(document.points[end - 1].value))
                 end = scan_rejected_group_tail(document, end);
         }
-        if (!end && first_group_fits)
-            end = grouped_word;
+        if (grouped_word && !first_group_fits && !complete)
+            begin = numeric.digits_end - 3;
         if (!end)
             end = first_group_fits && grouped_symbol ? grouped_symbol : simple_symbol;
         if (!end && !first_group_fits) {
             // The old unanchored grammar may start at the last three digits.
             begin = numeric.digits_end - 3;
-            end = grouped_word ? grouped_word : grouped_symbol;
+            end = grouped_symbol;
         }
         if (end != 0) {
             if (complete) {

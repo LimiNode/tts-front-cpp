@@ -159,7 +159,9 @@ std::size_t scan_currency_numeric_end(const Utf8Document& document, std::size_t 
 bool has_left_numeric_field(const Utf8Document& document, std::size_t begin);
 // Recover the dotted/decimal field and its contiguous triples before a
 // rejected typed suffix, even when a prior pass saw only the final run.
-std::size_t attached_field_begin(const Utf8Document& document, std::size_t begin);
+std::size_t attached_field_begin(const Utf8Document& document,
+                                 std::size_t begin,
+                                 const SourceRangeIndex* owners = nullptr);
 
 // A whitespace-separated typed decimal or group is an independent field
 // after a joined lexical decimal, not a triple belonging to that decimal.

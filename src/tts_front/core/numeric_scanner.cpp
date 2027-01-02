@@ -879,7 +879,9 @@ bool has_left_numeric_field(const Utf8Document& document, const std::size_t begi
            has_left_numeric_field(document.bytes, document.points[begin].offset);
 }
 
-std::size_t attached_field_begin(const Utf8Document& document, std::size_t begin) {
+std::size_t attached_field_begin(const Utf8Document& document,
+                                 std::size_t begin,
+                                 const SourceRangeIndex* owners) {
     const auto& points = document.points;
     const auto start_of_digits = [&](std::size_t end) {
         while (end && text::is_digit(points[end - 1].value))
@@ -893,6 +895,9 @@ std::size_t attached_field_begin(const Utf8Document& document, std::size_t begin
         }
         if (operand_connector(points[begin - 1].value)) {
             auto left = begin - 1;
+            if (owners && left && text::is_currency_symbol(points[left].value) &&
+                owners->overlaps({points[left - 1].offset, 1}))
+                break;
             // A percent belongs to the left operand, not to the start
             // of a new field after the immediately attached infix.
             if (left && points[left - 1].value == '%')

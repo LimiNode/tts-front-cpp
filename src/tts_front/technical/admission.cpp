@@ -548,8 +548,25 @@ std::vector<SourceRange> scan_protected_ranges(const Utf8Document& document,
     const auto text = document.bytes;
     const auto numeric_index =
         admission_barriers ? build_numeric_surface_index(document) : NumericSurfaceIndex{};
+    SourceRangeIndex specific;
     for (const auto pattern : technical_pattern_catalog()) {
         for (const auto& range : scan_pattern_ranges(text, pattern)) {
+            // A generic identifier can cross a precise token boundary
+            // (e.g. a version ending before a currency prefix). Keep the
+            // precise owner; URL/email ranges themselves remain opaque.
+            if (pattern == Pattern::Identifier) {
+                if (const auto owner = specific.first_overlap({range.offset, 1})) {
+                    const auto end = owner->offset + owner->length;
+                    if (end < range.offset + range.length) {
+                        const auto point = codepoint_index_at_or_after(document, end);
+                        if (text::is_currency_symbol(document.points[point].value) &&
+                            is_numeric_surface_start(document, point + 1))
+                            continue;
+                    }
+                }
+            } else {
+                specific.insert(range);
+            }
             ranges.push_back(range);
             if (!admission_barriers)
                 continue;
