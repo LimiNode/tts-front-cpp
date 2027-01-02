@@ -494,8 +494,6 @@ unsupported_currency_cores(const Utf8Document& document,
     if (!document.valid)
         return ranges;
     GroupedCurrencyTail grouped;
-    const NumericSurfaceRange* current_scientific = nullptr;
-    std::size_t scientific_core_end = 0;
     for (std::size_t point = 0; point < document.points.size();) {
         if (!is_numeric_surface_start(document, point)) {
             ++point;
@@ -520,11 +518,7 @@ unsupported_currency_cores(const Utf8Document& document,
             if (!scientific)
                 scientific = build_numeric_surface_index(document);
             if (const auto* owner = scientific->containing(point)) {
-                if (owner != current_scientific) {
-                    current_scientific = owner;
-                    scientific_core_end = scan_numeric_surface(document, owner->surface_begin).end;
-                }
-                if (point < scientific_core_end) {
+                if (point < owner->core_end) {
                     // This is a digit of the exponent, not a local amount.
                     // A dotted numeral can continue beyond its scientific
                     // owner into a separate typed edit. Hand the dot and

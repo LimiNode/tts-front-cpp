@@ -216,7 +216,8 @@ int main() {
                             if (!candidate.valid() ||
                                 candidate.numeric.exponent == ExponentState::None)
                                 continue;
-                            reference.ranges.push_back({point, point + 1, candidate.end});
+                            reference.ranges.push_back(
+                                {point, candidate.numeric.end, candidate.end});
                             point = std::max(point, candidate.end - 1);
                         }
                         const auto actual = build_numeric_surface_index(document);
@@ -226,11 +227,17 @@ int main() {
                                         reference.ranges.begin(),
                                         [](const auto& left, const auto& right) {
                                             return left.surface_begin == right.surface_begin &&
-                                                   left.continuation_begin ==
-                                                       right.continuation_begin &&
+                                                   left.core_end == right.core_end &&
                                                    left.end == right.end;
                                         }))
                             return false;
+                        for (const auto& range : reference.ranges) {
+                            if (actual.contains(range.surface_begin))
+                                return false;
+                            for (auto i = range.surface_begin + 1; i < range.end; ++i)
+                                if (!actual.contains(i))
+                                    return false;
+                        }
                     }
                 }
             }

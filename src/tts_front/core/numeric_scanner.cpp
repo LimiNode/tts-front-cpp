@@ -1789,13 +1789,12 @@ AdmissionResult scan_admission(const Utf8Document& document,
     return result;
 }
 
-const NumericSurfaceRange* NumericSurfaceIndex::containing(std::size_t point) const {
+const NumericSurfaceIndex::Entry* NumericSurfaceIndex::containing(std::size_t point) const {
     const auto found = std::lower_bound(
-        ranges.begin(),
-        ranges.end(),
-        point,
-        [](const NumericSurfaceRange& range, std::size_t value) { return range.end <= value; });
-    return found != ranges.end() && found->continuation_begin <= point ? &*found : nullptr;
+        ranges.begin(), ranges.end(), point, [](const Entry& range, std::size_t value) {
+            return range.end <= value;
+        });
+    return found != ranges.end() && found->surface_begin < point ? &*found : nullptr;
 }
 
 bool NumericSurfaceIndex::contains(std::size_t point) const {
@@ -1804,10 +1803,9 @@ bool NumericSurfaceIndex::contains(std::size_t point) const {
 
 bool NumericSurfaceIndex::overlaps(std::size_t begin, std::size_t end) const {
     const auto found = std::lower_bound(
-        ranges.begin(),
-        ranges.end(),
-        begin,
-        [](const NumericSurfaceRange& range, std::size_t value) { return range.end <= value; });
+        ranges.begin(), ranges.end(), begin, [](const Entry& range, std::size_t value) {
+            return range.end <= value;
+        });
     return found != ranges.end() && found->surface_begin < end && begin < found->end;
 }
 
@@ -1947,7 +1945,7 @@ NumericSurfaceIndex build_numeric_surface_index(const Utf8Document& document) {
             cursor.emplace(document);
         const auto candidate =
             scan_candidate_surface(document, point, CandidateSurfaceKind::Technical, &*cursor);
-        index.ranges.push_back({point, point + 1, candidate.end});
+        index.ranges.push_back({point, numeric.end, candidate.end});
         point = std::max(point, candidate.end - 1);
     }
     return index;
