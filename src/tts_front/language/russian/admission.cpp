@@ -296,7 +296,7 @@ std::optional<RubleSuffix> scan_ruble_suffix(std::string_view input, std::size_t
     // These are numeric operators even though the historical script
     // classifier includes them in its Latin block. The numeric scanner
     // owns their operands, not the lexical suffix's refusal extent.
-    if (text::is_multiplicative_operator(codepoint_at(input, raw_end).value))
+    if (text::is_multiplicative_operator(next.value))
         return RubleSuffix{raw_end, 0, 0, 0};
     if (text::is_lexical_numeric_boundary(next.value)) {
         auto base = next;
@@ -555,7 +555,7 @@ static std::vector<SourceRange> unsupported_currency_cores(const Utf8Document& d
         const bool first_group_fits = numeric.digits_end - numeric.digits_begin <= 3;
         auto end = scientific_tail != 0 ? scientific_tail : simple_word;
         bool complete = end != 0 && malformed != 0;
-        if (word && !word->core_end && !word->malformed_end) {
+        if (word && !word->core_end) {
             const auto boundary = codepoint_index_at_or_after(document, word->raw_end);
             const auto operand = attached_multiplicative_end(document, boundary);
             if (operand > boundary) {

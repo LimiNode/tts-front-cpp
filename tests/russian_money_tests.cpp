@@ -45,6 +45,12 @@ bool check(const TextFrontendOptions& options,
 }
 
 bool connected_amounts(const TextFrontendOptions& options, bool automatic) {
+    const bool version = check(
+        options, {"Цена 2 руб.×v1.2; 4", "Цена 2 руб.×v1.2; четыре"}, automatic, {"2 руб.×v1.2"});
+    const bool separated = check(options,
+                                 {"Цена 2 руб×-1 002 — 000; 3", "Цена 2 руб×-1 002 — ноль; три"},
+                                 automatic,
+                                 {"2 руб×-1 002"});
     bool ok = check(
         options,
         {"Тариф 2 руб.×1 250+2 500 рублей за месяц.", "Тариф 2 руб.×1 250+2 500 рублей за месяц."},
@@ -68,7 +74,7 @@ bool connected_amounts(const TextFrontendOptions& options, bool automatic) {
                  {"Цена 2 руб1,2-2 500,50 кг; 4", "Цена 2 руб1,2-2 500,50 кг; четыре"},
                  false,
                  {"2 руб1,2-2 500,50"}) &&
-           ok;
+           version && separated && ok;
 }
 
 bool technical_neighbors(const TextFrontendOptions& options, int mode) {
