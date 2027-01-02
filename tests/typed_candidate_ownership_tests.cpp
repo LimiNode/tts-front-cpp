@@ -450,20 +450,27 @@ bool separate_operand_fields(const Check& check) {
     }
     for (const std::string op : {"×", "÷"}) {
         for (const std::string operand : {"2.5", "2,5"}) {
-            const auto left = "Сумма 1" + op + operand + "+1 200%";
-            const auto input = left + "; 4 руб.";
-            if (en)
-                ok = check(input, input, {{14, 10, generic}, {26, 8, generic}}) && ok;
-            else
-                ok = check(input,
-                           left + "; четыре рубля.",
-                           {{11,
-                             13,
-                             check.mode == Mode::Segment
-                                 ? mixed
-                                 : "Unable to inflect a protected noun continuation"}},
-                           check.mode != Mode::Ru) &&
-                     ok;
+            const auto field = "1" + op + operand + "+1 200%";
+            for (const std::string end : {";", "!", "?", "/4;"}) {
+                const auto left = "Сумма " + field + end;
+                const auto input = left + " 4 руб.";
+                const auto length = field.size() + end.size() - 1;
+                if (en)
+                    ok = check(input,
+                               input,
+                               {{14, length - 3, generic}, {left.size() + 1, 8, generic}}) &&
+                         ok;
+                else
+                    ok = check(input,
+                               left + " четыре рубля.",
+                               {{11,
+                                 length,
+                                 check.mode == Mode::Segment
+                                     ? mixed
+                                     : "Unable to inflect a protected noun continuation"}},
+                               check.mode != Mode::Ru) &&
+                         ok;
+            }
         }
     }
     return ok;

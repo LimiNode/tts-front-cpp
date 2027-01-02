@@ -192,7 +192,7 @@ bool scan_structural_surface(const Utf8Document& document,
             analysis.end_index = operand_end;
             continue;
         }
-        if (value == ';' && analysis.grouped_operand)
+        if (analysis.grouped_operand && text::is_clause_separator(value))
             break;
         if (text::is_group_space(value) || value == '\n' || value == '\r') {
             bool nonbreaking = text::is_nonbreaking_space(value);

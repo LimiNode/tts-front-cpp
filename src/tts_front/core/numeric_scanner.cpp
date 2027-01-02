@@ -1852,6 +1852,11 @@ namespace {
 std::size_t
 scan_numeric_tokens(const Utf8Document& document, std::size_t start, bool consume_lexical_suffix) {
     const auto& points = document.points;
+    // Opaque tokens can include punctuation (e.g. parenthesized digits).
+    // A clause boundary cannot link another token or extend the current one.
+    const auto connector = [](std::uint32_t value) {
+        return text::is_ascii_punctuation(value) && !text::is_clause_separator(value);
+    };
     std::size_t continuation_end = start;
     while (continuation_end < points.size()) {
         auto token_begin = continuation_end;
@@ -1861,7 +1866,7 @@ scan_numeric_tokens(const Utf8Document& document, std::size_t start, bool consum
             break;
         auto token_end = token_begin;
         while (token_end < points.size()) {
-            if (text::is_ascii_punctuation(points[token_end].value)) {
+            if (connector(points[token_end].value)) {
                 ++token_end;
             } else if (text::is_range_connector(points[token_end].value)) {
                 auto after_connector = token_end + 1;
@@ -1882,8 +1887,7 @@ scan_numeric_tokens(const Utf8Document& document, std::size_t start, bool consum
         if (token_end >= points.size() || !text::is_digit(points[token_end].value))
             break;
         while (token_end < points.size()) {
-            if (text::is_digit(points[token_end].value) ||
-                text::is_ascii_punctuation(points[token_end].value)) {
+            if (text::is_digit(points[token_end].value) || connector(points[token_end].value)) {
                 ++token_end;
                 continue;
             }
