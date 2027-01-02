@@ -346,10 +346,10 @@ std::size_t scan_rejected_group_tail(const Utf8Document& document, const std::si
     auto digits = digits_end;
     while (digits && text::is_digit(points[digits - 1].value))
         --digits;
-    if (digits == digits_end || digits_end - digits > 3)
+    if (digits == digits_end)
         return digits_end;
     auto end = digits_end;
-    for (;;) {
+    while (end < points.size() && digits_end - digits <= 3) {
         auto next = end;
         while (next < points.size() && text::is_group_space(points[next].value))
             ++next;
@@ -360,12 +360,13 @@ std::size_t scan_rejected_group_tail(const Utf8Document& document, const std::si
             break;
         end = group;
     }
-    if (end == digits_end)
-        return end;
+    const bool grouped = end != digits_end;
     while (has_left_numeric_field(document, end + 1))
         end = scan_numeric_prefix(document, end + 1).digits_end;
-    while (end < points.size() && text::is_lexical_numeric_boundary(points[end].value))
-        ++end;
+    end = rejected_operand_end(document, end);
+    if (grouped)
+        while (end < points.size() && text::is_lexical_numeric_boundary(points[end].value))
+            ++end;
     return end;
 }
 

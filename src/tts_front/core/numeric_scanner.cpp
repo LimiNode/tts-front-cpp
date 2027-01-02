@@ -570,23 +570,28 @@ struct Operand {
     bool fractional = false;
 };
 
+enum class OperandEntry {
+    AttachedGroup, // The first operand must establish a structural group.
+    Continuation,
+    Rejected, // The expression is already opaque, including any operand sign.
+};
+
 std::optional<Operand> next_operand(const Utf8Document& document,
                                     const std::size_t boundary,
                                     const SourceRangeIndex* barriers,
-                                    const bool attached_only,
-                                    const bool signed_right = false) {
+                                    const OperandEntry entry) {
     const auto& points = document.points;
     if (boundary >= points.size())
         return std::nullopt;
     auto connector = boundary;
-    if (!attached_only)
+    if (entry != OperandEntry::AttachedGroup)
         while (connector < points.size() && text::is_group_space(points[connector].value))
             ++connector;
     if (connector >= points.size() || !operand_connector(points[connector].value))
         return std::nullopt;
     const auto link = points[connector].value;
     auto next = connector + 1;
-    if (!attached_only)
+    if (entry != OperandEntry::AttachedGroup)
         while (next < points.size() && text::is_group_space(points[next].value))
             ++next;
     // A separated operator introduces a new field even when its magnitude
@@ -594,8 +599,9 @@ std::optional<Operand> next_operand(const Utf8Document& document,
     if (connector != boundary && (text::is_numeric_sign(link) || link == '=' || link == '*') &&
         is_numeric_surface_start(document, next))
         return Operand{boundary};
-    if (next == points.size() || (!text::is_digit(points[next].value) &&
-                                  !(signed_right && is_numeric_surface_start(document, next))))
+    if (next == points.size() ||
+        (!text::is_digit(points[next].value) &&
+         !(entry == OperandEntry::Rejected && is_numeric_surface_start(document, next))))
         return std::nullopt;
 
     const auto prefix = scan_numeric_prefix(document, next);
@@ -663,10 +669,12 @@ struct DecimalChains {
 
 ChainExtent scan_operand_chain(const Utf8Document& document,
                                const std::size_t start,
+                               OperandEntry entry,
                                DecimalChains* decimals = nullptr) {
     const auto* barriers = decimals ? &decimals->barriers : nullptr;
     ChainExtent chain{start};
-    if (start == 0 || !text::is_digit(document.points[start - 1].value))
+    if (start == 0 ||
+        (entry != OperandEntry::Rejected && !text::is_digit(document.points[start - 1].value)))
         return chain;
     auto& end = chain.end;
     const auto blocked = [&](std::size_t next) {
@@ -687,13 +695,17 @@ ChainExtent scan_operand_chain(const Utf8Document& document,
             }
             decimals->path.push_back(end);
         }
-        const bool first_group = !decimals && end == start;
-        const auto operand = text::is_digit(document.points[end - 1].value)
-                                 ? next_operand(document, end, barriers, first_group)
-                                 : std::nullopt;
+        const auto operand =
+            entry == OperandEntry::Rejected || text::is_digit(document.points[end - 1].value)
+                ? next_operand(document, end, barriers, entry)
+                : std::nullopt;
         if (operand) {
-            if (operand->end <= end || (first_group && !operand->grouped) || blocked(operand->end))
+            if (operand->end <= end ||
+                (entry == OperandEntry::AttachedGroup && !operand->grouped) ||
+                blocked(operand->end))
                 break;
+            if (entry == OperandEntry::AttachedGroup)
+                entry = OperandEntry::Continuation;
             if (operand->grouped)
                 chain.last_group = operand->end;
             const auto finish =
@@ -750,15 +762,18 @@ std::size_t decimal_continuation(const Utf8Document& document,
 } // namespace
 
 std::size_t attached_group_end(const Utf8Document& document, const std::size_t boundary) {
-    return scan_operand_chain(document, boundary).end;
+    return scan_operand_chain(document, boundary, OperandEntry::AttachedGroup).end;
+}
+
+std::size_t rejected_operand_end(const Utf8Document& document, const std::size_t boundary) {
+    return scan_operand_chain(document, boundary, OperandEntry::Rejected).end;
 }
 
 std::size_t attached_multiplicative_end(const Utf8Document& document, const std::size_t boundary) {
     if (boundary >= document.points.size() ||
         !text::is_multiplicative_operator(document.points[boundary].value))
         return boundary;
-    const auto operand = next_operand(document, boundary, nullptr, false, true);
-    return operand ? scan_operand_chain(document, operand->end).end : boundary;
+    return rejected_operand_end(document, boundary);
 }
 
 DecimalGroupIndex::DecimalGroupIndex(const Utf8Document& input,
@@ -785,7 +800,7 @@ DecimalGroupIndex::DecimalGroupIndex(const Utf8Document& input,
                 const bool attached =
                     numeric_field_follows(input, end) && text::is_numeric_sign(points[end].value);
                 const auto chain =
-                    attached ? scan_operand_chain(input, end, &chains)
+                    attached ? scan_operand_chain(input, end, OperandEntry::Continuation, &chains)
                              : ChainExtent{decimal_continuation(
                                    input, end, width <= 3 ? &admitted : nullptr, barriers)};
                 const auto tail = chain.end;

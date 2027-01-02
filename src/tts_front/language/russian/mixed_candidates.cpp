@@ -114,7 +114,19 @@ std::vector<MixedCandidateMatch> scan_malformed_matches(const Utf8Document& docu
         match.value = text.substr(begin, match_end - begin);
     }
     SourceRangeIndex complete_refusals;
-    for (const auto& range : scan_unsupported_currency(document, owners, &complete_refusals)) {
+    const auto currency = scan_unsupported_currency(document, owners, &complete_refusals);
+    // A lexical proposal starting inside an opaque operand (for example
+    // the final triple followed by a unit) is not another anchor. Merging
+    // it first would expand a complete rejection before format validation.
+    matches.erase(std::remove_if(matches.begin(),
+                                 matches.end(),
+                                 [&](const auto& match) {
+                                     const auto owner =
+                                         complete_refusals.first_overlap({match.begin, 1});
+                                     return owner && owner->offset < match.begin;
+                                 }),
+                  matches.end());
+    for (const auto& range : currency) {
         matches.push_back({range.offset,
                            range.offset + range.length,
                            text.substr(range.offset, range.length),

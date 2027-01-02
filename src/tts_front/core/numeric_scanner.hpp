@@ -186,6 +186,9 @@ std::size_t scan_rejected_group_tail(const Utf8Document& document, std::size_t d
 // run. These are neutral bounds in codepoints, never permission to read it.
 // The structural scanner only needs directly attached grouped operands.
 std::size_t attached_group_end(const Utf8Document& document, std::size_t boundary);
+// A rejected expression already owns its first field. Every following
+// operand contributes its full extent, with or without a grouped magnitude.
+std::size_t rejected_operand_end(const Utf8Document& document, std::size_t boundary);
 // A numeric operator immediately after a rejected typed suffix may own
 // a signed/grouped operand. A later clause is not part of that operand.
 std::size_t attached_multiplicative_end(const Utf8Document& document, std::size_t boundary);

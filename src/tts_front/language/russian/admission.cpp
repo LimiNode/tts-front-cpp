@@ -296,7 +296,7 @@ std::optional<RubleSuffix> scan_ruble_suffix(std::string_view input, std::size_t
     // These are numeric operators even though the historical script
     // classifier includes them in its Latin block. The numeric scanner
     // owns their operands, not the lexical suffix's refusal extent.
-    if (text::is_multiplicative_operator(next.value))
+    if (text::is_multiplicative_operator(codepoint_at(input, raw_end).value))
         return RubleSuffix{raw_end, 0, 0, 0};
     if (text::is_lexical_numeric_boundary(next.value)) {
         auto base = next;
