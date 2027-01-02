@@ -170,13 +170,21 @@ void collect_local_number_candidates(const MappedText& input,
 // Reconcile both sides of a grouped surface. A typed rejection that
 // intersects it owns the whole group. Otherwise defer competing partial
 // edits to the structural pass, which owns the suffix and diagnostic.
-void reconcile_mixed_groups(TypedCandidates& candidates, const TechnicalRangeIndex& technical) {
+void reconcile_mixed_groups(TypedCandidates& candidates,
+                            const TechnicalRangeIndex& technical,
+                            const bool use_typed_boundaries) {
     auto& edits = candidates.replacements;
     if (edits.empty() && candidates.rejected.begin() == candidates.rejected.end())
         return;
     const auto& document = candidates.document;
     NumericScanCursor numeric(document);
     AdmissionCursor contextual(document);
+    SourceRangeIndex fields;
+    if (use_typed_boundaries) {
+        fields = candidates.rejected;
+        for (const auto& range : candidates.typed_cores)
+            fields.insert(range);
+    }
     std::vector<SourceRange> groups;
     std::size_t technical_cursor = 0;
     for (std::size_t start = 0; start < document.points.size();) {
@@ -186,7 +194,8 @@ void reconcile_mixed_groups(TypedCandidates& candidates, const TechnicalRangeInd
             ++start;
             continue;
         }
-        const auto surface = scan_numeric_structure(document, start, numeric, contextual);
+        const auto surface = scan_numeric_structure(
+            document, start, numeric, contextual, use_typed_boundaries ? &fields : nullptr);
         if (!surface) {
             ++start;
             continue;
@@ -198,9 +207,11 @@ void reconcile_mixed_groups(TypedCandidates& candidates, const TechnicalRangeInd
         const SourceRange range{span.byte_begin, span.byte_end - span.byte_begin};
         if (candidates.grouping_barriers.overlaps(range))
             continue;
-        // Recover an exposed head only. An already claimed head cannot
-        // bridge two independent typed owners via a structural lookahead.
-        if (surface->grouped_seen && !candidates.rejected.overlaps({begin, 1}) &&
+        // A connected operand is indivisible even if a typed pass already
+        // claimed its head. For a plain group only recover an exposed head:
+        // structural lookahead must not bridge two independent owners.
+        if (surface->grouped_seen &&
+            (surface->grouped_operand || !candidates.rejected.overlaps({begin, 1})) &&
             candidates.rejected.overlaps(range))
             candidates.rejected.insert(range);
         // A lexical identifier (e.g. #12) may be a reachable continuation,
@@ -472,7 +483,7 @@ void collect_mixed_replacements(const MappedText& text,
     std::sort(candidates.replacements.begin(),
               candidates.replacements.end(),
               [](const SourceEdit& a, const SourceEdit& b) { return a.begin < b.begin; });
-    reconcile_mixed_groups(candidates, technical_index);
+    reconcile_mixed_groups(candidates, technical_index, dominant_language == Language::Russian);
 }
 
 } // namespace tts_front::detail

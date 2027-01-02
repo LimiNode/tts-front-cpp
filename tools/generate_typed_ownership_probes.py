@@ -137,6 +137,30 @@ def local_ownership_neighbors():
         yield f'Курс {field}{gap}Вес 2 kg.{tail}'
 
 
+def adjacent_field_inputs():
+    signs = ('', '+', '-', '−')
+    gaps = (' ', '\t', '\n', '\u00a0', '\u202f')
+    for sign, amount, gap, field in product(
+            signs, ('99,99', '123,56', '1234,56', '345,1234', '1234,2 000'), gaps,
+            ('12:30', '22.05.2024', '20%', '100%', '100 %', '2,5 кг', '100,5 кг',
+             '100 кг', '100 kg', '100/4', '12 345 кг', '100 000 кг', '100 000%', '100 000,5 кг',
+             '000 192.168.1.1', '192.168.1.1', 'v1.2', 'https://example.org/2',
+             'a2@example.org', '000', '000 кѓ', '000 кѓ слово', '000 кгx', '000 кгя',
+             '000 кг.', '000 кг/4', '000 кг / 4', '000; 4')):
+        yield f'Сумма {sign}{amount}{gap}{field}'
+    for gap, sign, right in product(('', *gaps), signs, ('2', '100%', '2,5 кг', '3 000 ₽')):
+        yield f'Курс 1234,56{gap}{sign}{right}'
+    for governor, sign, gap, tail in product(
+            ('после', 'из'), signs, gaps,
+            ('', ' 192.168.1.1; 4', ' 22.05.2024', ' 12:30', ' руб.', ' ₽', ' кѓ',
+             ' кѓ слово', ' кгx', ' кгя', ' кг.', ':5 ₽', ',15.50 $; 4', '/4', ' /4', '; 4')):
+        yield f'{governor} {sign}1{gap}200{tail}'
+    for left, right in product(('после 12345', 'из 21', 'после 2 000 руб.', '32.11.2024'),
+                               ('после 1 200 192.168.1.1', 'из 2 000:5 ₽')):
+        yield f'{left}; {right}; 4'
+        yield f'{right}; {left}; 4'
+
+
 if __name__ == '__main__':
     dest = Path(sys.argv[1])
     dest.mkdir(parents=True, exist_ok=True)
@@ -149,7 +173,8 @@ if __name__ == '__main__':
                                     ('numeric-paths', numeric_path_inputs(), 2772),
                                     ('mixed-fields', mixed_field_inputs(), 6144),
                                     ('neighbors', list(dict.fromkeys(local_ownership_neighbors())),
-                                     5873)):
+                                     5873),
+                                    ('adjacent-fields', list(adjacent_field_inputs()), 3552)):
         assert len(inputs) == len(set(inputs)) == expected
         data = b''.join(text.encode().hex().encode() + b'\n' for text in inputs)
         path = dest / (label + '.hex')

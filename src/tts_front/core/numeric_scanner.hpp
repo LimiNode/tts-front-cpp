@@ -151,15 +151,42 @@ std::optional<std::size_t> scan_signed_colon_prefix(const Utf8Document& document
 // complete neutral boundary used before typed continuation admission.
 std::size_t scan_currency_numeric_end(const Utf8Document& document, std::size_t numeric_begin);
 
-// Continue a digit run across horizontal whitespace and exact triples.
-std::size_t scan_grouped_digits_end(const Utf8Document& document, std::size_t digits_end);
+// The digit run at begin follows an immediately adjacent numeric field separator.
+bool has_left_numeric_field(const Utf8Document& document, std::size_t begin);
+
+// A whitespace-separated typed decimal or group is an independent field
+// after a joined lexical decimal, not a triple belonging to that decimal.
+bool starts_typed_field(const Utf8Document& document,
+                        std::size_t point,
+                        const SourceRangeIndex* fields);
+
+// Skip one clause boundary or a whitespace run and test the next field.
+std::size_t next_separated_field(const Utf8Document& document, std::size_t boundary);
+bool independent_typed_decimal_follows(const Utf8Document& document,
+                                       std::size_t boundary,
+                                       const SourceRangeIndex* fields);
+bool fraction_before_typed_decimal(const Utf8Document& document,
+                                   const NumericSurface& numeric,
+                                   const SourceRangeIndex* fields);
+
+std::size_t numeric_sign_begin(const Utf8Document& document, std::size_t digits_begin);
+
+// Continue a grouping head across horizontal whitespace and exact triples.
+std::size_t scan_grouped_digits_end(const Utf8Document& document, const NumericSurface& numeric);
+
+// A connector can introduce an entire magnitude, not merely its first digit
+// run. These are neutral bounds in codepoints, never permission to read it.
+// The structural scanner only needs directly attached grouped operands.
+std::size_t attached_group_end(const Utf8Document& document, std::size_t boundary);
+NumericSurfaceRange scan_operand_suffix(const Utf8Document& document, std::size_t end);
 
 // Ordered, disjoint grouping extents. A recognized owner ends one scan and
 // starts another. An overwide head still belongs to the rejection extent;
 // recording that extent does not make it valid for formatting.
 std::vector<SourceRange> scan_grouped_numeric_ranges(const Utf8Document& document,
                                                      const SourceRangeIndex& barriers,
-                                                     SourceRangeIndex* malformed = nullptr);
+                                                     SourceRangeIndex* malformed,
+                                                     const SourceRangeIndex& fields);
 
 // Signed-colon admission can end after an overwide head or after the
 // head of a dash-linked operand. Recover the uncovered triples and their
@@ -212,6 +239,7 @@ struct NumericStructure {
     bool signed_currency = false;
     bool phone = false;
     bool embedded = false;
+    bool joined_lexical_decimal = false;
     bool dotted_decimal = false;
     bool dotted_suffix = false;
     std::size_t end_index = 0;
@@ -224,12 +252,14 @@ struct NumericStructure {
     bool nonbreaking_grouped = false;
     bool malformed_compound = false;
     bool grouped_seen = false;
+    bool grouped_operand = false;
 };
 
 std::optional<NumericStructure> scan_numeric_structure(const Utf8Document& document,
                                                        std::size_t begin,
                                                        NumericScanCursor& numeric,
-                                                       AdmissionCursor& contextual);
+                                                       AdmissionCursor& contextual,
+                                                       const SourceRangeIndex* fields = nullptr);
 // Resolve percent/technical tails and return the lexical suffix for classification.
 SourceSpan scan_numeric_postfix(const Utf8Document& document,
                                 NumericStructure& structure,
@@ -238,34 +268,51 @@ void finish_numeric_structure(const Utf8Document& document,
                               NumericStructure& structure,
                               SourceSpan suffix,
                               bool known_stem,
-                              bool valid_suffix);
+                              bool valid_suffix,
+                              const SourceRangeIndex* fields = nullptr);
 
 // Returns whether `begin` is the first codepoint of a signed or unsigned
 // numeric surface. Language and mixed-mode passes use this admission endpoint
 // instead of reimplementing digit/sign boundary checks.
 bool is_numeric_surface_start(const Utf8Document& document, std::size_t begin);
 bool has_context_boundary(std::string_view input, std::size_t byte_begin);
+// Language code owns suffix vocabulary, never the operand's numeric bounds.
+using SurfaceClassifier =
+    void (*)(std::string_view, const Utf8Document&, std::size_t, bool&, bool&);
+
 // Both mixed recognition and decimal formatting query the same local byte interval.
 class DecimalGroupIndex {
   public:
-    explicit DecimalGroupIndex(const Utf8Document& input);
+    DecimalGroupIndex() = default;
+    explicit DecimalGroupIndex(const Utf8Document& input,
+                               const SourceRangeIndex& fields = {},
+                               const SourceRangeIndex& grouping_barriers = {},
+                               SurfaceClassifier classify = nullptr);
     bool contains(std::size_t byte_offset) const;
     std::size_t continuation_end(std::size_t byte_end) const;
     std::optional<SourceRange> compound(const NumericLiteral& decimal) const;
+    const std::vector<SourceRange>& connected_groups() const {
+        return connected;
+    }
 
   private:
-    const Utf8Document& document;
     struct Field {
         std::size_t begin;
         std::size_t end;
+        SourceRange compound;
     };
+    const Field* find(std::size_t byte_offset) const;
     std::vector<Field> fields;
+    std::vector<SourceRange> connected;
 };
 
 // Embedded starts belong to a word or a numeric separator. Connected
 // starts may expose malformed tails but cannot own a local rewrite.
 enum class NumericLeftBoundary { Independent, Connected, Embedded };
 NumericLeftBoundary numeric_left_boundary(const Utf8Document& document, std::size_t begin);
+// Typed rejection must precede text protection when an unclassified connector
+// at the left edge can be hidden by that protection.
+bool has_opaque_left_numeric_connector(const Utf8Document& document, std::size_t begin);
 
 // Narrow cardinal+noun admission. Reject attached words, unsupported signs,
 // signed-token fragments, compound connector tails (even without a following

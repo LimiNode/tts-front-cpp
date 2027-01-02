@@ -35,14 +35,28 @@ bool replace_warnings(std::size_t count) {
     return true;
 }
 
-double sample(std::size_t count, std::string_view kind, std::string_view mode) {
+bool is_field_workload(std::string_view kind) {
+    return kind == "adjacent-fields" || kind == "signed-fields" || kind == "clock-group" ||
+           kind == "chain-group" || kind == "terminal-group" || kind == "lexical-pair" ||
+           kind == "lexical-latin";
+}
+
+double
+sample(std::size_t count, std::string_view kind, std::string_view mode, bool profile_only = false) {
     const bool complete = kind == "complete" || kind == "complete_mixed";
     const bool decimal = kind == "decimal";
+    const bool calendar = kind == "calendar";
+    const bool field_workload = is_field_workload(kind);
+    const bool triples = kind == "untyped-triples";
+    const bool chain = triples || kind == "operand-depth" || kind == "shared-tails";
+    const bool adjacent_fields = kind == "adjacent-fields";
     const bool replacement = kind == "replacement";
     const bool version = kind == "version";
     const bool tail = kind == "tail";
     const bool governed = kind == "governed";
-    const std::string prefix = version                        ? "Report текст v1."
+    const std::string prefix = triples                        ? "АБ"
+                               : chain                        ? "Сумма "
+                               : version                      ? "Report текст v1."
                                : tail                         ? "Тест English "
                                : governed                     ? "после "
                                : decimal && mode == "segment" ? "Тест Test "
@@ -50,13 +64,70 @@ double sample(std::size_t count, std::string_view kind, std::string_view mode) {
                                    ? "Уже́ English "
                                    : "";
     std::string input(prefix);
-    if (version || governed || kind == "magnitude") {
+    std::string expected;
+    constexpr std::string_view adjacent = "Сумма 1234,56 100,10 руб.; Вес 1234,56 100.5 кг;";
+    constexpr std::string_view adjacent_reading =
+        "Сумма одна тысяча двести тридцать четыре целых пятьдесят шесть сотых "
+        "сто рублей десять копеек; Вес одна тысяча двести тридцать четыре "
+        "целых пятьдесят шесть сотых 100.5 кг;";
+    constexpr std::string_view signed_fields = "Сумма 1234,56+2,5; Сумма 1234,56−12:30;";
+    constexpr std::string_view calendar_reading =
+        "одна тысяча двести тридцать четыре целых пятьдесят шесть сотых "
+        "двадцать второе мая две тысячи двадцать четвёртого года";
+    auto cell = calendar ? "1234,56 22.05.2024" : adjacent_fields ? adjacent : signed_fields;
+    auto reading = calendar ? calendar_reading : adjacent_fields ? adjacent_reading : cell;
+    std::array<std::string_view, 2> refused =
+        adjacent_fields ? std::array<std::string_view, 2>{"100.5 кг", ""}
+                        : std::array<std::string_view, 2>{"1234,56+2,5", "1234,56−12:30"};
+    auto refusals_per_cell = adjacent_fields ? 1u : 2u;
+    if (kind == "clock-group") {
+        cell = "В 12:30 100 000 человек; 4.";
+        reading = "В двенадцать часов тридцать минут сто тысяч человек; четыре.";
+        refusals_per_cell = 0;
+    } else if (kind == "chain-group") {
+        cell = "Сумма 1234,56+2,5+2,5 100 000 руб.; 4.";
+        reading = "Сумма 1234,56+2,5+2,5 сто тысяч рублей; четыре.";
+        refused = {"1234,56+2,5+2,5", ""};
+        refusals_per_cell = 1;
+    } else if (kind == "terminal-group") {
+        cell = "Сумма 1234,56+2+100 000; 4.";
+        reading = "Сумма 1234,56+2+100 000; четыре.";
+        refused = {"1234,56+2+100 000", ""};
+        refusals_per_cell = 1;
+    } else if (kind == "lexical-pair") {
+        cell = "Цена АБ+7,1 100.5 кг; 4.";
+        reading = "Цена АБ+7,1 100.5 кг; четыре.";
+        refused = {"+7,1", "100.5 кг"};
+    } else if (kind == "lexical-latin") {
+        cell = "Цена AB+7,1 100.5 кг; 4.";
+        reading = "Цена AB+7,1 100.5 кг; четыре.";
+        refused = {"+7,1", "100.5 кг"};
+    }
+    const std::array offsets = {cell.find(refused[0]), cell.find(refused[1])};
+    if (chain) {
+        // One growing expression, not a row of fixed-size sentences. In
+        // shared-tails every wide decimal can reach the same last group.
+        input += triples ? "-7,1 1" : "1234,56+2";
+        for (std::size_t i = 0; i != count; ++i)
+            input += triples ? " 200" : kind == "shared-tails" ? "+1234,56+100 000" : "+100 000";
+        expected = input + (mode == "en" ? "; four" : "; четыре");
+        input += "; 4";
+    } else if (version || governed || kind == "magnitude") {
         input.append(count, '7');
         if (governed)
             input += "%";
     } else if (tail) {
         input += "5 kg";
         input.append(count, 'x');
+    } else if (calendar || field_workload) {
+        for (std::size_t i = 0; i != count; ++i) {
+            if (i) {
+                input += ' ';
+                expected += ' ';
+            }
+            input += cell;
+            expected += reading;
+        }
     } else if (decimal) {
         for (std::size_t i = 0; i != count; ++i)
             input += i == 0 ? "1234,12 345;" : " 1234,12 345;";
@@ -106,6 +177,42 @@ double sample(std::size_t count, std::string_view kind, std::string_view mode) {
             return invalid == count;
         }
         const auto result = frontend.process(input, options);
+        if (chain) {
+            if (result.original_text != input || result.normalized_text != expected ||
+                result.pronunciation_text != expected || result.warnings.size() != 1)
+                return false;
+            const auto& warning = result.warnings.front();
+            return warning.code == tts_front::WarningCode::UnresolvedNumber &&
+                   warning.offset == prefix.size() &&
+                   warning.length == input.find(';') - prefix.size() &&
+                   warning.message == (mode == "en" || triples
+                                           ? "Unsupported numeric-like candidate preserved verbatim"
+                                           : "Unable to parse Russian decimal");
+        }
+        if (field_workload) {
+            if (profile_only)
+                return result.original_text == input;
+            if (result.original_text != input || result.normalized_text != expected ||
+                result.pronunciation_text != expected ||
+                result.warnings.size() != count * refusals_per_cell)
+                return false;
+            for (std::size_t i = 0; i < count; ++i)
+                for (std::size_t j = 0; j < refusals_per_cell; ++j) {
+                    // The early technical pass records all Latin left fields
+                    // before the structural pass records the measurements.
+                    const auto index =
+                        kind == "lexical-latin" ? j * count + i : i * refusals_per_cell + j;
+                    const auto& warning = result.warnings[index];
+                    if (warning.code != tts_front::WarningCode::UnresolvedNumber ||
+                        warning.offset != i * (cell.size() + 1) + offsets[j] ||
+                        warning.length != refused[j].size())
+                        return false;
+                }
+            return true;
+        }
+        if (calendar)
+            return result.original_text == input && result.normalized_text == expected &&
+                   result.pronunciation_text == expected && result.warnings.empty();
         const bool mixed = !prefix.empty() && (mode == "auto" || mode == "segment");
         const auto numeric_count = complete || decimal || replacement ? count : (version ? 0u : 1u);
         if (result.original_text != input || result.normalized_text != input ||
@@ -162,13 +269,17 @@ double sample(std::size_t count, std::string_view kind, std::string_view mode) {
 } // namespace
 
 int main(int argc, char** argv) {
-    if (argc != 1 && argc != 3)
+    // Measure the exact same inputs before the fixes, without counting that run as a gate.
+    const bool profile_only =
+        argc == 4 && std::string_view(argv[3]) == "--profile-only" && is_field_workload(argv[1]);
+    if (argc != 1 && argc != 3 && !profile_only)
         return 2;
     using Sizes = std::array<std::size_t, 5>;
     constexpr Sizes standard = {1000, 2000, 4000, 8000, 16000};
     constexpr Sizes complete = {1250, 2500, 5000, 10000, 20000};
     constexpr Sizes magnitudes = {6250, 12500, 25000, 50000, 100000};
     constexpr Sizes decimals = {500, 1000, 2000, 4000, 8000};
+    constexpr Sizes depths = {512, 1024, 2048, 4096, 8192};
     using Modes = std::array<std::string_view, 5>;
     constexpr Modes pipeline = {"ru", "en", "auto", "segment", ""};
     constexpr Modes both = {"ru", "en", "auto", "segment", "scanner"};
@@ -190,6 +301,17 @@ int main(int argc, char** argv) {
         {"complete", complete, {"ru", "en", "auto"}},
         {"complete_mixed", complete, {"segment"}},
         {"decimal", decimals, {"ru", "segment"}},
+        {"calendar", decimals, {"ru"}},
+        {"adjacent-fields", decimals, {"ru"}},
+        {"signed-fields", decimals, {"ru"}},
+        {"clock-group", decimals, {"ru"}},
+        {"chain-group", decimals, {"ru"}},
+        {"terminal-group", decimals, {"ru"}},
+        {"operand-depth", depths, pipeline},
+        {"shared-tails", depths, {"ru"}},
+        {"untyped-triples", depths, {"ru"}},
+        {"lexical-pair", decimals, {"ru"}},
+        {"lexical-latin", decimals, {"ru"}},
         {"replacement", {5000, 10000, 20000, 40000, 80000}, {"ru"}},
         {"replacement", {800, 1600, 3200, 6400, 12800}, {"sink"}},
         {"magnitude", magnitudes, {"en"}},
@@ -205,12 +327,12 @@ int main(int argc, char** argv) {
         for (const auto mode : load.modes) {
             if (mode.empty())
                 continue;
-            if (argc == 3 && (kind != argv[1] || mode != argv[2]))
+            if (argc >= 3 && (kind != argv[1] || mode != argv[2]))
                 continue;
             selected = true;
             std::array<double, standard.size()> times{};
             for (std::size_t i = counts.size(); i-- > 0;) {
-                times[i] = sample(counts[i], kind, mode);
+                times[i] = sample(counts[i], kind, mode, profile_only);
                 if (times[i] <= 0) {
                     std::cerr << "unexpected full-pipeline result " << kind << ' ' << mode << '\n';
                     return 1;
@@ -224,13 +346,15 @@ int main(int argc, char** argv) {
             }
             const auto doubling = std::exp(slope);
             std::cout << kind << ' ' << mode << " fitted doubling=" << doubling << "x\n";
+            if (profile_only)
+                std::cout << "profile only; numeric result not validated\n";
             if (kind == "plain" && mode == "ru") {
                 const auto elapsed = sample(25000, kind, mode);
                 if (elapsed <= 0)
                     return 1;
                 std::cout << "plain ru 100000 bytes seconds=" << elapsed << '\n';
             }
-            if (doubling > 3.25)
+            if (!profile_only && doubling > 3.25)
                 passed = false;
         }
     }

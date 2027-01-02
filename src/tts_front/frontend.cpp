@@ -6,9 +6,11 @@
 #include "tts_front/core/tokenization.hpp"
 #include "tts_front/core/utf8.hpp"
 #include "tts_front/core/utf8_document.hpp"
+#include "tts_front/language/english/admission.hpp"
 #include "tts_front/language/english/mixed_candidates.hpp"
 #include "tts_front/language/english/normalizer.hpp"
 #include "tts_front/language/english/technical_pronunciation.hpp"
+#include "tts_front/language/russian/admission.hpp"
 #include "tts_front/language/russian/initialisms.hpp"
 #include "tts_front/language/russian/mixed_candidates.hpp"
 #include "tts_front/language/russian/normalizer.hpp"
@@ -191,6 +193,8 @@ TextFrontendResult TextFrontend::process(std::string_view input,
                                                 technical_index->admission_barriers,
                                                 &signed_colon_ranges);
         detail::ProtectedSpans protected_spans;
+        detail::SourceRangeIndex deferred_groups;
+        detail::NumericOwnership numeric_ownership;
         {
             detail::TypedCandidates candidates(std::move(document), std::move(signed_colon_ranges));
             const bool segmented =
@@ -205,24 +209,31 @@ TextFrontendResult TextFrontend::process(std::string_view input,
             if (segmented)
                 detail::collect_mixed_rejections(
                     text, candidates, dominant, foreign, *technical_index);
+            std::vector<detail::SourceRange> dotted_measurements;
             if (russian) {
                 detail::english::collect_calendar_grouping_barriers(text, candidates);
-                detail::russian::collect_typed_rejections(
+                dotted_measurements = detail::russian::collect_typed_rejections(
                     text, candidates, warning_sink, technical_index->ranges);
             } else {
                 detail::english::collect_typed_rejections(text, candidates);
             }
-            candidates.build_groups(technical_index->admission_barriers);
+            const auto& rules =
+                russian ? detail::russian::admission_rules() : detail::english::admission_rules();
+            candidates.build_groups(technical_index->admission_barriers, rules.classify_surface);
             if (segmented)
                 detail::collect_mixed_replacements(
                     text, candidates, dominant, foreign, language, has_latin, *technical_index);
             if (russian)
-                detail::russian::collect_compound_rejections(text, candidates);
+                deferred_groups = detail::russian::collect_compound_rejections(
+                    text, candidates, dotted_measurements, numeric_ownership);
             candidates.apply(text, warning_sink, protected_spans);
         }
         if (language == Language::Russian)
-            text = detail::russian::normalize(
-                std::move(text), warning_sink, std::move(protected_spans));
+            text = detail::russian::normalize(std::move(text),
+                                              warning_sink,
+                                              std::move(protected_spans),
+                                              deferred_groups,
+                                              numeric_ownership);
         else
             text = detail::english::normalize(
                 std::move(text), warning_sink, std::move(protected_spans));

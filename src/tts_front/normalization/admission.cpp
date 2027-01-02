@@ -25,16 +25,27 @@ auto first_edit(const std::vector<SourceEdit>& edits, std::size_t begin) {
 TypedCandidates::TypedCandidates(Utf8Document input, SourceRangeIndex prior)
     : document(std::move(input)), signed_colon_ranges(std::move(prior)) {}
 
-void TypedCandidates::build_groups(const std::vector<SourceRange>& technical_barriers) {
+void TypedCandidates::build_groups(const std::vector<SourceRange>& technical_barriers,
+                                   SurfaceClassifier classify) {
     for (const auto& range : signed_colon_ranges)
         grouping_barriers.insert(range);
     for (const auto& range : technical_barriers)
         grouping_barriers.insert(range);
+    // A complete typed core starts a separate field even if the mixed
+    // formatter must leave it literal. Rejections still veto edits in apply().
+    decimals = DecimalGroupIndex(document, typed_cores, grouping_barriers, classify);
+    auto fields = typed_cores;
+    for (const auto& range : rejected)
+        fields.insert(range);
     SourceRangeIndex malformed_groups;
-    groups = scan_grouped_numeric_ranges(document, grouping_barriers, &malformed_groups);
+    groups = scan_grouped_numeric_ranges(document, grouping_barriers, &malformed_groups, fields);
+    // A language matcher may only see the last triple and its unit. Supply
+    // the whole field to subsequent boundary queries, without widening the
+    // formatter's permission or changing the range of an isolated rejection.
     for (const auto& core : typed_cores)
         if (malformed_groups.overlaps(core))
             rejected.insert(core);
+    typed_cores.extend_overlaps(groups);
     // An objection already displaced by an earlier owner cannot absorb
     // a separate rejection through a newly discovered grouping extent.
     rejected.discard_overlaps(signed_colon_ranges);
@@ -50,6 +61,11 @@ void TypedCandidates::reject_marked(SourceRange range) {
         return;
     marked.insert(range);
     rejected.insert(range);
+}
+
+bool TypedCandidates::has_proposed_edit(SourceRange range) const {
+    const auto edit = first_edit(replacements, range.offset);
+    return edit != replacements.end() && edit->begin < range.offset + range.length;
 }
 
 void TypedCandidates::reject_local(SourceRange range, const char* message) {
@@ -68,6 +84,10 @@ void TypedCandidates::reject_local(SourceRange range, const char* message) {
 void TypedCandidates::apply(MappedText& text,
                             WarningSink& warnings,
                             ProtectedSpans& protected_spans) {
+    // Reserve complete connected magnitudes before any technical or
+    // mixed replacement can expose a shorter fragment of the same chain.
+    for (const auto& range : decimals.connected_groups())
+        rejected.insert(range);
     rejected.extend_overlaps(groups);
     std::vector<SourceEdit> edits;
     std::vector<SourceRange> marked_sources;

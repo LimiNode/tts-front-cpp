@@ -12,9 +12,6 @@
 
 namespace tts_front::detail {
 
-using SurfaceClassifier =
-    void (*)(std::string_view, const Utf8Document&, std::size_t, bool&, bool&);
-
 enum class CandidateValidityState { NotApplicable, Supported, Malformed };
 enum class CandidateSurfaceClass { Unknown, CommaGrouped, DottedDate, DottedPercentage };
 
@@ -38,6 +35,12 @@ struct AdmissionRules {
     CandidateValidityClassifier classify_candidate = nullptr;
 };
 
+// Original source coordinates; projected once after typed/technical edits.
+struct NumericOwnership {
+    SourceRangeIndex fields;
+    SourceRangeIndex pending_measurements;
+};
+
 bool try_parse_long(std::string_view token, long long& value);
 bool valid_date(int day, int month, int year);
 
@@ -47,15 +50,15 @@ enum class MixedRejection { Candidate, Boundary, Unparsed };
 // over any proposed rewrite intersecting the same numeric surface.
 struct TypedCandidates {
     TypedCandidates(Utf8Document input, SourceRangeIndex signed_colon_ranges);
-    // The decimal index borrows this object's immutable document.
     TypedCandidates(const TypedCandidates&) = delete;
     TypedCandidates& operator=(const TypedCandidates&) = delete;
     const Utf8Document document;
-    const DecimalGroupIndex decimals{document};
+    DecimalGroupIndex decimals;
     std::vector<SourceRange> groups;
     SourceRangeIndex grouping_barriers;
     SourceRangeIndex rejected;
-    std::vector<SourceRange> typed_cores;
+    // Language matches before grouping; complete field extents afterwards.
+    SourceRangeIndex typed_cores;
     std::vector<SourceEdit> replacements;
     // A contextual reading needs its lexical anchor as well as the digits.
     // Only the digits and their separator are rendered.
@@ -67,8 +70,10 @@ struct TypedCandidates {
 
     void reject_mixed(SourceRange range, MixedRejection reason);
     void reject_marked(SourceRange range);
+    bool has_proposed_edit(SourceRange range) const;
     void reject_local(SourceRange range, const char* message);
-    void build_groups(const std::vector<SourceRange>& technical_barriers);
+    void build_groups(const std::vector<SourceRange>& technical_barriers,
+                      SurfaceClassifier classify);
     void apply(MappedText& text, WarningSink& warnings, ProtectedSpans& protected_spans);
 
   private:
@@ -89,7 +94,8 @@ void protect_signed_colon_candidates(const MappedText& text,
 MappedText protect_malformed_numeric_candidates(MappedText text,
                                                 WarningSink& warnings,
                                                 ProtectedSpans& protected_spans,
-                                                const AdmissionRules& rules);
+                                                const AdmissionRules& rules,
+                                                const NumericOwnership* ownership = nullptr);
 std::string compact_group(std::string_view input, DigitGrouping grouping);
 std::vector<SourceEdit>
 grouped_number_edits(const MappedText& input, const Utf8Document& document, DigitGrouping grouping);

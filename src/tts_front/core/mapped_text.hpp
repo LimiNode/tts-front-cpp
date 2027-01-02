@@ -25,6 +25,11 @@ struct MappedText {
                                     const SourceRangeIndex* preserved_ranges);
     std::vector<MappedRun>::const_iterator run_at(std::size_t offset) const;
     SourceRange source_range(std::size_t begin, std::size_t end) const;
+    // Project fields that remain visible, allowing normalized spaces inside
+    // each field but never crossing a generated reading or protection marker.
+    SourceRangeIndex project_visible_ranges(const SourceRangeIndex& sources) const;
+    // Both technical and structural admission see the same visible owners.
+    SourceRangeIndex visible_fields(const SourceRangeIndex* fields) const;
     void append_copy(const MappedText& source, std::size_t begin, std::size_t end);
     void append_copy_with_cursor(const MappedText& source,
                                  std::size_t begin,

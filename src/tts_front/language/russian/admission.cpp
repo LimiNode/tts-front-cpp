@@ -343,23 +343,32 @@ std::size_t currency_end(const Utf8Document& document, const std::size_t suffix)
     return ruble_word_end(document, suffix, true);
 }
 
-using SuffixMatcher = std::size_t (*)(const Utf8Document&, std::size_t);
+enum class TypedSuffix { Measurement, MeasurementWithDottedContextSpace, Currency };
 
 bool supported_typed_sign(const NumericSurface& numeric) {
     return numeric.sign == NumericSign::None || numeric.sign == NumericSign::Minus;
 }
 
-std::size_t typed_end(const Utf8Document& document,
-                      const NumericSurface& numeric,
-                      const SuffixMatcher match_suffix) {
+std::size_t
+typed_end(const Utf8Document& document, const NumericSurface& numeric, const TypedSuffix kind) {
     if (!numeric.valid() || !supported_typed_sign(numeric))
         return 0;
-    return match_suffix(document,
-                        skip_admission_space(document, decimal_number_end(document, numeric)));
+    const auto number_end = decimal_number_end(document, numeric);
+    auto suffix = number_end;
+    if (kind == TypedSuffix::MeasurementWithDottedContextSpace &&
+        !has_left_numeric_field(document, numeric.digits_begin) &&
+        number_end > numeric.digits_end && document.points[numeric.digits_end].value == '.') {
+        while (suffix < document.points.size() &&
+               text::is_context_space(document.points[suffix].value))
+            ++suffix;
+    } else {
+        suffix = skip_admission_space(document, suffix);
+    }
+    return kind == TypedSuffix::Currency ? currency_end(document, suffix)
+                                         : measurement_end(document, suffix);
 }
 
-std::vector<SourceRange> scan_typed_matches(const Utf8Document& document,
-                                            const SuffixMatcher match_suffix) {
+std::vector<SourceRange> scan_typed_matches(const Utf8Document& document, const TypedSuffix kind) {
     std::vector<SourceRange> ranges;
     if (!document.valid)
         return ranges;
@@ -369,7 +378,7 @@ std::vector<SourceRange> scan_typed_matches(const Utf8Document& document,
             continue;
         }
         const auto numeric = scan_numeric_prefix(document, point);
-        const auto end = typed_end(document, numeric, match_suffix);
+        const auto end = typed_end(document, numeric, kind);
         if (end != 0) {
             const auto span = document.span_from_codepoints(point, end);
             ranges.push_back({span.byte_begin, span.byte_end - span.byte_begin});
@@ -412,19 +421,23 @@ struct GroupedCurrencyTail {
 } // namespace
 
 std::size_t scan_admission_measurement_at(const Utf8Document& document, const std::size_t point) {
-    return typed_end(document, scan_numeric_prefix(document, point), measurement_end);
+    return typed_end(document, scan_numeric_prefix(document, point), TypedSuffix::Measurement);
 }
 
 std::size_t scan_admission_currency_at(const Utf8Document& document, const std::size_t point) {
-    return typed_end(document, scan_numeric_prefix(document, point), currency_end);
+    return typed_end(document, scan_numeric_prefix(document, point), TypedSuffix::Currency);
 }
 
-std::vector<SourceRange> scan_admission_measurements(const Utf8Document& document) {
-    return scan_typed_matches(document, measurement_end);
+std::vector<SourceRange> scan_admission_measurements(const Utf8Document& document,
+                                                     bool include_dotted_context_space) {
+    return scan_typed_matches(document,
+                              include_dotted_context_space
+                                  ? TypedSuffix::MeasurementWithDottedContextSpace
+                                  : TypedSuffix::Measurement);
 }
 
 std::vector<SourceRange> scan_admission_currencies(const Utf8Document& document) {
-    return scan_typed_matches(document, currency_end);
+    return scan_typed_matches(document, TypedSuffix::Currency);
 }
 
 std::vector<SourceRange> scan_unsupported_currency_cores(const Utf8Document& document) {
@@ -448,18 +461,22 @@ std::vector<SourceRange> scan_unsupported_currency_cores(const Utf8Document& doc
         const auto simple_symbol = literal_end(document, suffix, "₽");
         // All interior groups share the next separator and suffix, but the
         // final group can still match on its own. Never skip past it on a miss.
-        grouped.advance(document, numeric.digits_end);
+        const bool grouping_head = !has_left_numeric_field(document, point);
+        if (grouping_head)
+            grouped.advance(document, numeric.digits_end);
+        const auto grouped_word = grouping_head ? grouped.word_end : 0;
+        const auto grouped_symbol = grouping_head ? grouped.symbol_end : 0;
         auto begin = point;
         const bool first_group_fits = numeric.digits_end - numeric.digits_begin <= 3;
         auto end = simple_word;
         if (!end && first_group_fits)
-            end = grouped.word_end;
+            end = grouped_word;
         if (!end)
-            end = first_group_fits && grouped.symbol_end ? grouped.symbol_end : simple_symbol;
+            end = first_group_fits && grouped_symbol ? grouped_symbol : simple_symbol;
         if (!end && !first_group_fits) {
             // The old unanchored grammar may start at the last three digits.
             begin = numeric.digits_end - 3;
-            end = grouped.word_end ? grouped.word_end : grouped.symbol_end;
+            end = grouped_word ? grouped_word : grouped_symbol;
         }
         if (end != 0) {
             const auto span = document.span_from_codepoints(begin, end);

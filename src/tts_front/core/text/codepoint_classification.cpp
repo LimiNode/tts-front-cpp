@@ -38,6 +38,10 @@ bool is_field_separator(std::uint32_t cp) {
     return cp == '.' || cp == ',' || cp == ':';
 }
 
+bool is_clause_separator(std::uint32_t cp) {
+    return cp == ';' || cp == '!' || cp == '?';
+}
+
 bool is_numeric_separator(std::uint32_t cp) {
     return is_supported_numeric_separator(cp) || is_numeric_sign(cp) || cp == '/' || cp == '=' ||
            is_range_connector(cp);

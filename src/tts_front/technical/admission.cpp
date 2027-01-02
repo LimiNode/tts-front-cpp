@@ -198,7 +198,8 @@ MappedText restore(MappedText text, const ProtectedSpans& table) {
 // rewrite only the leading numeric fragment.
 MappedText protect_numeric_candidates(MappedText text,
                                       WarningSink& warnings,
-                                      ProtectedSpans& protected_spans) {
+                                      ProtectedSpans& protected_spans,
+                                      const SourceRangeIndex* source_fields) {
     // Admit grouped percentage tails attached to a technical identifier before
     // technical shielding hides the identifier itself.  Otherwise a token such
     // as `x$+1,234%` would leave `,234%` visible to the generic normalizer.
@@ -207,7 +208,26 @@ MappedText protect_numeric_candidates(MappedText text,
     if (!percentages.empty()) {
         std::vector<SourceEdit> edits;
         std::size_t cursor = 0;
+        const auto fields = text.visible_fields(source_fields);
         const auto scientific_index = build_numeric_surface_index(document);
+        const auto starts_separate_owner = [&](const std::size_t offset) {
+            const auto boundary = codepoint_index_at_or_after(document, offset);
+            const auto next = next_separated_field(document, boundary);
+            if (next == boundary || next >= document.points.size())
+                return false;
+            if (starts_typed_field(document, next, &fields))
+                return true;
+            if (document.points[next].value != 0x01 || !text.preserved_ranges)
+                return false;
+            // An earlier numeric refusal may already be represented by a
+            // marker. Use its source owner without scanning the marker.
+            const auto marker = document.points[next].offset;
+            const auto run = text.run_at(marker);
+            if (run == text.runs.end() || run->output_begin != marker || run->direct_copy)
+                return false;
+            const auto owner = text.preserved_ranges->first_overlap({run->source.offset, 1});
+            return owner && owner->offset == run->source.offset;
+        };
         for (const auto& range : percentages) {
             const auto begin = range.offset;
             if (begin < cursor)
@@ -243,10 +263,14 @@ MappedText protect_numeric_candidates(MappedText text,
                 return document.span_from_codepoints(start_index, end_index).byte_end;
             };
             std::size_t finish = base_finish;
+            bool independent_field = false;
             if (base_finish < text.text.size() &&
                 (text.text[base_finish] == ',' || text.text[base_finish] == '%')) {
                 auto probe = base_finish;
                 bool saw_digit = false;
+                const bool lexical_decimal = source_fields && text.text[base_finish] == ',' &&
+                                             base.find_first_of("+-") != std::string_view::npos &&
+                                             !has_known_identifier_prefix(base);
                 while (probe < text.text.size()) {
                     const char value = text.text[probe];
                     const auto unicode_length = unicode_connector_length(probe);
@@ -262,6 +286,14 @@ MappedText protect_numeric_candidates(MappedText text,
                             !is_ascii_digit(text.text[after_connector]))
                             break;
                         probe += unicode_length;
+                    } else if (lexical_decimal && saw_digit &&
+                               (value == ';' ||
+                                (!text::is_horizontal_space(text.text[probe - 1]) &&
+                                 (text::is_horizontal_space(value) || value == '\r' ||
+                                  value == '\n' || static_cast<unsigned char>(value) >= 0x80))) &&
+                               starts_separate_owner(probe)) {
+                        independent_field = true;
+                        break;
                     } else if (value != '%' && (text::is_ascii_punctuation(value) ||
                                                 text::is_horizontal_space(value))) {
                         ++probe;
@@ -325,9 +357,15 @@ MappedText protect_numeric_candidates(MappedText text,
                 if (previous == '+' || previous == '-' || previous == 0x2212)
                     protected_begin = document.points[protected_point - 1].offset;
             }
-            NumericCandidate candidate{document.span_from_bytes(protected_begin, finish),
-                                       NumericCandidateKind::Technical};
-            add_protected_candidate(text, candidate, warnings, protected_spans, edits);
+            if (independent_field) {
+                warnings.add(WarningCode::UnresolvedNumber,
+                             unsupported_numeric_message,
+                             text.source_range(protected_begin, finish));
+            } else {
+                NumericCandidate candidate{document.span_from_bytes(protected_begin, finish),
+                                           NumericCandidateKind::Technical};
+                add_protected_candidate(text, candidate, warnings, protected_spans, edits);
+            }
             cursor = finish;
         }
         if (!edits.empty()) {
@@ -347,6 +385,7 @@ MappedText protect_numeric_candidates(MappedText text,
     const auto scientific_index = build_numeric_surface_index(document);
 
     std::vector<SourceEdit> edits;
+    std::size_t grouped_end = 0;
     for (std::size_t index = 0; index < points.size();) {
         if (index > 0 && text::is_digit(points[index].value) &&
             text::is_currency_symbol(points[index - 1].value) && points[index - 1].value != '$') {
@@ -417,7 +456,12 @@ MappedText protect_numeric_candidates(MappedText text,
         }
 
         const auto numeric = scan_numeric_prefix(document, index);
-        auto end_index = scan_grouped_digits_end(document, numeric.digits_end);
+        // Every interior digit run in this forward scan is a complete
+        // triple with the same right edge. Reuse just that edge, not any
+        // currency/connector decision belonging to an earlier start.
+        if (numeric.digits_end > grouped_end)
+            grouped_end = scan_grouped_digits_end(document, numeric);
+        auto end_index = grouped_end;
         if (end_index < points.size() &&
             (points[end_index].value == '.' || points[end_index].value == ',' ||
              points[end_index].value == ':') &&

@@ -15,13 +15,21 @@ std::optional<std::string> bounded_noun_number(std::string_view token,
                                                const MappedText& context,
                                                std::size_t begin);
 
-void collect_typed_rejections(const MappedText& text,
-                              TypedCandidates& candidates,
-                              WarningSink& warnings,
-                              const std::vector<SourceRange>& technical_ranges);
+std::vector<SourceRange> collect_typed_rejections(const MappedText& text,
+                                                  TypedCandidates& candidates,
+                                                  WarningSink& warnings,
+                                                  const std::vector<SourceRange>& technical_ranges);
 
-void collect_compound_rejections(const MappedText& text, TypedCandidates& candidates);
+// Group heads whose extent is not final until protection has run, in source bytes.
+SourceRangeIndex collect_compound_rejections(const MappedText& text,
+                                             TypedCandidates& candidates,
+                                             const std::vector<SourceRange>& dotted_measurements,
+                                             NumericOwnership& ownership);
 
-MappedText normalize(MappedText text, WarningSink& warnings, ProtectedSpans protected_spans);
+MappedText normalize(MappedText text,
+                     WarningSink& warnings,
+                     ProtectedSpans protected_spans,
+                     const SourceRangeIndex& deferred_groups,
+                     const NumericOwnership& ownership);
 
 } // namespace tts_front::detail::russian

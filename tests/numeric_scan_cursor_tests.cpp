@@ -48,10 +48,33 @@ bool check_decimal_fields() {
         return false;
     const Utf8Document adjacent("1234.5678:9 001; 2");
     const DecimalGroupIndex nested(adjacent);
-    return nested.continuation_end(12) == 15 && nested.continuation_end(9) == 9;
+    if (nested.continuation_end(12) != 15 || nested.continuation_end(9) != 9)
+        return false;
+    for (const auto* field : {"12:30", "22.05.2024", "20%", "100%", "100,5", "1234", "-100"}) {
+        const auto text = std::string("1234,56 ") + field;
+        const DecimalGroupIndex separate{Utf8Document(text)};
+        if (separate.contains(8) || separate.continuation_end(7) != 7)
+            return false;
+    }
+    const Utf8Document shielded("1234,56 100 kg; -1234,2 000 192.168.1.1");
+    SourceRangeIndex units, barriers;
+    units.insert({8, 6});
+    barriers.insert({shielded.bytes.find("192"), 11});
+    const DecimalGroupIndex indexed(shielded, units, barriers);
+    const auto owner = indexed.compound({16, 21, 23});
+    return !indexed.contains(8) && !indexed.compound({0, 4, 7}) && owner && owner->offset == 16 &&
+           owner->length == 11;
 }
 
 bool check_groups() {
+    for (const std::string_view input :
+         {"12:30 100 000", "2,5 100 000", "1234,56+2,5+2,5 100 000"}) {
+        const auto token = next_grouped_literal(input, 0, DigitGrouping::Space);
+        if (!token || token->offset != input.find("100 000") || token->length != 7)
+            return false;
+    }
+    if (next_grouped_literal("1234,345,234", 0, DigitGrouping::Comma))
+        return false;
     static const std::regex commas{R"((^|[^0-9])(-?\d{1,3}(?:,\d{3})+(?:\.\d+)?))"};
     static const std::regex spaces{R"((^|[^0-9])(-?\d{1,3}(?:\s+\d{3})+)(?![0-9]))"};
     for (auto shape : {DigitGrouping::Space, DigitGrouping::Comma}) {
@@ -65,10 +88,18 @@ bool check_groups() {
                     for (std::sregex_iterator it(input.begin(), input.end(), pattern), end;
                          it != end;
                          ++it) {
+                        const auto begin = static_cast<std::size_t>(it->position(2));
+                        // The frozen grammar can match inside an overwide comma
+                        // chain. No continuation of that chain can own a group.
+                        if (shape == DigitGrouping::Comma && begin > 1 && input[begin - 1] == ',' &&
+                            input[begin - 2] >= '0' && input[begin - 2] <= '9')
+                            continue;
                         const auto token = next_grouped_literal(input, next, shape);
-                        if (!token || token->offset != static_cast<std::size_t>(it->position(2)) ||
-                            token->length != static_cast<std::size_t>(it->length(2)))
+                        if (!token || token->offset != begin ||
+                            token->length != static_cast<std::size_t>(it->length(2))) {
+                            std::cerr << "grouped literal mismatch: " << input << '\n';
                             return false;
+                        }
                         next = token->offset + token->length;
                     }
                     if (next_grouped_literal(input, next, shape))

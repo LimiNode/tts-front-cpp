@@ -48,18 +48,22 @@ void SourceRangeIndex::discard_overlaps(const SourceRangeIndex& owners) {
 }
 
 bool SourceRangeIndex::overlaps(const SourceRange source) const {
+    return first_overlap(source).has_value();
+}
+
+std::optional<SourceRange> SourceRangeIndex::first_overlap(const SourceRange source) const {
     if (source.length == 0 || ranges_.empty())
-        return false;
+        return std::nullopt;
     const auto intersects = [source](const SourceRange& range) {
         return source.offset < range.offset + range.length &&
                range.offset < source.offset + source.length;
     };
     auto next = ranges_.lower_bound({source.offset, 0});
+    if (next != ranges_.begin() && intersects(*std::prev(next)))
+        return *std::prev(next);
     if (next != ranges_.end() && intersects(*next))
-        return true;
-    if (next == ranges_.begin())
-        return false;
-    return intersects(*std::prev(next));
+        return *next;
+    return std::nullopt;
 }
 
 } // namespace tts_front::detail
