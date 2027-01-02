@@ -416,6 +416,59 @@ bool grouped_field_and_integer_continuation(const Check& check) {
                  {{11, 17, decimal}});
 }
 
+bool separate_operand_fields(const Check& check) {
+    const bool en = check.mode == Mode::En;
+    const auto refusal = en ? generic : "Unable to parse Russian decimal";
+    bool ok = true;
+    for (const std::string op : {"=", "*"}) {
+        const auto left = "Сумма 1234,56+2 " + op;
+        ok = check(left + "-1 200; 4",
+                   left + (en ? "minus one thousand two hundred; four"
+                              : "минус одна тысяча двести; четыре"),
+                   {{11, 9, refusal}}) &&
+             ok;
+        for (const std::string sign : {"", "-", "+", "−"}) {
+            const auto amount = sign + "100 000 руб.";
+            const auto input = left + amount + "; 4";
+            if (en)
+                ok = check(input,
+                           left + amount + "; four",
+                           {{11, 9, refusal}, {left.size(), amount.size() - 1, generic}}) &&
+                     ok;
+            else if (sign.empty() || sign == "-")
+                ok = check(input,
+                           left + (sign.empty() ? "" : "минус ") + "сто тысяч рублей; четыре",
+                           {{11, 9, refusal}}) &&
+                     ok;
+            else
+                ok = check(input,
+                           left + amount + "; четыре",
+                           {{11, 9, refusal},
+                            {left.size(), sign == "+" ? 8u : amount.size() - 1, generic}}) &&
+                     ok;
+        }
+    }
+    for (const std::string op : {"×", "÷"}) {
+        for (const std::string operand : {"2.5", "2,5"}) {
+            const auto left = "Сумма 1" + op + operand + "+1 200%";
+            const auto input = left + "; 4 руб.";
+            if (en)
+                ok = check(input, input, {{14, 10, generic}, {26, 8, generic}}) && ok;
+            else
+                ok = check(input,
+                           left + "; четыре рубля.",
+                           {{11,
+                             13,
+                             check.mode == Mode::Segment
+                                 ? mixed
+                                 : "Unable to inflect a protected noun continuation"}},
+                           check.mode != Mode::Ru) &&
+                     ok;
+        }
+    }
+    return ok;
+}
+
 bool complete_grouped_operands(const Check& check) {
     const bool en = check.mode == Mode::En;
     const auto refusal = en ? generic : "Unable to parse Russian decimal";
@@ -1336,6 +1389,7 @@ int main() {
         ok = numeric_ownership_after_late_protection(check) && ok;
         ok = dotted_measurement_context_space(check) && ok;
         ok = grouped_field_and_integer_continuation(check) && ok;
+        ok = separate_operand_fields(check) && ok;
         ok = complete_grouped_operands(check) && ok;
         ok = governed_group_before_protection(check) && ok;
         ok = group_separators(check) && ok;
