@@ -91,6 +91,23 @@ bool technical_neighbors(const TextFrontendOptions& options, int mode) {
         {"RTX 4090", "эр ти икс сорок девяносто", "R-T-X forty ninety"},
     };
     bool ok = check(options, {"1e+2", "1e+2"}, false, {"1e+2"});
+    // A generic identifier may straddle the symbol and first digit.
+    // Only the confirmed right field extends beyond its end.
+    ok = check(options, {"CUDA12", "CUDA12"}, false, {"12"}) && ok;
+    for (const std::string left :
+         {"API-2", "CUDA12", "user2@example.org", "https://host.example/v1.2 "}) {
+        for (const std::string amount : {"$2руб.7кг", "$2 500,45руб.7кг"}) {
+            const auto body = left + amount + "; ";
+            const auto input = body + "3";
+            const auto output = body + "три";
+            const Reading reading{input, output};
+            const bool paired = left == "CUDA12"
+                                    ? check(options, reading, mode == 1, {amount, "12"})
+                                    : check(options, reading, mode == 1, {amount});
+            ok = paired && ok;
+        }
+    }
+    ok = check(options, {"v1.2руб.7кг; 3", "v1.2руб.7кг; три"}, mode == 1) && ok;
     for (const auto& token : tokens) {
         const auto isolated = mode == 0 ? token.russian : token.english;
         ok = check(options, {token.input, token.input, isolated}) && ok;

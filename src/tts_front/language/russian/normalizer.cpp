@@ -418,10 +418,14 @@ collect_typed_continuations(const MappedText& text,
         // A technical token alone must not produce a currency warning. If a
         // rejected typed surface already owns the same continuation, preserve
         // the complete compound instead of shielding part of it from admission.
-        if (technical != technical_ranges.end() && technical->offset <= range.offset &&
-            !rejected.overlaps(range))
+        const auto refusal = complete.first_overlap(range);
+        const bool covered = technical != technical_ranges.end() &&
+                             technical->offset <= range.offset &&
+                             (!refusal || refusal->offset + refusal->length <=
+                                              technical->offset + technical->length);
+        if (covered && !rejected.overlaps(range))
             warnings.preserve(text.source_range(range.offset, end));
-        else if (complete.overlaps(range))
+        else if (refusal)
             candidates.reject_complete(range);
         else
             rejected.insert(range);

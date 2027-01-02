@@ -571,6 +571,7 @@ unsupported_currency_cores(const Utf8Document& document,
             end = grouped_symbol;
         }
         if (end != 0) {
+            const auto amount = begin;
             if (complete) {
                 const auto prefix =
                     scan_currency_prefix_begin(document, begin, CurrencyPrefixSpace::Group);
@@ -587,14 +588,26 @@ unsupported_currency_cores(const Utf8Document& document,
                             left_end <= core_byte)
                             possible_head = left.offset;
                     }
-                    if (!owners.overlaps({possible_head, core_byte - possible_head}))
+                    const auto owner =
+                        owners.first_overlap({possible_head, core_byte - possible_head});
+                    // A tentative identifier ending inside the amount cannot
+                    // take just its currency prefix and first group. A prior
+                    // *complete* token or a preceding postfix still owns it.
+                    const auto finish = document.span_from_codepoints(begin, end).byte_end;
+                    if (!owner || (owner->offset + owner->length > core_byte &&
+                                   owner->offset + owner->length < finish))
                         begin = prefix;
                 }
             }
             const auto span = document.span_from_codepoints(begin, end);
             ranges.push_back({span.byte_begin, span.byte_end - span.byte_begin});
-            if (complete && complete_refusals)
-                complete_refusals->insert(ranges.back());
+            if (complete && complete_refusals) {
+                // A suffix found on an identifier's own digits does not
+                // create an independent field. An explicit prefix can.
+                const auto prior = owners.first_overlap({span.byte_begin, 1});
+                if (begin < amount || !prior || prior->offset == span.byte_begin)
+                    complete_refusals->insert(ranges.back());
+            }
         }
         point = end != 0 ? end : numeric.digits_end;
     }
